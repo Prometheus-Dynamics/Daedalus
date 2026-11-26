@@ -7,6 +7,6 @@
 mod docs;
 #[path = "facade.rs"]
 mod facade;
-#[cfg(unix)]
+#[cfg(all(unix, feature = "std"))]
 #[path = "foreign_values.rs"]
 mod foreign_values;

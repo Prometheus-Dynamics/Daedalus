@@ -15,6 +15,7 @@ std = [
   "daedalus-host/std",
   "daedalus-host/planner",
   "daedalus-runner/std",
+  "daedalus-value/std",
   "dep:daedalus-graph",
   "dep:daedalus-planner",
   "dep:daedalus-registry",
@@ -35,7 +36,7 @@ daedalus-planner = { path = "../planner", optional = true }
 daedalus-registry = { path = "../registry", optional = true }
 daedalus-runner = { path = "../runner" }
 daedalus-types = { path = "../types" }
-daedalus-value = { path = "../value" }
+daedalus-value = { path = "../value", default-features = false, features = ["alloc"] }
 
 [lints]
 workspace = true
