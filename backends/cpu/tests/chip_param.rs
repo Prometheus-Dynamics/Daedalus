@@ -13,7 +13,7 @@ mod generated {
 use daedalus_cpu::chip::{
     ParamError, ParamSpec, ParamUpdate, Scalar, ScalarKind, Tunable, checked,
 };
-use daedalus_cpu::param_host::encode_update;
+use daedalus_cpu::param_host::{decode_updates, encode_update, encode_updates};
 use generated::{Graph, PARAM_NAMES, PARAMS};
 
 fn spec() -> ParamSpec {
@@ -124,6 +124,54 @@ fn host_and_device_share_one_codec() {
         graph.apply_update(&message[..3]),
         Err(ParamError::Malformed)
     );
+}
+
+#[test]
+fn host_and_device_round_trip_a_batch_and_snapshot() {
+    let mut graph = Box::new(Graph::new());
+    let payload = encode_updates(
+        &PARAM_NAMES,
+        &PARAMS,
+        &[
+            ("lowpass.alpha", Scalar::F32(1.0)),
+            ("threshold.on", Scalar::F32(4.0)),
+            ("threshold.off", Scalar::F32(3.5)),
+        ],
+    )
+    .unwrap();
+    assert_eq!(graph.apply_updates(&payload), Ok(3));
+
+    // The updated thresholds apply on the next tick.
+    graph.push_sample(3000).unwrap();
+    graph.tick().unwrap();
+    assert_eq!(graph.pop_led(), Some(false));
+
+    // Device publishes its current parameters back in one frame.
+    let mut snap = [0u8; PARAMS.len() * ParamUpdate::MAX_LEN];
+    let len = graph.encode_snapshot(&mut snap).unwrap();
+    assert_eq!(
+        decode_updates(&PARAM_NAMES, &snap[..len]).unwrap(),
+        vec![
+            ("lowpass.alpha", Scalar::F32(1.0)),
+            ("threshold.on", Scalar::F32(4.0)),
+            ("threshold.off", Scalar::F32(3.5)),
+            ("blink.period", Scalar::U64(4)),
+        ]
+    );
+
+    // Truncated batch leaves the graph untouched.
+    let mut bad = encode_updates(
+        &PARAM_NAMES,
+        &PARAMS,
+        &[
+            ("threshold.on", Scalar::F32(1.5)),
+            ("threshold.off", Scalar::F32(1.0)),
+        ],
+    )
+    .unwrap();
+    bad.pop();
+    assert_eq!(graph.apply_updates(&bad), Err(ParamError::Malformed));
+    assert_eq!(graph.param(1), Some(Scalar::F32(4.0)));
 }
 
 #[test]

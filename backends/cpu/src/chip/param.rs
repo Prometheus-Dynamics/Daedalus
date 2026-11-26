@@ -69,6 +69,40 @@ pub trait Tunable {
         let update = ParamUpdate::decode(message)?;
         self.set_param(update.id, update.value)
     }
+
+    /// Decodes zero or more concatenated [`ParamUpdate`] messages from one byte payload and
+    /// applies them in order, returning how many updates were applied.
+    ///
+    /// Wire framing is checked across the whole payload before any parameter changes, so a
+    /// truncated or malformed frame leaves every parameter untouched. A single message from
+    /// [`ParamUpdate::to_slice`] or `param_host::encode_update` is also accepted.
+    fn apply_updates(&mut self, message: &[u8]) -> Result<usize, ParamError> {
+        let mut scan = Reader::new(message);
+        let mut count = 0usize;
+        while !scan.rest().is_empty() {
+            ParamUpdate::decode_from(&mut scan)?;
+            count += 1;
+        }
+        let mut reader = Reader::new(message);
+        while !reader.rest().is_empty() {
+            let update = ParamUpdate::decode_from(&mut reader)?;
+            self.set_param(update.id, update.value)?;
+        }
+        Ok(count)
+    }
+
+    /// Writes every parameter (`0..` until [`Self::param`] returns `None`) as concatenated
+    /// [`ParamUpdate`] messages into `buf` and returns the encoded length.
+    fn encode_snapshot(&self, buf: &mut [u8]) -> Result<usize, WireError> {
+        let mut out = SliceWriter::new(buf);
+        for id in 0..=u16::MAX {
+            let Some(value) = self.param(id) else {
+                break;
+            };
+            ParamUpdate { id, value }.encode(&mut out);
+        }
+        out.finish()
+    }
 }
 
 /// The message that sets one parameter: the id, then the [`ScalarKind`] tag, then the value.
@@ -82,12 +116,17 @@ impl ParamUpdate {
     /// The longest encoding.
     pub const MAX_LEN: usize = 14;
 
-    pub fn decode(message: &[u8]) -> Result<ParamUpdate, ParamError> {
-        let mut reader = Reader::new(message);
-        let update = ParamUpdate {
+    /// Decodes one update from `reader`, leaving any following bytes unread.
+    pub fn decode_from(reader: &mut Reader<'_>) -> Result<ParamUpdate, ParamError> {
+        Ok(ParamUpdate {
             id: reader.u16()?,
             value: reader.scalar()?,
-        };
+        })
+    }
+
+    pub fn decode(message: &[u8]) -> Result<ParamUpdate, ParamError> {
+        let mut reader = Reader::new(message);
+        let update = Self::decode_from(&mut reader)?;
         reader.finish()?;
         Ok(update)
     }
