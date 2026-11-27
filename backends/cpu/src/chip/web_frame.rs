@@ -69,6 +69,7 @@ pub enum HttpStatus {
     BadRequest400,
     NotFound404,
     MethodNotAllowed405,
+    NotImplemented501,
 }
 
 impl HttpStatus {
@@ -79,6 +80,7 @@ impl HttpStatus {
             Self::BadRequest400 => b"HTTP/1.1 400 Bad Request\r\n",
             Self::NotFound404 => b"HTTP/1.1 404 Not Found\r\n",
             Self::MethodNotAllowed405 => b"HTTP/1.1 405 Method Not Allowed\r\n",
+            Self::NotImplemented501 => b"HTTP/1.1 501 Not Implemented\r\n",
         }
     }
 }

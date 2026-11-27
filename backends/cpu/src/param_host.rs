@@ -4,6 +4,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+pub use crate::chip::web_frame::ParamCommand;
 use crate::chip::wire::{
     Reader, TAG_BOOT_METRICS, TAG_CAMERA_METRICS, TAG_CYCLE_PROFILE, TAG_DEVICE_STATS,
     TAG_DISPLAY_METRICS, TAG_FAULT_LOG, TAG_FLOW_METRICS, TAG_LINK_METRICS, TAG_PARAM_PATCH,
@@ -56,7 +57,7 @@ pub use crate::fleet_web_bundle::{
     MAX_WEB_BUNDLE_BYTES, WEB_BUNDLE_APP_CSS, WEB_BUNDLE_APP_JS, WEB_BUNDLE_INDEX_HTML,
     WebBundleAssetsReport, write_web_bundle_assets, write_web_bundle_assets_with_endpoints,
 };
-pub use crate::fleet_web_server::{FleetWebServer, FleetWebServerConfig};
+pub use crate::fleet_web_server::{FleetWebServer, FleetWebServerConfig, ParamHandler};
 
 fn checked_update(
     names: &[&str],

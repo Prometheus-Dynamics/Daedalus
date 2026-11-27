@@ -4,10 +4,11 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use daedalus_cpu::chip::DeviceStats;
-use daedalus_cpu::param_host::{ChipWireFrame, FleetTelemetry, FleetWebServer};
+use daedalus_cpu::param_host::{ChipWireFrame, FleetTelemetry, FleetWebServer, ParamCommand};
 
 fn http_get(addr: SocketAddr, req: &str) -> String {
     let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).expect("connect");
@@ -139,13 +140,45 @@ fn fleet_web_server_serves_html_json_openmetrics_live_sse_and_shuts_down_cleanly
     assert!(ev2.contains("\"id\":\"board-b\""));
     assert!(ev2.contains("\"fps\":30.0"));
 
-    // 5. Error paths: 404, 405, 400 (path traversal).
+    // 5. Error paths: 404, 405, 400 (path traversal), and POST /api/param (501 -> 200 -> 400).
     let not_found = http_get(addr, "GET /nope HTTP/1.1\r\n\r\n");
     assert!(not_found.starts_with("HTTP/1.1 404 Not Found\r\n"));
     let method_err = http_get(addr, "POST /api/status HTTP/1.1\r\n\r\n");
     assert!(method_err.starts_with("HTTP/1.1 405 Method Not Allowed\r\n"));
     let bad_req = http_get(addr, "GET /assets/../secret HTTP/1.1\r\n\r\n");
     assert!(bad_req.starts_with("HTTP/1.1 400 Bad Request\r\n"));
+    let bad_param_query = http_get(addr, "POST /api/param?bad=1 HTTP/1.1\r\n\r\n");
+    assert!(bad_param_query.starts_with("HTTP/1.1 400 Bad Request\r\n"));
+
+    // Without a param handler -> 501 Not Implemented JSON ACK.
+    let unimpl = http_get(addr, "POST /api/param?id=7&val=-42 HTTP/1.1\r\n\r\n");
+    assert!(
+        unimpl.starts_with("HTTP/1.1 501 Not Implemented\r\nContent-Type: application/json\r\n")
+    );
+    assert!(unimpl.ends_with("{\"ok\":false,\"id\":7,\"val\":-42,\"error\":501}"));
+
+    // Install thread-safe param handler -> 200 OK JSON ACK on accepted, 400 on rejected.
+    let seen = Arc::new(Mutex::new(Vec::<ParamCommand>::new()));
+    let seen_cb = Arc::clone(&seen);
+    server.set_param_handler(move |cmd| {
+        seen_cb.lock().unwrap().push(cmd);
+        if cmd.id < 16 { Ok(()) } else { Err(2) }
+    });
+    let ok_param = http_get(addr, "POST /api/param?id=7&val=-42 HTTP/1.1\r\n\r\n");
+    assert!(ok_param.starts_with("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"));
+    assert!(ok_param.ends_with("{\"ok\":true,\"id\":7,\"val\":-42}"));
+    let rej_param = http_get(addr, "POST /api/param?id=99&val=5 HTTP/1.1\r\n\r\n");
+    assert!(
+        rej_param.starts_with("HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\n")
+    );
+    assert!(rej_param.ends_with("{\"ok\":false,\"id\":99,\"val\":5,\"error\":2}"));
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![
+            ParamCommand { id: 7, value: -42 },
+            ParamCommand { id: 99, value: 5 }
+        ]
+    );
 
     // 6. Clean shutdown even while SSE client is still connected!
     server.shutdown();

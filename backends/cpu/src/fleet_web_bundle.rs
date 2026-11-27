@@ -90,7 +90,15 @@ fn render_index_html(sse_endpoint: &str, status_endpoint: &str) -> String {
     write_html_attr(&mut out, status_endpoint);
     out.push_str(
         "\"><div class=\"top\"><div class=\"ttl\">FLEET LIVE</div>\
-         <div class=\"chips\" id=\"sum\"><span class=\"ch\" id=\"conn\">WAIT</span></div></div>\
+         <div class=\"chips\"><span class=\"chips\" id=\"sum\"><span class=\"ch\" id=\"conn\">WAIT</span></span>\
+         <a class=\"ch ac\" href=\"/metrics\" target=\"_blank\" rel=\"noopener\">METRICS</a></div></div>\
+         <div class=\"ctrl\" id=\"pctrl\"><span>PARAM ID</span>\
+         <input id=\"pid\" type=\"number\" inputmode=\"numeric\" value=\"0\" aria-label=\"Param ID\">\
+         <span>VAL</span><input id=\"pval\" type=\"number\" inputmode=\"numeric\" value=\"0\" aria-label=\"Param Value\">\
+         <button class=\"btn\" data-d=\"-10\">-10</button><button class=\"btn\" data-d=\"-1\">-1</button>\
+         <button class=\"btn\" data-set=\"0\">0</button><button class=\"btn\" data-d=\"1\">+1</button>\
+         <button class=\"btn\" data-d=\"10\">+10</button><button class=\"btn go\" id=\"psend\">SET</button>\
+         <span class=\"ch\" id=\"pack\">READY</span></div>\
          <div class=\"grid\" id=\"grid\"><div class=\"empty\">Connecting to live telemetry...</div></div>\
          </body></html>\n",
     );
@@ -139,7 +147,12 @@ const APP_CSS: &str = concat!(
     ".dot{display:inline-block;width:7px;height:7px;border-radius:999px;margin-right:3px}\n",
     ".box{background:var(--pan);border:1px solid var(--bd);border-radius:6px;padding:6px 8px;",
     "font:11px/1.4 ui-monospace,monospace;word-break:break-word}.box b{color:var(--ac);margin-right:6px}\n",
-    ".bgs{display:flex;flex-wrap:wrap;gap:4px}",
+    ".bgs{display:flex;flex-wrap:wrap;gap:4px}a.ch{text-decoration:none}\n",
+    ".ctrl{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:12px;padding:8px 12px;",
+    "background:var(--card);border:1px solid var(--bd);border-radius:10px;font:12px/1.2 ui-monospace,monospace}\n",
+    ".ctrl input{width:76px;padding:5px 7px;border-radius:6px;border:1px solid var(--bd);background:var(--pan);color:var(--tx);font:inherit}\n",
+    ".btn{padding:5px 9px;border-radius:6px;border:1px solid var(--bd);background:var(--pan);color:var(--tx);font:600 11px/1.2 ui-monospace,monospace;cursor:pointer}\n",
+    ".btn:hover{border-color:var(--ac)}.btn.go{background:#1f6feb;border-color:#388bfd;color:#fff}\n",
     ".empty{padding:28px;text-align:center;color:var(--mu);border:1px dashed var(--bd);border-radius:10px}\n",
 );
 
@@ -206,5 +219,17 @@ const APP_JS: &str = concat!(
     "const onMsg=e=>{try{render(JSON.parse(e.data));setConn('LIVE','ok');}catch(_){}};",
     "es.addEventListener('fleet_status',onMsg);es.onmessage=onMsg;}\n",
     "if(typeof fetch!=='undefined'){fetch(stEp).then(r=>r.ok?r.json():null).then(d=>{if(d)render(d);}).catch(()=>{});}\n",
+    "const pack=$('pack'),pid=$('pid'),pval=$('pval');\n",
+    "const setAck=(t,c)=>{if(!pack)return;pack.textContent=t;pack.className='ch '+c;};\n",
+    "function sendParam(){if(!pid||!pval)return;const id=parseInt(pid.value,10),val=parseInt(pval.value,10);",
+    "if(!Number.isInteger(id)||id<0||id>65535||!Number.isInteger(val)){setAck('INVALID','cr');return;}",
+    "setAck('SEND...','ac');fetch('/api/param?id='+encodeURIComponent(id)+'&val='+encodeURIComponent(val),{method:'POST'})",
+    ".then(r=>r.json().then(j=>({ok:r.ok,st:r.status,j})).catch(()=>({ok:false,st:r.status,j:null})))",
+    ".then(x=>{if(x.j&&x.j.ok)setAck('OK #'+x.j.id+'='+x.j.val,'ok');else if(x.j)setAck('ERR '+x.j.error,'wn');else setAck('HTTP '+x.st,'cr');})",
+    ".catch(()=>setAck('NET ERR','cr'));}\n",
+    "if($('psend'))$('psend').addEventListener('click',sendParam);\n",
+    "if($('pctrl'))$('pctrl').addEventListener('click',e=>{const b=e.target;if(!b||!b.dataset||!pval)return;",
+    "if(b.dataset.d!==undefined){pval.value=(parseInt(pval.value,10)||0)+parseInt(b.dataset.d,10);sendParam();}",
+    "else if(b.dataset.set!==undefined){pval.value=b.dataset.set;sendParam();}});\n",
     "})();\n",
 );

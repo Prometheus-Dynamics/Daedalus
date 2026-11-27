@@ -18,8 +18,8 @@ use std::time::Duration;
 
 use crate::chip::ParamError;
 use crate::chip::web_frame::{
-    HttpParseError, HttpRoute, HttpStatus, OPENMETRICS_CONTENT_TYPE, parse_http_request,
-    write_http_head, write_sse_headers,
+    HttpParseError, HttpRoute, HttpStatus, OPENMETRICS_CONTENT_TYPE, ParamCommand,
+    parse_http_request, write_http_head, write_param_ack_json_no_std, write_sse_headers,
 };
 use crate::fleet::FleetTelemetry;
 use crate::fleet_alerts::AlertThresholds;
@@ -28,8 +28,14 @@ use crate::fleet_web::render_live_web_app_html;
 const MAX_CONCURRENT_CLIENTS: usize = 32;
 const MAX_REQUEST_BYTES: usize = 4_096;
 
+/// Thread-safe callback invoked when [`FleetWebServer`] receives `POST /api/param?id=<u16>&val=<i32>`.
+///
+/// Returning `Ok(())` responds with `200 OK` and `{"ok":true,"id":...,"val":...}`; returning
+/// `Err(code)` responds with `400 Bad Request` and `{"ok":false,"id":...,"val":...,"error":code}`.
+pub type ParamHandler = Arc<dyn Fn(ParamCommand) -> Result<(), u16> + Send + Sync + 'static>;
+
 /// Configuration for [`FleetWebServer`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct FleetWebServerConfig {
     /// Socket address to bind (`127.0.0.1:0` selects an ephemeral loopback port).
     pub bind_addr: SocketAddr,
@@ -39,6 +45,20 @@ pub struct FleetWebServerConfig {
     pub thresholds: Option<AlertThresholds>,
     /// SSE keepalive comment interval in milliseconds (`: keepalive\n\n`).
     pub sse_keepalive_ms: u64,
+    /// Optional handler for interactive `POST /api/param?id=<u16>&val=<i32>` control commands.
+    pub param_handler: Option<ParamHandler>,
+}
+
+impl core::fmt::Debug for FleetWebServerConfig {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("FleetWebServerConfig")
+            .field("bind_addr", &self.bind_addr)
+            .field("stale_after_ms", &self.stale_after_ms)
+            .field("thresholds", &self.thresholds)
+            .field("sse_keepalive_ms", &self.sse_keepalive_ms)
+            .field("has_param_handler", &self.param_handler.is_some())
+            .finish()
+    }
 }
 
 impl FleetWebServerConfig {
@@ -49,7 +69,17 @@ impl FleetWebServerConfig {
             stale_after_ms: 5_000,
             thresholds: None,
             sse_keepalive_ms: 15_000,
+            param_handler: None,
         }
+    }
+
+    /// Installs a thread-safe handler for `POST /api/param?id=<u16>&val=<i32>` control commands.
+    pub fn with_param_handler<F>(mut self, handler: F) -> Self
+    where
+        F: Fn(ParamCommand) -> Result<(), u16> + Send + Sync + 'static,
+    {
+        self.param_handler = Some(Arc::new(handler));
+        self
     }
 }
 
@@ -68,6 +98,7 @@ struct ServerCore {
     keepalive_ms: u64,
     index_html: Vec<u8>,
     active_clients: AtomicUsize,
+    param_handler: Mutex<Option<ParamHandler>>,
 }
 
 struct ClientSlot<'a>(&'a AtomicUsize);
@@ -104,6 +135,7 @@ impl FleetWebServer {
                 stale_after_ms,
                 thresholds,
                 sse_keepalive_ms: 15_000,
+                param_handler: None,
             },
         )
     }
@@ -122,6 +154,7 @@ impl FleetWebServer {
                 stale_after_ms,
                 thresholds,
                 sse_keepalive_ms: 15_000,
+                param_handler: None,
             },
         )
     }
@@ -151,6 +184,7 @@ impl FleetWebServer {
             keepalive_ms: config.sse_keepalive_ms.max(50),
             index_html: render_live_web_app_html("/events").into_bytes(),
             active_clients: AtomicUsize::new(0),
+            param_handler: Mutex::new(config.param_handler),
         });
         let client_threads: Arc<Mutex<Vec<JoinHandle<()>>>> = Arc::new(Mutex::new(Vec::new()));
 
@@ -216,6 +250,27 @@ impl FleetWebServer {
         let event_id = guard.generation;
         self.core.cvar.notify_all();
         Ok(event_id)
+    }
+
+    /// Installs or replaces the live `POST /api/param?id=<u16>&val=<i32>` handler at runtime.
+    pub fn set_param_handler<F>(&self, handler: F)
+    where
+        F: Fn(ParamCommand) -> Result<(), u16> + Send + Sync + 'static,
+    {
+        let mut slot = match self.core.param_handler.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        *slot = Some(Arc::new(handler));
+    }
+
+    /// Removes any installed `POST /api/param` handler so requests return `501 Not Implemented`.
+    pub fn clear_param_handler(&self) {
+        let mut slot = match self.core.param_handler.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        *slot = None;
     }
 
     /// Cleanly stops the server, closes all active SSE streams, and joins background threads.
@@ -371,7 +426,8 @@ fn handle_client(mut stream: TcpStream, core: &ServerCore) {
             );
         }
         Ok(HttpRoute::Events) => handle_sse(&mut stream, core),
-        Ok(HttpRoute::SetParam(_)) | Err(HttpParseError::MethodNotAllowed) => {
+        Ok(HttpRoute::SetParam(cmd)) => handle_set_param(&mut stream, core, cmd),
+        Err(HttpParseError::MethodNotAllowed) => {
             let _ = send_response(
                 &mut stream,
                 HttpStatus::MethodNotAllowed405,
@@ -395,6 +451,27 @@ fn handle_client(mut stream: TcpStream, core: &ServerCore) {
                 b"bad request\n",
             );
         }
+    }
+}
+
+fn handle_set_param(stream: &mut TcpStream, core: &ServerCore, cmd: ParamCommand) {
+    let handler = {
+        let guard = match core.param_handler.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.clone()
+    };
+    let mut ack = [0u8; 96];
+    let (status, applied, err_code) = match handler {
+        None => (HttpStatus::NotImplemented501, false, 501),
+        Some(h) => match h(cmd) {
+            Ok(()) => (HttpStatus::Ok200, true, 0),
+            Err(code) => (HttpStatus::BadRequest400, false, code),
+        },
+    };
+    if let Ok(n) = write_param_ack_json_no_std(&mut ack, cmd, applied, err_code) {
+        let _ = send_response(stream, status, "application/json", &ack[..n]);
     }
 }
 

@@ -222,6 +222,9 @@ fn render_live_web_app_html_is_under_16kib_zero_cdn_sse_wired_xss_safe_and_omits
     assert!(html.contains("POSE"));
     assert!(html.contains("DISP"));
     assert!(html.contains("FLOW"));
+    assert!(html.contains("href=\"/metrics\""));
+    assert!(html.contains("/api/param?id="));
+    assert!(html.contains("id=\"psend\""));
 
     // Strictly no min latency anywhere and no unsafe innerHTML.
     assert!(!html.contains("min_us"));
@@ -287,8 +290,11 @@ fn write_web_bundle_assets_exports_under_16kib_valid_js_and_rejects_symlinks_and
     assert!(html.contains("src=\"/assets/app.js\""));
     assert!(html.contains("data-sse=\"/events\""));
     assert!(html.contains("data-status=\"/api/status\""));
+    assert!(html.contains("href=\"/metrics\""));
+    assert!(html.contains("id=\"psend\""));
     assert!(js.contains("new EventSource(sseEp)"));
     assert!(js.contains("fetch(stEp)"));
+    assert!(js.contains("/api/param?id="));
     assert!(js.contains("['AVG',l.avg"));
     assert!(js.contains("['MAX',l.max"));
 
