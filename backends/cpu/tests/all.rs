@@ -36,6 +36,9 @@ mod chip_capture_dir;
 #[cfg(all(feature = "std", feature = "chip-params"))]
 #[path = "chip_csv.rs"]
 mod chip_csv;
+#[cfg(feature = "chip")]
+#[path = "chip_cycle_profile.rs"]
+mod chip_cycle_profile;
 #[cfg(all(feature = "std", feature = "chip-params"))]
 #[path = "chip_dashboard.rs"]
 mod chip_dashboard;

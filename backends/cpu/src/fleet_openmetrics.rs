@@ -623,6 +623,58 @@ fn render(fleet: &FleetTelemetry, openmetrics: bool) -> String {
         }
     }
 
+    // 16. CycleProfile families (emitted only when at least one device reports tag 0x11)
+    if devices
+        .iter()
+        .any(|(_, r)| r.cycle_profile.is_some_and(|c| !c.is_empty()))
+    {
+        out.push_str("# HELP mcu_cycle_stage_us Sub-stage duration in microseconds.\n");
+        out.push_str("# TYPE mcu_cycle_stage_us gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(c) = rec.cycle_profile {
+                for e in c.as_slice() {
+                    out.push_str("mcu_cycle_stage_us{device=\"");
+                    write_escaped_label(&mut out, id);
+                    let _ = writeln!(
+                        out,
+                        "\",stage=\"{}\",core=\"{}\"}} {}",
+                        crate::chip::CycleProfile::stage_name(e.stage_id),
+                        e.core_id,
+                        e.us
+                    );
+                }
+            }
+        }
+        out.push_str("# HELP mcu_cycle_stage_kcycles Sub-stage hardware cycle count in kcycles.\n");
+        out.push_str("# TYPE mcu_cycle_stage_kcycles gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(c) = rec.cycle_profile {
+                for e in c.as_slice() {
+                    out.push_str("mcu_cycle_stage_kcycles{device=\"");
+                    write_escaped_label(&mut out, id);
+                    let _ = writeln!(
+                        out,
+                        "\",stage=\"{}\",core=\"{}\"}} {}",
+                        crate::chip::CycleProfile::stage_name(e.stage_id),
+                        e.core_id,
+                        e.cycles_k
+                    );
+                }
+            }
+        }
+        out.push_str("# HELP mcu_cycle_total_us Sum of profiled sub-stage durations in us.\n");
+        out.push_str("# TYPE mcu_cycle_total_us gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(c) = rec.cycle_profile
+                && !c.is_empty()
+            {
+                out.push_str("mcu_cycle_total_us{device=\"");
+                write_escaped_label(&mut out, id);
+                let _ = writeln!(out, "\",cpu_mhz=\"{}\"}} {}", c.cpu_mhz, c.total_us());
+            }
+        }
+    }
+
     if openmetrics {
         out.push_str("# EOF\n");
     }

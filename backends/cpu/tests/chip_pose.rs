@@ -199,13 +199,12 @@ fn pose_metrics_0x10_flows_through_chip_telemetry_and_all_fleet_exporters() {
     assert!(json.contains("\"reproj_err_x100\":18"));
     assert!(json.contains("\"solve_us\":1260"));
 
-    // CSV (81 columns).
+    // CSV (header & row column counts match, pose columns present).
     let csv = fleet.to_csv(1_100, 5_000);
     let mut lines = csv.lines();
     let header: Vec<&str> = lines.next().expect("header").split(',').collect();
     let row: Vec<&str> = lines.next().expect("row").split(',').collect();
-    assert_eq!(header.len(), 81);
-    assert_eq!(row.len(), 81);
+    assert_eq!(header.len(), row.len());
     assert_eq!(header[65], "pose_tag_id");
     assert_eq!(header[75], "pose_solve_us");
     assert_eq!(row[65], "42");

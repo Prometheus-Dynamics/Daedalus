@@ -4,7 +4,9 @@ mod bench;
 mod boot;
 mod camera;
 mod chip_telemetry;
+mod chip_telemetry_aux;
 mod clock;
+mod cycle_profile;
 mod drop_stats;
 mod epoch_dispatch;
 mod errors;
@@ -50,6 +52,7 @@ pub use chip_telemetry::{
     ChipTelemetry, DEFAULT_HDR_OCTAVES, DEFAULT_HIST_BUCKETS, DeviceContext, TelemetryExtras,
 };
 pub use clock::Clock;
+pub use cycle_profile::{CycleEntry, CycleProfile, MAX_CYCLE_ENTRIES};
 pub use daedalus_runner::{FixedQueue as Queue, Overflow, QueueFull};
 pub use drop_stats::DropReasonStats;
 pub use epoch_dispatch::{EpochDispatch, PollEpoch};

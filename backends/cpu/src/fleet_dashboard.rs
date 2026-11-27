@@ -66,6 +66,7 @@ pub(crate) fn render_terminal_dashboard(
         write_vision_line(&mut out, rec, use_color);
         write_stage_timeline_line(&mut out, rec, use_color);
         write_pose_line(&mut out, rec, use_color);
+        write_cycle_profile_line(&mut out, rec, use_color);
     }
     out
 }
@@ -391,6 +392,24 @@ fn write_pose_line(out: &mut String, rec: &DeviceRecord, use_color: bool) {
     out.push_str("POSE");
     push_ansi(out, use_color, RESET);
     out.push_str("  ");
+    out.push_str(hud.as_str());
+    out.push('\n');
+}
+
+fn write_cycle_profile_line(out: &mut String, rec: &DeviceRecord, use_color: bool) {
+    let Some(c) = rec.cycle_profile else {
+        return;
+    };
+    if c.is_empty() {
+        return;
+    }
+    let mut hud = crate::chip::StrBuf::<160>::new();
+    let _ = c.format_hud(&mut hud);
+    out.push_str("  ");
+    push_ansi(out, use_color, CYAN);
+    out.push_str("CYC");
+    push_ansi(out, use_color, RESET);
+    out.push_str("   ");
     out.push_str(hud.as_str());
     out.push('\n');
 }

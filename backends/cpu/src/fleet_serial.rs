@@ -114,7 +114,7 @@ pub fn ingest_serial_jsonl<R: BufRead>(
     mut fleet: Option<&mut FleetTelemetry>,
 ) -> Result<SerialIngestSummary, FleetLogError> {
     let mut summary = SerialIngestSummary::default();
-    let mut scratch = [0u8; 64];
+    let mut scratch = [0u8; 128];
 
     for (idx, line_res) in reader.lines().enumerate() {
         let raw = line_res?;
@@ -161,6 +161,7 @@ fn encode_frame(frame: &ChipWireFrame, buf: &mut [u8]) -> Option<usize> {
         ChipWireFrame::VisionMetrics(v) => v.encode(buf).ok(),
         ChipWireFrame::StageTimeline(t) => t.encode(buf).ok(),
         ChipWireFrame::PoseMetrics(p) => p.encode(buf).ok(),
+        ChipWireFrame::CycleProfile(c) => c.encode(buf).ok(),
         _ => None,
     }
 }

@@ -6,6 +6,7 @@
 
 use super::boot::BootMetrics;
 use super::camera::CameraMetrics;
+use super::cycle_profile::CycleProfile;
 use super::link::LinkMetrics;
 use super::metrics::BudgetStatus;
 use super::pose::PoseMetrics;
@@ -216,11 +217,13 @@ pub(crate) const AUX_CAMERA: u16 = 1 << 6;
 pub(crate) const AUX_VISION: u16 = 1 << 7;
 pub(crate) const AUX_STAGE_TIMELINE: u16 = 1 << 8;
 pub(crate) const AUX_POSE: u16 = 1 << 9;
+pub(crate) const AUX_CYCLE_PROFILE: u16 = 1 << 10;
 
 /// Optional auxiliary telemetry snapshots (`0x07` [`SystemMetrics`], `0x08` [`StreamInfo`],
 /// `0x09` [`PowerMetrics`], `0x0A` [`LinkMetrics`], `0x0B` [`SensorMetrics`], `0x0C`
 /// [`BootMetrics`], `0x0D` [`CameraMetrics`], `0x0E` [`VisionMetrics`], `0x0F` [`StageTimeline`],
-/// `0x10` [`PoseMetrics`]) passed to [`super::ChipTelemetry::poll_next_device_frame_extras`] and
+/// `0x10` [`PoseMetrics`], `0x11` [`CycleProfile`]) passed to
+/// [`super::ChipTelemetry::poll_next_device_frame_extras`] and
 /// [`super::ChipTelemetry::poll_next_wire_frame_extras`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TelemetryExtras<'a> {
@@ -234,6 +237,7 @@ pub struct TelemetryExtras<'a> {
     pub vision: Option<&'a VisionMetrics>,
     pub stage_timeline: Option<&'a StageTimeline>,
     pub pose: Option<&'a PoseMetrics>,
+    pub cycle_profile: Option<&'a CycleProfile>,
 }
 
 impl<'a> TelemetryExtras<'a> {
@@ -248,6 +252,7 @@ impl<'a> TelemetryExtras<'a> {
         vision: None,
         stage_timeline: None,
         pose: None,
+        cycle_profile: None,
     };
 
     pub const fn with_system(mut self, system: &'a SystemMetrics) -> Self {
@@ -297,6 +302,11 @@ impl<'a> TelemetryExtras<'a> {
 
     pub const fn with_pose(mut self, pose: &'a PoseMetrics) -> Self {
         self.pose = Some(pose);
+        self
+    }
+
+    pub const fn with_cycle_profile(mut self, cycle_profile: &'a CycleProfile) -> Self {
+        self.cycle_profile = Some(cycle_profile);
         self
     }
 
@@ -369,6 +379,13 @@ impl<'a> TelemetryExtras<'a> {
             && let Ok(n) = p.encode(out_buf)
         {
             *pending_aux &= !AUX_POSE;
+            return Some(n);
+        }
+        if (*pending_aux & AUX_CYCLE_PROFILE) != 0
+            && let Some(c) = self.cycle_profile
+            && let Ok(n) = c.encode(out_buf)
+        {
+            *pending_aux &= !AUX_CYCLE_PROFILE;
             return Some(n);
         }
         None

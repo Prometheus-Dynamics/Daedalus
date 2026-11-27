@@ -42,6 +42,8 @@ pub const TAG_VISION_METRICS: u8 = 0x0E;
 pub const TAG_STAGE_TIMELINE: u8 = 0x0F;
 /// Frame tag for [`super::PoseMetrics`] 6-DOF marker/target pose telemetry (`32` B LE).
 pub const TAG_POSE_METRICS: u8 = 0x10;
+/// Frame tag for [`super::CycleProfile`] hardware cycle sub-stage profile (up to 8 entries, `72` B LE).
+pub const TAG_CYCLE_PROFILE: u8 = 0x11;
 
 /// Malformed or truncated input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

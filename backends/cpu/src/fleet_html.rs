@@ -489,6 +489,16 @@ fn write_aux_sections(out: &mut String, rec: &DeviceRecord) {
         }
         out.push_str("</div>");
     }
+
+    if let Some(c) = rec.cycle_profile
+        && !c.is_empty()
+    {
+        let mut hud = StrBuf::<160>::new();
+        let _ = c.format_hud(&mut hud);
+        out.push_str("<div class=\"aux\"><b>CYC</b>");
+        write_html_escaped(out, hud.as_str());
+        out.push_str("</div>");
+    }
 }
 
 fn write_bar_row(out: &mut String, label: &str, permille: u16, class: &str, value: &str) {

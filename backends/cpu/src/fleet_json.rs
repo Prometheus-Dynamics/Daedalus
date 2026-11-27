@@ -4,9 +4,9 @@ use alloc::string::String;
 use core::fmt::Write as _;
 
 use crate::chip::{
-    BootMetrics, CameraMetrics, DeviceStats, FaultEvent, LinkMetrics, PipelineBudgetReport,
-    PoseMetrics, PowerMetrics, Scalar, SensorMetrics, StageMetricsReport, StageStat, StageTimeline,
-    StreamInfo, SystemMetrics, VisionMetrics,
+    BootMetrics, CameraMetrics, CycleProfile, DeviceStats, FaultEvent, LinkMetrics,
+    PipelineBudgetReport, PoseMetrics, PowerMetrics, Scalar, SensorMetrics, StageMetricsReport,
+    StageStat, StageTimeline, StreamInfo, SystemMetrics, VisionMetrics,
 };
 use crate::fleet::{DeviceRecord, FleetTelemetry};
 
@@ -110,6 +110,12 @@ fn write_device_json(
         ",\"pose_metrics\":",
         rec.pose_metrics.as_ref(),
         write_pose_metrics_json,
+    );
+    write_opt_obj(
+        out,
+        ",\"cycle_profile\":",
+        rec.cycle_profile.as_ref(),
+        write_cycle_profile_json,
     );
     write_opt_obj(out, ",\"budget\":", rec.budget.as_ref(), write_budget_json);
     write_opt_obj(
@@ -384,6 +390,37 @@ fn write_pose_metrics_json(out: &mut String, p: &PoseMetrics) {
         p.reproj_err_x100,
         p.solve_us
     );
+}
+
+fn write_cycle_profile_json(out: &mut String, c: &CycleProfile) {
+    let n = c.len();
+    let _ = write!(
+        out,
+        "{{\"cpu_mhz\":{},\"count\":{n},\"flags\":{},\"total_us\":{},\"total_cycles_k\":{},\"multi_core\":{},\"overrun\":{},\"truncated\":{},\"entries\":[",
+        c.cpu_mhz,
+        c.flags,
+        c.total_us(),
+        c.total_cycles_k(),
+        c.is_multi_core(),
+        c.is_overrun(),
+        c.is_truncated()
+    );
+    for (i, e) in c.as_slice().iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let _ = write!(
+            out,
+            "{{\"stage_id\":{},\"name\":\"{}\",\"core_id\":{},\"us\":{},\"cycles_k\":{},\"share_permille\":{}}}",
+            e.stage_id,
+            CycleProfile::stage_name(e.stage_id),
+            e.core_id,
+            e.us,
+            e.cycles_k,
+            c.share_permille(i)
+        );
+    }
+    out.push_str("]}");
 }
 
 fn write_opt_display<T: core::fmt::Display>(out: &mut String, val: Option<T>) {
