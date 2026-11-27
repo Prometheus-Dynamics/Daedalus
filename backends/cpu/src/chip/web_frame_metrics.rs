@@ -2,6 +2,7 @@
 //! ([`write_openmetrics_no_std`]) for bare-metal MCU `/metrics` endpoints.
 
 use super::camera::CameraMetrics;
+use super::color_blob::ColorBlobMetrics;
 use super::display::DisplayMetrics;
 use super::stats::DeviceStats;
 use super::stereo::StereoMetrics;
@@ -29,6 +30,7 @@ pub fn write_openmetrics_no_std(
             vision,
             display,
             stereo: None,
+            color_blob: None,
         },
     )
 }
@@ -154,6 +156,20 @@ pub fn write_openmetrics_with_metrics_no_std(
         w.u32(st.nearest_depth_mm)?;
         w.bytes(b"\n# TYPE mcu_stereo_max_disparity gauge\nmcu_stereo_max_disparity ")?;
         w.u32(u32::from(st.max_disparity))?;
+        w.byte(b'\n')?;
+    }
+
+    if let Some(cb) = metrics.color_blob {
+        w.bytes(b"# TYPE mcu_color_blob_stage_us gauge\nmcu_color_blob_stage_us{stage=\"mask\"} ")?;
+        w.u32(cb.mask_us)?;
+        w.bytes(b"\nmcu_color_blob_stage_us{stage=\"morph\"} ")?;
+        w.u32(cb.morph_us)?;
+        w.bytes(b"\nmcu_color_blob_stage_us{stage=\"blob\"} ")?;
+        w.u32(cb.blob_us)?;
+        w.bytes(b"\n# TYPE mcu_color_blob_count gauge\nmcu_color_blob_count ")?;
+        w.u32(u32::from(cb.blob_count))?;
+        w.bytes(b"\n# TYPE mcu_color_blob_largest_area_px gauge\nmcu_color_blob_largest_area_px ")?;
+        w.u32(cb.largest_area_px)?;
         w.byte(b'\n')?;
     }
 
@@ -298,5 +314,30 @@ pub(super) fn write_stereo_json(
     w.u32(u32::from(s.focal_px))?;
     w.bytes(b",\"flags\":")?;
     w.u32(u32::from(s.flags))?;
+    w.byte(b'}')
+}
+
+pub(super) fn write_color_blob_json(
+    w: &mut ByteWriter<'_>,
+    c: &ColorBlobMetrics,
+) -> Result<(), WebFrameError> {
+    w.bytes(b"{\"mask_us\":")?;
+    w.u32(c.mask_us)?;
+    w.bytes(b",\"morph_us\":")?;
+    w.u32(c.morph_us)?;
+    w.bytes(b",\"blob_us\":")?;
+    w.u32(c.blob_us)?;
+    w.bytes(b",\"blob_count\":")?;
+    w.u32(u32::from(c.blob_count))?;
+    w.bytes(b",\"largest_area_px\":")?;
+    w.u32(c.largest_area_px)?;
+    w.bytes(b",\"largest_cx\":")?;
+    w.u32(u32::from(c.largest_cx))?;
+    w.bytes(b",\"largest_cy\":")?;
+    w.u32(u32::from(c.largest_cy))?;
+    w.bytes(b",\"gate_id\":")?;
+    w.u32(u32::from(c.gate_id))?;
+    w.bytes(b",\"flags\":")?;
+    w.u32(u32::from(c.flags))?;
     w.byte(b'}')
 }

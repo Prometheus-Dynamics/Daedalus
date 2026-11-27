@@ -4,10 +4,10 @@ use alloc::string::String;
 use core::fmt::Write as _;
 
 use crate::chip::{
-    BootMetrics, CameraMetrics, CycleProfile, DeviceStats, DisplayMetrics, FaultEvent, FlowMetrics,
-    LinkMetrics, PipelineBudgetReport, PoseMetrics, PowerMetrics, Scalar, SensorMetrics,
-    StageMetricsReport, StageStat, StageTimeline, StereoMetrics, StreamInfo, SystemMetrics,
-    VisionMetrics,
+    BootMetrics, CameraMetrics, ColorBlobMetrics, CycleProfile, DeviceStats, DisplayMetrics,
+    FaultEvent, FlowMetrics, LinkMetrics, PipelineBudgetReport, PoseMetrics, PowerMetrics, Scalar,
+    SensorMetrics, StageMetricsReport, StageStat, StageTimeline, StereoMetrics, StreamInfo,
+    SystemMetrics, VisionMetrics,
 };
 use crate::fleet::{DeviceRecord, FleetTelemetry};
 
@@ -135,6 +135,12 @@ fn write_device_json(
         ",\"stereo_metrics\":",
         rec.stereo_metrics.as_ref(),
         write_stereo_metrics_json,
+    );
+    write_opt_obj(
+        out,
+        ",\"color_blob_metrics\":",
+        rec.color_blob_metrics.as_ref(),
+        write_color_blob_metrics_json,
     );
     write_opt_obj(out, ",\"budget\":", rec.budget.as_ref(), write_budget_json);
     write_opt_obj(
@@ -508,6 +514,28 @@ fn write_stereo_metrics_json(out: &mut String, s: &StereoMetrics) {
         s.is_obstacle_near(),
         s.is_subpixel(),
         s.is_rectified()
+    );
+}
+
+fn write_color_blob_metrics_json(out: &mut String, c: &ColorBlobMetrics) {
+    let _ = write!(
+        out,
+        "{{\"mask_us\":{},\"morph_us\":{},\"blob_us\":{},\"total_us\":{},\"blob_count\":{},\"largest_area_px\":{},\"largest_cx\":{},\"largest_cy\":{},\"gate_id\":{},\"flags\":{},\"locked\":{},\"morph_erode\":{},\"morph_dilate\":{},\"saturated\":{},\"roi_active\":{}}}",
+        c.mask_us,
+        c.morph_us,
+        c.blob_us,
+        c.total_us(),
+        c.blob_count,
+        c.largest_area_px,
+        c.largest_cx,
+        c.largest_cy,
+        c.gate_id,
+        c.flags,
+        c.is_locked(),
+        c.is_morph_erode(),
+        c.is_morph_dilate(),
+        c.is_saturated(),
+        c.is_roi_active()
     );
 }
 

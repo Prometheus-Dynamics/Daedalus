@@ -50,6 +50,8 @@ pub const TAG_FLOW_METRICS: u8 = 0x12;
 pub const TAG_DISPLAY_METRICS: u8 = 0x13;
 /// Frame tag for [`super::StereoMetrics`] stereo disparity, LRC & nearest-obstacle depth (`24` B LE).
 pub const TAG_STEREO_METRICS: u8 = 0x14;
+/// Frame tag for [`super::ColorBlobMetrics`] color-target mask, morph & blob telemetry (`28` B LE).
+pub const TAG_COLOR_BLOB_METRICS: u8 = 0x15;
 
 /// Malformed or truncated input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

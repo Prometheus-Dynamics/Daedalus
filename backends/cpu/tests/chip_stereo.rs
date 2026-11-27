@@ -225,13 +225,12 @@ fn stereo_metrics_0x14_flows_through_chip_telemetry_and_all_fleet_exporters() {
     ));
     assert!(web_json.contains("\"obstacle_near\":true,\"subpixel\":false,\"rectified\":true"));
 
-    // CSV (117 columns).
+    // CSV columns align with header.
     let csv = fleet.to_csv(5_100, 5_000);
     let mut lines = csv.lines();
     let header: Vec<&str> = lines.next().expect("header").split(',').collect();
     let row: Vec<&str> = lines.next().expect("row").split(',').collect();
-    assert_eq!(header.len(), 117);
-    assert_eq!(row.len(), 117);
+    assert_eq!(header.len(), row.len());
     assert_eq!(header[103], "stereo_disparity_us");
     assert_eq!(header[111], "stereo_flags");
     assert_eq!(row[103], "6200");

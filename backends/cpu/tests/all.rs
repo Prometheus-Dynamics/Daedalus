@@ -33,6 +33,9 @@ mod chip_camera;
 #[cfg(all(feature = "std", feature = "chip-params"))]
 #[path = "chip_capture_dir.rs"]
 mod chip_capture_dir;
+#[cfg(feature = "chip")]
+#[path = "chip_color_blob.rs"]
+mod chip_color_blob;
 #[cfg(all(feature = "std", feature = "chip-params"))]
 #[path = "chip_csv.rs"]
 mod chip_csv;

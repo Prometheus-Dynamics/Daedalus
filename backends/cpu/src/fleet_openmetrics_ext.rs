@@ -1,5 +1,6 @@
-//! Extended OpenMetrics / Prometheus exposition families (`0x0F..=0x14`: `StageTimeline`,
-//! `PoseMetrics`, `CycleProfile`, `FlowMetrics`, `DisplayMetrics`, and `StereoMetrics`).
+//! Extended OpenMetrics / Prometheus exposition families (`0x0F..=0x15`: `StageTimeline`,
+//! `PoseMetrics`, `CycleProfile`, `FlowMetrics`, `DisplayMetrics`, `StereoMetrics`, and
+//! `ColorBlobMetrics`).
 
 use alloc::string::String;
 use core::fmt::Write as _;
@@ -343,6 +344,47 @@ pub(crate) fn render_ext_families(
                 out.push_str("mcu_stereo_max_disparity{device=\"");
                 write_escaped_label(out, id);
                 let _ = writeln!(out, "\"}} {}", s.max_disparity);
+            }
+        }
+    }
+
+    // 20. ColorBlobMetrics families (emitted only when at least one device reports tag 0x15)
+    if devices.iter().any(|(_, r)| r.color_blob_metrics.is_some()) {
+        out.push_str(
+            "# HELP mcu_color_blob_stage_us Color-blob mask/morph/blob stage duration in us.\n",
+        );
+        out.push_str("# TYPE mcu_color_blob_stage_us gauge\n");
+        for &(id, rec) in devices {
+            if let Some(b) = rec.color_blob_metrics {
+                for (stage, us) in [
+                    ("mask", b.mask_us),
+                    ("morph", b.morph_us),
+                    ("blob", b.blob_us),
+                ] {
+                    out.push_str("mcu_color_blob_stage_us{device=\"");
+                    write_escaped_label(out, id);
+                    let _ = writeln!(out, "\",stage=\"{stage}\"}} {us}");
+                }
+            }
+        }
+        out.push_str("# HELP mcu_color_blob_count Detected color blob count.\n");
+        out.push_str("# TYPE mcu_color_blob_count gauge\n");
+        for &(id, rec) in devices {
+            if let Some(b) = rec.color_blob_metrics {
+                out.push_str("mcu_color_blob_count{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", b.blob_count);
+            }
+        }
+        out.push_str(
+            "# HELP mcu_color_blob_largest_area_px Largest detected color blob area in pixels.\n",
+        );
+        out.push_str("# TYPE mcu_color_blob_largest_area_px gauge\n");
+        for &(id, rec) in devices {
+            if let Some(b) = rec.color_blob_metrics {
+                out.push_str("mcu_color_blob_largest_area_px{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", b.largest_area_px);
             }
         }
     }

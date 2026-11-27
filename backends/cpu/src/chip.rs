@@ -6,6 +6,7 @@ mod camera;
 mod chip_telemetry;
 mod chip_telemetry_aux;
 mod clock;
+mod color_blob;
 mod cycle_profile;
 mod display;
 mod drop_stats;
@@ -57,6 +58,7 @@ pub use chip_telemetry::{
     ChipTelemetry, DEFAULT_HDR_OCTAVES, DEFAULT_HIST_BUCKETS, DeviceContext, TelemetryExtras,
 };
 pub use clock::Clock;
+pub use color_blob::ColorBlobMetrics;
 pub use cycle_profile::{CycleEntry, CycleProfile, MAX_CYCLE_ENTRIES};
 pub use daedalus_runner::{FixedQueue as Queue, Overflow, QueueFull};
 pub use display::DisplayMetrics;

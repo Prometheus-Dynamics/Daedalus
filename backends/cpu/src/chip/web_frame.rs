@@ -8,6 +8,7 @@
 //! into caller-owned byte slices.
 
 use super::camera::CameraMetrics;
+use super::color_blob::ColorBlobMetrics;
 use super::display::DisplayMetrics;
 use super::stats::DeviceStats;
 use super::stereo::StereoMetrics;
@@ -269,6 +270,7 @@ pub struct StatusMetrics<'a> {
     pub vision: Option<&'a VisionMetrics>,
     pub display: Option<&'a DisplayMetrics>,
     pub stereo: Option<&'a StereoMetrics>,
+    pub color_blob: Option<&'a ColorBlobMetrics>,
 }
 
 impl<'a> StatusMetrics<'a> {
@@ -278,6 +280,7 @@ impl<'a> StatusMetrics<'a> {
         vision: None,
         display: None,
         stereo: None,
+        color_blob: None,
     };
 
     pub const fn with_system(mut self, system: &'a SystemMetrics) -> Self {
@@ -304,6 +307,11 @@ impl<'a> StatusMetrics<'a> {
         self.stereo = Some(stereo);
         self
     }
+
+    pub const fn with_color_blob(mut self, color_blob: &'a ColorBlobMetrics) -> Self {
+        self.color_blob = Some(color_blob);
+        self
+    }
 }
 
 /// Writes a compact single-line RFC 8259 JSON board-status snapshot directly into `out` with zero
@@ -328,6 +336,7 @@ pub fn write_status_json_no_std(
             vision,
             display,
             stereo: None,
+            color_blob: None,
         },
     )
 }
@@ -396,6 +405,11 @@ pub fn write_status_json_with_metrics_no_std(
     w.bytes(b",\"stereo\":")?;
     match metrics.stereo {
         Some(st) => super::web_frame_metrics::write_stereo_json(&mut w, st)?,
+        None => w.bytes(b"null")?,
+    }
+    w.bytes(b",\"color_blob\":")?;
+    match metrics.color_blob {
+        Some(cb) => super::web_frame_metrics::write_color_blob_json(&mut w, cb)?,
         None => w.bytes(b"null")?,
     }
     w.byte(b'}')?;
