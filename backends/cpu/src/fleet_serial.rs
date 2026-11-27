@@ -150,7 +150,7 @@ pub fn ingest_serial_jsonl<R: BufRead>(
     Ok(summary)
 }
 
-fn encode_frame(frame: &ChipWireFrame, buf: &mut [u8]) -> Option<usize> {
+pub(crate) fn encode_frame(frame: &ChipWireFrame, buf: &mut [u8]) -> Option<usize> {
     match frame {
         ChipWireFrame::DeviceStats(s) => s.encode(buf).ok(),
         ChipWireFrame::SystemMetrics(s) => s.encode(buf).ok(),

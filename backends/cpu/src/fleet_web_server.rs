@@ -6,6 +6,7 @@
 //! and `GET /events` (live pushed [`FleetTelemetry::to_sse_frame`] updates) with a clean,
 //! deterministic shutdown handle.
 
+use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -23,12 +24,14 @@ use crate::chip::web_frame::{
 };
 use crate::fleet::FleetTelemetry;
 use crate::fleet_alerts::AlertThresholds;
-use crate::fleet_log::FleetLogError;
-use crate::fleet_serial::{parse_serial_jsonl_line, parse_telemetry_line};
+use crate::fleet_anomalies::{AnomalyConfig, detect_anomalies_with_config};
+use crate::fleet_log::{FleetLogEntry, FleetLogError};
+use crate::fleet_serial::{encode_frame, parse_serial_jsonl_line, parse_telemetry_line};
 use crate::fleet_web::render_live_web_app_html;
 
 const MAX_CONCURRENT_CLIENTS: usize = 32;
 const MAX_REQUEST_BYTES: usize = 4_096;
+const MAX_LIVE_LOG_ENTRIES: usize = 2_048;
 
 /// Thread-safe callback invoked when [`FleetWebServer`] receives `POST /api/param?id=<u16>&val=<i32>`.
 ///
@@ -49,6 +52,8 @@ pub struct FleetWebServerConfig {
     pub sse_keepalive_ms: u64,
     /// Optional handler for interactive `POST /api/param?id=<u16>&val=<i32>` control commands.
     pub param_handler: Option<ParamHandler>,
+    /// Anomaly detector thresholds used by `GET /api/anomalies`.
+    pub anomaly_config: AnomalyConfig,
 }
 
 impl core::fmt::Debug for FleetWebServerConfig {
@@ -59,6 +64,7 @@ impl core::fmt::Debug for FleetWebServerConfig {
             .field("thresholds", &self.thresholds)
             .field("sse_keepalive_ms", &self.sse_keepalive_ms)
             .field("has_param_handler", &self.param_handler.is_some())
+            .field("anomaly_config", &self.anomaly_config)
             .finish()
     }
 }
@@ -72,6 +78,7 @@ impl FleetWebServerConfig {
             thresholds: None,
             sse_keepalive_ms: 15_000,
             param_handler: None,
+            anomaly_config: AnomalyConfig::DEFAULT,
         }
     }
 
@@ -83,10 +90,17 @@ impl FleetWebServerConfig {
         self.param_handler = Some(Arc::new(handler));
         self
     }
+
+    /// Overrides the [`AnomalyConfig`] thresholds used by `GET /api/anomalies`.
+    pub fn with_anomaly_config(mut self, config: AnomalyConfig) -> Self {
+        self.anomaly_config = config;
+        self
+    }
 }
 
 struct SharedState {
     fleet: FleetTelemetry,
+    log_entries: VecDeque<FleetLogEntry>,
     now_ms: u64,
     generation: u64,
     shutdown: bool,
@@ -98,6 +112,7 @@ struct ServerCore {
     started_at: Instant,
     stale_after_ms: u64,
     thresholds: Option<AlertThresholds>,
+    anomaly_config: AnomalyConfig,
     keepalive_ms: u64,
     index_html: Vec<u8>,
     active_clients: AtomicUsize,
@@ -139,6 +154,7 @@ impl FleetWebServer {
                 thresholds,
                 sse_keepalive_ms: 15_000,
                 param_handler: None,
+                anomaly_config: AnomalyConfig::DEFAULT,
             },
         )
     }
@@ -158,6 +174,7 @@ impl FleetWebServer {
                 thresholds,
                 sse_keepalive_ms: 15_000,
                 param_handler: None,
+                anomaly_config: AnomalyConfig::DEFAULT,
             },
         )
     }
@@ -174,9 +191,11 @@ impl FleetWebServer {
             .map(|(_, r)| r.last_seen_ms)
             .max()
             .unwrap_or(0);
+        let log_entries = seed_log_entries(&fleet);
         let core = Arc::new(ServerCore {
             state: Mutex::new(SharedState {
                 fleet,
+                log_entries,
                 now_ms: initial_now,
                 generation: 1,
                 shutdown: false,
@@ -185,6 +204,7 @@ impl FleetWebServer {
             started_at: Instant::now(),
             stale_after_ms: config.stale_after_ms,
             thresholds: config.thresholds,
+            anomaly_config: config.anomaly_config,
             keepalive_ms: config.sse_keepalive_ms.max(50),
             index_html: render_live_web_app_html("/events").into_bytes(),
             active_clients: AtomicUsize::new(0),
@@ -249,6 +269,7 @@ impl FleetWebServer {
             Err(poisoned) => poisoned.into_inner(),
         };
         guard.fleet.ingest_bytes(device_id, now_ms, frame)?;
+        push_log_entry(&mut guard.log_entries, now_ms, device_id, frame.to_vec());
         guard.now_ms = guard.now_ms.max(now_ms);
         guard.generation = guard.generation.saturating_add(1);
         let event_id = guard.generation;
@@ -339,7 +360,16 @@ impl FleetWebServer {
                 guard.now_ms.saturating_add(1)
             }
         });
+        let mut scratch = [0u8; 128];
         for frame in frames {
+            if let Some(len) = encode_frame(&frame, &mut scratch) {
+                push_log_entry(
+                    &mut guard.log_entries,
+                    ts_ms,
+                    &effective_id,
+                    scratch[..len].to_vec(),
+                );
+            }
             guard.fleet.ingest(&effective_id, ts_ms, frame);
         }
         guard.now_ms = guard.now_ms.max(ts_ms);
@@ -478,6 +508,10 @@ fn handle_client(mut stream: TcpStream, core: &ServerCore) {
         return;
     }
 
+    if try_handle_host_route(&mut stream, core, &buf[..len]).is_some() {
+        return;
+    }
+
     match parse_http_request(&buf[..len]) {
         Ok(HttpRoute::Index) => {
             let _ = send_response(
@@ -569,6 +603,109 @@ fn handle_set_param(stream: &mut TcpStream, core: &ServerCore, cmd: ParamCommand
     if let Ok(n) = write_param_ack_json_no_std(&mut ack, cmd, applied, err_code) {
         let _ = send_response(stream, status, "application/json", &ack[..n]);
     }
+}
+
+fn push_log_entry(
+    entries: &mut VecDeque<FleetLogEntry>,
+    now_ms: u64,
+    device_id: &str,
+    payload: Vec<u8>,
+) {
+    if entries.len() >= MAX_LIVE_LOG_ENTRIES {
+        entries.pop_front();
+    }
+    entries.push_back(FleetLogEntry {
+        now_ms,
+        device_id: device_id.to_owned(),
+        payload,
+    });
+}
+
+fn seed_log_entries(fleet: &FleetTelemetry) -> VecDeque<FleetLogEntry> {
+    let mut entries = VecDeque::new();
+    let mut buf = [0u8; 128];
+    for (id, rec) in fleet.devices() {
+        let ts = rec.last_seen_ms;
+        if let Some(s) = rec.device_stats
+            && let Ok(n) = s.encode(&mut buf)
+        {
+            push_log_entry(&mut entries, ts, id, buf[..n].to_vec());
+        }
+        if let Some(s) = rec.system_metrics
+            && let Ok(n) = s.encode(&mut buf)
+        {
+            push_log_entry(&mut entries, ts, id, buf[..n].to_vec());
+        }
+        if let Some(c) = rec.camera_metrics
+            && let Ok(n) = c.encode(&mut buf)
+        {
+            push_log_entry(&mut entries, ts, id, buf[..n].to_vec());
+        }
+        if let Some(b) = rec.boot_metrics
+            && let Ok(n) = b.encode(&mut buf)
+        {
+            push_log_entry(&mut entries, ts, id, buf[..n].to_vec());
+        }
+    }
+    entries
+}
+
+fn try_handle_host_route(stream: &mut TcpStream, core: &ServerCore, req: &[u8]) -> Option<()> {
+    let line_end = req.windows(2).position(|w| w == b"\r\n")?;
+    let line = core::str::from_utf8(&req[..line_end]).ok()?;
+    let mut parts = line.split(' ');
+    let method = parts.next()?;
+    let target = parts.next()?;
+    let path = target.split('?').next().unwrap_or(target);
+    let is_host_path = matches!(
+        path,
+        "/api/anomalies" | "/api/export/md" | "/api/export/csv" | "/api/export/report.html"
+    );
+    if !is_host_path {
+        return None;
+    }
+    if method != "GET" {
+        let _ = send_response(
+            stream,
+            HttpStatus::MethodNotAllowed405,
+            "text/plain; charset=utf-8",
+            b"method not allowed\n",
+        );
+        return Some(());
+    }
+    let (content_type, body) = {
+        let guard = match core.state.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        match path {
+            "/api/anomalies" => {
+                let slice: Vec<FleetLogEntry> = guard.log_entries.iter().cloned().collect();
+                let report =
+                    detect_anomalies_with_config(&slice, &core.anomaly_config).unwrap_or_default();
+                ("application/json", report.to_json())
+            }
+            "/api/export/md" => (
+                "text/markdown; charset=utf-8",
+                guard
+                    .fleet
+                    .format_markdown(guard.now_ms, core.stale_after_ms),
+            ),
+            "/api/export/csv" => (
+                "text/csv; charset=utf-8",
+                guard.fleet.to_csv(guard.now_ms, core.stale_after_ms),
+            ),
+            "/api/export/report.html" => (
+                "text/html; charset=utf-8",
+                guard
+                    .fleet
+                    .render_html_report(guard.now_ms, core.stale_after_ms),
+            ),
+            _ => unreachable!(),
+        }
+    };
+    let _ = send_response(stream, HttpStatus::Ok200, content_type, body.as_bytes());
+    Some(())
 }
 
 fn send_response(

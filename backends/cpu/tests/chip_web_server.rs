@@ -7,7 +7,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use daedalus_cpu::chip::DeviceStats;
+use daedalus_cpu::chip::{DeviceStats, SystemMetrics};
 use daedalus_cpu::param_host::{
     ChipWireFrame, FleetLogError, FleetTelemetry, FleetWebServer, ParamCommand,
 };
@@ -234,7 +234,69 @@ fn fleet_web_server_serves_html_json_openmetrics_live_sse_and_shuts_down_cleanly
     assert!(!status2.contains("\"min\""));
     assert!(!status2.contains("min_us"));
 
-    // 7. Clean shutdown even while SSE client is still connected!
+    // 7. Live export & anomaly HTTP endpoints (/api/anomalies, /api/export/md, /csv, /report.html).
+    // Inject a sustained SRAM leak progression on board-a so /api/anomalies detects sram_leak.
+    let mut sys_buf = [0u8; SystemMetrics::WIRE_LEN];
+    for step in 0..5u32 {
+        let sys = SystemMetrics {
+            core_count: 2,
+            core_permille: [400, 350, 0, 0],
+            sram_used_kb: 100 + step * 40, // +40 KiB every 10s = +240 KiB/min -> SRAM leak!
+            sram_total_kb: 512,
+            psram_used_kb: 1_024,
+            psram_total_kb: 8_192,
+            chip_temp_c_x10: 420,
+            sensor_temp_c_x10: DeviceStats::TEMP_NA,
+        };
+        let sn = sys.encode(&mut sys_buf).unwrap();
+        let _ = server
+            .ingest_bytes("board-a", 10_000 + u64::from(step) * 10_000, &sys_buf[..sn])
+            .expect("ingest sys");
+    }
+
+    let anom = http_get(
+        addr,
+        "GET /api/anomalies HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    );
+    assert!(anom.starts_with("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"));
+    assert!(anom.contains("\"kind\":\"sram_leak\""));
+    assert!(anom.contains("\"device_id\":\"board-a\""));
+    assert!(anom.contains("\"clean\":false"));
+
+    let md = http_get(
+        addr,
+        "GET /api/export/md HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    );
+    assert!(md.starts_with("HTTP/1.1 200 OK\r\nContent-Type: text/markdown; charset=utf-8\r\n"));
+    assert!(md.contains("| DEVICE |"));
+    assert!(md.contains("| board-a |"));
+    assert!(md.contains("| serial-cam |"));
+    assert!(!md.contains("MINms"));
+
+    let csv = http_get(
+        addr,
+        "GET /api/export/csv HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    );
+    assert!(csv.starts_with("HTTP/1.1 200 OK\r\nContent-Type: text/csv; charset=utf-8\r\n"));
+    assert!(csv.contains("device_id,status,age_ms,"));
+    assert!(csv.contains("board-a,"));
+    assert!(csv.contains("serial-cam,"));
+    assert!(!csv.contains("min_us"));
+
+    let rep = http_get(
+        addr,
+        "GET /api/export/report.html HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    );
+    assert!(rep.starts_with("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"));
+    assert!(rep.contains("<!DOCTYPE html>"));
+    assert!(rep.contains("<svg"));
+    assert!(rep.contains("board-a"));
+    assert!(!rep.contains("min_us"));
+
+    let bad_method = http_get(addr, "POST /api/export/csv HTTP/1.1\r\n\r\n");
+    assert!(bad_method.starts_with("HTTP/1.1 405 Method Not Allowed\r\n"));
+
+    // 8. Clean shutdown even while SSE client is still connected!
     server.shutdown();
     drop(reader);
 }

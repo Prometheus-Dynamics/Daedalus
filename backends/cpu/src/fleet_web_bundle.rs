@@ -91,6 +91,10 @@ fn render_index_html(sse_endpoint: &str, status_endpoint: &str) -> String {
     out.push_str(
         "\"><div class=\"top\"><div class=\"ttl\">FLEET LIVE</div>\
          <div class=\"chips\"><span class=\"chips\" id=\"sum\"><span class=\"ch\" id=\"conn\">WAIT</span></span>\
+         <a class=\"ch\" id=\"anom\" href=\"/api/anomalies\" target=\"_blank\" rel=\"noopener\">ANOM:0</a>\
+         <a class=\"ch ac\" href=\"/api/export/md\" download=\"fleet.md\">MD</a>\
+         <a class=\"ch ac\" href=\"/api/export/csv\" download=\"fleet.csv\">CSV</a>\
+         <a class=\"ch ac\" href=\"/api/export/report.html\" target=\"_blank\" rel=\"noopener\">REPORT</a>\
          <a class=\"ch ac\" href=\"/metrics\" target=\"_blank\" rel=\"noopener\">METRICS</a></div></div>\
          <div class=\"ctrl\" id=\"pctrl\"><span>PARAM ID</span>\
          <input id=\"pid\" type=\"number\" inputmode=\"numeric\" value=\"0\" aria-label=\"Param ID\">\
@@ -232,11 +236,12 @@ const APP_JS: &str = concat!(
     "if(b.flow){const fl=b.flow,bx=el('div','box');bx.appendChild(el('b','','FLOW'));",
     "bx.appendChild(document.createTextNode('C:'+fl.corners+' T:'+fl.tracks_ok+' I:'+fl.inliers+' B:'+fl.blobs+' V:('+(fl.ego_dx_q4/16).toFixed(1)+','+(fl.ego_dy_q4/16).toFixed(1)+')px MAD:'+(fl.mad_q4/16).toFixed(1)+'px'));c.appendChild(bx);}",
     "g.appendChild(c);});}\n",
+    "function pollAnom(){if(typeof fetch==='undefined')return;fetch('/api/anomalies').then(r=>r.ok?r.json():null).then(a=>{const n=$('anom');if(!n||!a)return;n.textContent='ANOM:'+(a.total||0);n.className='ch '+(a.crit?'cr':a.warn?'wn':'ok');}).catch(()=>{});}\n",
     "const sseEp=document.body.dataset.sse||'/events',stEp=document.body.dataset.status||'/api/status';\n",
     "if(typeof EventSource!=='undefined'){const es=new EventSource(sseEp);es.onopen=()=>setConn('LIVE','ok');es.onerror=()=>setConn('RETRY','wn');",
-    "const onMsg=e=>{try{render(JSON.parse(e.data));setConn('LIVE','ok');}catch(_){}};",
+    "const onMsg=e=>{try{render(JSON.parse(e.data));setConn('LIVE','ok');pollAnom();}catch(_){}};",
     "es.addEventListener('fleet_status',onMsg);es.onmessage=onMsg;}\n",
-    "if(typeof fetch!=='undefined'){fetch(stEp).then(r=>r.ok?r.json():null).then(d=>{if(d)render(d);}).catch(()=>{});}\n",
+    "if(typeof fetch!=='undefined'){fetch(stEp).then(r=>r.ok?r.json():null).then(d=>{if(d)render(d);}).catch(()=>{});pollAnom();}\n",
     "const pack=$('pack'),pid=$('pid'),pval=$('pval');\n",
     "const setAck=(t,c)=>{if(!pack)return;pack.textContent=t;pack.className='ch '+c;};\n",
     "function sendParam(){if(!pid||!pval)return;const id=parseInt(pid.value,10),val=parseInt(pval.value,10);",
