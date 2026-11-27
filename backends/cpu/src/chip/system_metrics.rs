@@ -1,6 +1,7 @@
 //! Per-core zero-float CPU utilization tracking ([`CoreLoadTracker`]) and fixed-width system
 //! telemetry ([`SystemMetrics`], wire tag `0x07`) for bare-metal multi-core MCU dashboards.
 
+use super::memory::MemoryBreakdown;
 use super::stats::{CpuLoadMeter, DeviceStats};
 use super::str_buf::StrBuf;
 use super::wire::{
@@ -228,6 +229,16 @@ impl SystemMetrics {
             core_permille,
             ..Self::EMPTY
         }
+    }
+
+    /// Populates `sram_used_kb`, `sram_total_kb`, `psram_used_kb`, and `psram_total_kb` directly
+    /// from a [`MemoryBreakdown`].
+    pub const fn with_memory(mut self, mem: &MemoryBreakdown) -> Self {
+        self.sram_used_kb = mem.sram_used_kb();
+        self.sram_total_kb = mem.sram_total_kb();
+        self.psram_used_kb = mem.psram_used_kb();
+        self.psram_total_kb = mem.psram_total_kb();
+        self
     }
 
     #[inline]

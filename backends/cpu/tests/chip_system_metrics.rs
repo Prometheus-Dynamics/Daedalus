@@ -2,9 +2,13 @@
 
 use daedalus_abi::counting::counted;
 use daedalus_cpu::chip::wire::{TAG_STREAM_INFO, TAG_SYSTEM_METRICS, WIRE_VERSION, WireError};
-use daedalus_cpu::chip::{CoreLoadTracker, StrBuf, StreamInfo, SystemMetrics};
+use daedalus_cpu::chip::{
+    CoreLoadTracker, DeviceContext, MemoryBreakdown, StrBuf, StreamInfo, SystemMetrics,
+};
 
 static STATIC_DUAL_CORES: CoreLoadTracker<2> = CoreLoadTracker::new();
+static STATIC_MEM: MemoryBreakdown =
+    MemoryBreakdown::from_kb(128, 768, 2_048, 32_768).with_stack(3_500, 8_192);
 
 #[test]
 fn core_load_tracker_tracks_symmetric_and_heterogeneous_cores_with_zero_alloc() {
@@ -515,4 +519,117 @@ fn chip_telemetry_full_emits_all_tags_0x02_through_0x08_in_strict_priority_with_
         ]
     );
     assert!(!tel.has_pending_frame());
+}
+
+#[test]
+fn memory_breakdown_tracks_sram_psram_stack_hwm_fills_system_metrics_and_formats_hud_zero_alloc() {
+    assert_eq!(core::mem::size_of::<MemoryBreakdown>(), 24);
+    assert_eq!(MemoryBreakdown::EMPTY.sram_pct_x10(), 0);
+    assert_eq!(MemoryBreakdown::EMPTY.psram_pct_x10(), 0);
+    assert_eq!(MemoryBreakdown::EMPTY.stack_pct_x10(), None);
+    assert_eq!(MemoryBreakdown::EMPTY.stack_high_water(), None);
+
+    // Const static storage works cleanly.
+    assert_eq!(STATIC_MEM.sram_used_kb(), 128);
+    assert_eq!(STATIC_MEM.sram_total_kb(), 768);
+    assert_eq!(STATIC_MEM.psram_used_kb(), 2_048);
+    assert_eq!(STATIC_MEM.psram_total_kb(), 32_768);
+    assert_eq!(STATIC_MEM.sram_pct_x10(), 167); // 128/768 = 16.666% -> 16.7%
+    assert_eq!(STATIC_MEM.psram_pct_x10(), 63); // 2048/32768 = 6.25% -> 6.3%
+    assert_eq!(STATIC_MEM.stack_high_water(), Some(3_500));
+    assert_eq!(STATIC_MEM.stack_pct_x10(), Some(427)); // 3500/8192 = 42.72% -> 42.7%
+
+    let mut mem = MemoryBreakdown::EMPTY;
+    let mut cores = CoreLoadTracker::<2>::new();
+    let _ = cores.record_core(0, 5_000, 10_000);
+    let _ = cores.record_core(1, 2_500, 10_000);
+
+    let mut hud_full = StrBuf::<96>::new();
+    let mut hud_sram_only = StrBuf::<64>::new();
+    let mut hud_stk_no_total = StrBuf::<64>::new();
+    let mut hud_trunc = StrBuf::<16>::new();
+    let mut wire = [0u8; SystemMetrics::WIRE_LEN];
+
+    let ((sys, ctx, ok_full, ok_sram, ok_stk, ok_trunc, wire_len), allocated) = counted(|| {
+        // Allocator free-byte reporting path: 384 KiB free out of 512 KiB SRAM -> 128 KiB used.
+        mem.set_sram_from_free(384 * 1024, 512 * 1024);
+        // 30 MiB free out of 32 MiB PSRAM -> 2 MiB (2048 KiB) used.
+        mem.set_psram_from_free(30 * 1024 * 1024, 32 * 1024 * 1024);
+        // Stack high-water mark is monotonic: 3500 stays peak after a lower 1200 observation.
+        mem.record_stack_from_free(8_192 - 3_500, 8_192);
+        mem.record_stack_bytes(1_200);
+        mem.record_stack_from_free(8_192 - 2_000, 8_192);
+
+        let mut sys = SystemMetrics::from_core_tracker(&cores);
+        mem.fill_system_metrics(&mut sys);
+        assert_eq!(
+            sys,
+            SystemMetrics::from_core_tracker(&cores).with_memory(&mem)
+        );
+        sys.chip_temp_c_x10 = 415;
+        mem.fill_system_metrics(&mut sys);
+        let wire_len = sys.encode(&mut wire).unwrap();
+
+        let mut ctx = DeviceContext::EMPTY;
+        mem.fill_device_context(&mut ctx);
+
+        let ok_full = mem.format_hud(&mut hud_full);
+        let ok_trunc = mem.format_hud(&mut hud_trunc);
+
+        let sram_only = MemoryBreakdown::from_kb(96, 264, 0, 0);
+        let ok_sram = sram_only.format_hud(&mut hud_sram_only);
+
+        let stk_no_budget = MemoryBreakdown::EMPTY.with_stack_high_water(1_536);
+        let ok_stk = stk_no_budget.format_hud(&mut hud_stk_no_total);
+
+        (sys, ctx, ok_full, ok_sram, ok_stk, ok_trunc, wire_len)
+    });
+
+    assert_eq!(allocated, 0);
+    assert_eq!(wire_len, SystemMetrics::WIRE_LEN);
+    assert_eq!(SystemMetrics::decode(&wire).unwrap(), sys);
+    assert_eq!(sys.sram_used_kb, 128);
+    assert_eq!(sys.sram_total_kb, 512);
+    assert_eq!(sys.psram_used_kb, 2_048);
+    assert_eq!(sys.psram_total_kb, 32_768);
+    assert_eq!(sys.core_permille[0], 500);
+    assert_eq!(sys.chip_temp_c_x10, 415);
+
+    assert_eq!(ctx.heap_used_bytes, 128 * 1024);
+    assert_eq!(ctx.heap_free_bytes, 384 * 1024);
+    assert_eq!(mem.sram_free_bytes(), 384 * 1024);
+    assert_eq!(mem.psram_free_bytes(), 30 * 1024 * 1024);
+    assert_eq!(mem.sram_pct_x10(), 250);
+    assert_eq!(mem.psram_pct_x10(), 63);
+    assert_eq!(mem.stack_high_water(), Some(3_500));
+    assert_eq!(mem.stack_pct_x10(), Some(427));
+
+    assert!(ok_full);
+    assert_eq!(
+        hud_full.as_str(),
+        "SRAM:128/512K(25.0%) PSRAM:2048/32768K(6.3%) STK:3500/8192B(42.7%)"
+    );
+    assert!(ok_sram);
+    assert_eq!(hud_sram_only.as_str(), "SRAM:96/264K(36.4%)");
+    assert!(ok_stk);
+    assert_eq!(hud_stk_no_total.as_str(), "STK:1536B");
+    assert!(!ok_trunc);
+    assert!(hud_trunc.is_truncated());
+
+    // Overflow & saturation safety at u32::MAX + clear_stack_high_water.
+    let huge = MemoryBreakdown::new(u32::MAX, u32::MAX, u32::MAX, u32::MAX / 2);
+    assert_eq!(huge.sram_pct_x10(), 1000);
+    assert_eq!(huge.psram_pct_x10(), 1000);
+    assert_eq!(huge.to_system_metrics().sram_used_kb, u32::MAX >> 10);
+
+    mem.clear_stack_high_water();
+    assert_eq!(mem.stack_high_water(), None);
+    assert_eq!(mem.stack_pct_x10(), Some(0));
+    mem.set_stack_budget(0);
+    assert_eq!(mem.stack_pct_x10(), None);
+
+    // Empty breakdown writes nothing cleanly.
+    let mut empty_hud = StrBuf::<32>::new();
+    assert!(MemoryBreakdown::EMPTY.format_hud(&mut empty_hud));
+    assert_eq!(empty_hud.as_str(), "");
 }

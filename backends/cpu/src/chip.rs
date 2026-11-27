@@ -9,6 +9,7 @@ mod fault_log;
 mod governor;
 mod health;
 mod log_linear_hist;
+mod memory;
 mod metrics;
 mod nv_blob;
 #[cfg(feature = "chip-params")]
@@ -41,6 +42,7 @@ pub use fault_log::{FaultLogReport, decode_fault_log};
 pub use governor::{GovernorConfig, GovernorDecision, GovernorState, ThermalGovernor};
 pub use health::{DeadlinePacer, HealthMonitor};
 pub use log_linear_hist::{LogLinearHist, RollingLogLinearHist, SUB_BUCKETS_PER_OCTAVE};
+pub use memory::MemoryBreakdown;
 pub use metrics::{
     BudgetStatus, FrameTimer, PipelineBudget, PipelineRunner, STAGE_STAT_WIRE_LEN, StageClock,
     StageMetrics, StageStat,
