@@ -1,0 +1,118 @@
+{
+  "format": "daedalus.graph",
+  "schema_version": 1,
+  "graph": {
+    "nodes": [
+      {
+        "id": "host",
+        "kind": "host_bridge",
+        "port_types": {
+          "accel_x": "i16",
+          "mode": "u8",
+          "threshold": "u8"
+        }
+      },
+      {
+        "id": "tilt.smooth",
+        "label": "smooth",
+        "consts": {
+          "alpha": {
+            "type": "float",
+            "value": 0.25
+          }
+        }
+      },
+      {
+        "id": "tilt.threshold",
+        "label": "threshold",
+        "consts": {
+          "base": {
+            "type": "int",
+            "value": 128
+          },
+          "span": {
+            "type": "int",
+            "value": 64
+          }
+        }
+      },
+      {
+        "id": "tilt.mode",
+        "label": "mode",
+        "consts": {
+          "override_mode": {
+            "type": "int",
+            "value": 0
+          }
+        }
+      }
+    ],
+    "edges": [
+      {
+        "from": {
+          "node": 0,
+          "port": "accel_x"
+        },
+        "to": {
+          "node": 1,
+          "port": "raw_x"
+        },
+        "policy": {
+          "kind": "latest_only"
+        }
+      },
+      {
+        "from": {
+          "node": 1,
+          "port": "tilt"
+        },
+        "to": {
+          "node": 2,
+          "port": "tilt"
+        },
+        "policy": {
+          "kind": "latest_only"
+        }
+      },
+      {
+        "from": {
+          "node": 1,
+          "port": "tilt"
+        },
+        "to": {
+          "node": 3,
+          "port": "tilt"
+        },
+        "policy": {
+          "kind": "latest_only"
+        }
+      },
+      {
+        "from": {
+          "node": 2,
+          "port": "threshold"
+        },
+        "to": {
+          "node": 0,
+          "port": "threshold"
+        },
+        "policy": {
+          "kind": "latest_only"
+        }
+      },
+      {
+        "from": {
+          "node": 3,
+          "port": "mode"
+        },
+        "to": {
+          "node": 0,
+          "port": "mode"
+        },
+        "policy": {
+          "kind": "latest_only"
+        }
+      }
+    ]
+  }
+}

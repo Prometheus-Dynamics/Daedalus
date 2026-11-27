@@ -1,0 +1,54 @@
+[package]
+name = "daedalus-chip-tilt"
+description = "A zero-alloc static tilt-to-threshold/mode graph with live host parameter overrides."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[features]
+default = []
+# Host-only planning: enables #[node] records for SourceBackend codegen and freshness tests.
+plan = [
+  "dep:daedalus-cpu-author",
+  "dep:daedalus-macros",
+  "dep:daedalus-registry",
+]
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+doctest = false
+
+[[bin]]
+name = "daedalus-chip-tilt"
+path = "src/main.rs"
+test = false
+bench = false
+
+[[example]]
+name = "generate"
+path = "examples/generate.rs"
+required-features = ["plan"]
+
+[dependencies]
+daedalus-cpu = { path = "../../backends/cpu", default-features = false, features = ["chip-params"] }
+daedalus-cpu-author = { path = "../../backends/cpu-author", default-features = false, optional = true }
+daedalus-macros = { path = "../../core/macros", optional = true }
+daedalus-registry = { path = "../../core/registry", default-features = false, optional = true }
+
+[dev-dependencies]
+daedalus-abi = { path = "../../core/abi", features = ["count-alloc"] }
+daedalus-chip-tilt = { path = ".", features = ["plan"] }
+daedalus-cpu = { path = "../../backends/cpu", features = ["source"] }
+daedalus-graph = { path = "../../core/graph" }
+daedalus-planner = { path = "../../core/planner" }
+daedalus-registry = { path = "../../core/registry" }
+
+[target.'cfg(all(target_os = "none", target_arch = "arm"))'.dependencies]
+cortex-m = { workspace = true }
+cortex-m-rt = { workspace = true }
+panic-halt = { workspace = true }

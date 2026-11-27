@@ -630,6 +630,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "daedalus-chip-tilt"
+version = "3.0.1-dev"
+dependencies = [
+ "cortex-m",
+ "cortex-m-rt",
+ "daedalus-abi",
+ "daedalus-chip-tilt",
+ "daedalus-cpu",
+ "daedalus-cpu-author",
+ "daedalus-graph",
+ "daedalus-macros",
+ "daedalus-planner",
+ "daedalus-registry",
+ "panic-halt",
+]
+
+[[package]]
 name = "daedalus-client"
 version = "3.0.1-dev"
 dependencies = [
@@ -817,6 +834,16 @@ dependencies = [
 
 [[package]]
 name = "daedalus-example-host"
+version = "3.0.1-dev"
+dependencies = [
+ "daedalus",
+ "daedalus-cpu",
+ "daedalus-cpu-author",
+ "daedalus-registry",
+]
+
+[[package]]
+name = "daedalus-example-host-frames"
 version = "3.0.1-dev"
 dependencies = [
  "daedalus",

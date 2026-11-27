@@ -1,0 +1,17 @@
+[package]
+name = "daedalus-example-host-frames"
+description = "A PC-side LoadedHost graph ingesting typed R8 and RGB565 frame buffers via feed_typed -> step -> take_copy."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+daedalus = { path = "../../core/daedalus", features = ["std"] }
+daedalus-cpu = { path = "../../backends/cpu" }
+daedalus-cpu-author = { path = "../../backends/cpu-author" }
+daedalus-registry = { path = "../../core/registry" }
+
+[lints]
+workspace = true
