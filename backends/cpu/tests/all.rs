@@ -91,6 +91,9 @@ mod chip_slot_ring;
 #[path = "chip_sparkline_nv.rs"]
 mod chip_sparkline_nv;
 #[cfg(feature = "chip")]
+#[path = "chip_stage_timeline.rs"]
+mod chip_stage_timeline;
+#[cfg(feature = "chip")]
 #[path = "chip_stall.rs"]
 mod chip_stall;
 #[cfg(feature = "chip")]

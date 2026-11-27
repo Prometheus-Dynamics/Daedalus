@@ -38,6 +38,8 @@ pub const TAG_BOOT_METRICS: u8 = 0x0C;
 pub const TAG_CAMERA_METRICS: u8 = 0x0D;
 /// Frame tag for [`super::VisionMetrics`] detection/tracking timings, counts, poses, subpx error.
 pub const TAG_VISION_METRICS: u8 = 0x0E;
+/// Frame tag for [`super::StageTimeline`] per-frame named stage breakdown (up to 6 stages, 36 B LE).
+pub const TAG_STAGE_TIMELINE: u8 = 0x0F;
 
 /// Malformed or truncated input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

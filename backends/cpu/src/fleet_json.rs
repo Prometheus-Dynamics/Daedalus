@@ -5,8 +5,8 @@ use core::fmt::Write as _;
 
 use crate::chip::{
     BootMetrics, CameraMetrics, DeviceStats, FaultEvent, LinkMetrics, PipelineBudgetReport,
-    PowerMetrics, Scalar, SensorMetrics, StageMetricsReport, StageStat, StreamInfo, SystemMetrics,
-    VisionMetrics,
+    PowerMetrics, Scalar, SensorMetrics, StageMetricsReport, StageStat, StageTimeline, StreamInfo,
+    SystemMetrics, VisionMetrics,
 };
 use crate::fleet::{DeviceRecord, FleetTelemetry};
 
@@ -98,6 +98,12 @@ fn write_device_json(
         ",\"vision_metrics\":",
         rec.vision_metrics.as_ref(),
         write_vision_metrics_json,
+    );
+    write_opt_obj(
+        out,
+        ",\"stage_timeline\":",
+        rec.stage_timeline.as_ref(),
+        write_stage_timeline_json,
     );
     write_opt_obj(out, ",\"budget\":", rec.budget.as_ref(), write_budget_json);
     write_opt_obj(
@@ -321,6 +327,32 @@ fn write_vision_metrics_json(out: &mut String, v: &VisionMetrics) {
         v.is_direct_relock(),
         v.is_pose_f32()
     );
+}
+
+fn write_stage_timeline_json(out: &mut String, t: &StageTimeline) {
+    let n = t.len();
+    let _ = write!(
+        out,
+        "{{\"count\":{n},\"flags\":{},\"total_us\":{},\"overrun\":{},\"truncated\":{},\"stages\":[",
+        t.flags,
+        t.total_us(),
+        t.is_overrun(),
+        t.is_truncated()
+    );
+    for i in 0..n {
+        if i > 0 {
+            out.push(',');
+        }
+        let _ = write!(
+            out,
+            "{{\"id\":{},\"name\":\"{}\",\"us\":{},\"share_permille\":{}}}",
+            t.stage_ids[i].as_u8(),
+            t.stage_ids[i].as_str(),
+            t.stage_us[i],
+            t.share_permille(i)
+        );
+    }
+    out.push_str("]}");
 }
 
 fn write_opt_display<T: core::fmt::Display>(out: &mut String, val: Option<T>) {

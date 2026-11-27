@@ -57,6 +57,16 @@ overflow:hidden}\
 .aux{background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:7px 10px;\
 font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--text);word-break:break-word}\
 .aux b{color:var(--accent);margin-right:6px}\
+.stg-box{background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:8px 10px;\
+display:flex;flex-direction:column;gap:6px}\
+.stg-head{display:flex;justify-content:space-between;font:600 11px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;\
+color:var(--muted)}\
+.stg-bar{display:flex;height:10px;border-radius:999px;overflow:hidden;background:var(--bg);\
+border:1px solid var(--border)}\
+.stg-seg{height:100%}\
+.stg-leg{display:flex;flex-wrap:wrap;gap:8px;font:11px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;\
+color:var(--text)}\
+.stg-dot{display:inline-block;width:8px;height:8px;border-radius:999px;margin-right:4px}\
 .foot{display:flex;flex-wrap:wrap;gap:10px;padding-top:8px;border-top:1px solid var(--border);\
 color:var(--muted);font:11px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace}\
 .empty{background:var(--card);border:1px dashed var(--border);border-radius:10px;padding:32px;\
@@ -429,6 +439,44 @@ fn write_aux_sections(out: &mut String, rec: &DeviceRecord) {
         out.push_str("<div class=\"aux\"><b>VIS</b>");
         write_html_escaped(out, hud.as_str());
         out.push_str("</div>");
+    }
+
+    if let Some(tl) = rec.stage_timeline
+        && !tl.is_empty()
+    {
+        const STAGE_COLORS: [&str; 6] = [
+            "#58a6ff", "#3fb950", "#d29922", "#a371f7", "#39c5cf", "#f778ba",
+        ];
+        out.push_str(
+            "<div class=\"stg-box\"><div class=\"stg-head\"><span>STAGE BREAKDOWN</span><span>TOT ",
+        );
+        write_ms_tenths(out, tl.total_us());
+        out.push_str("ms</span></div><div class=\"stg-bar\">");
+        for i in 0..tl.len() {
+            let share = u32::from(tl.share_permille(i));
+            let color = STAGE_COLORS[i % STAGE_COLORS.len()];
+            let name = tl.stage_ids[i].as_str();
+            let _ = write!(
+                out,
+                "<div class=\"stg-seg\" style=\"width:{}.{}%;background:{color}\" title=\"{name}: ",
+                share / 10,
+                share % 10
+            );
+            write_ms_tenths(out, tl.stage_us[i]);
+            let _ = write!(out, "ms ({}.{}%)\"></div>", share / 10, share % 10);
+        }
+        out.push_str("</div><div class=\"stg-leg\">");
+        for i in 0..tl.len() {
+            let color = STAGE_COLORS[i % STAGE_COLORS.len()];
+            let name = tl.stage_ids[i].as_str();
+            let _ = write!(
+                out,
+                "<span><span class=\"stg-dot\" style=\"background:{color}\"></span>{name}:"
+            );
+            write_ms_tenths(out, tl.stage_us[i]);
+            out.push_str("ms</span>");
+        }
+        out.push_str("</div></div>");
     }
 }
 

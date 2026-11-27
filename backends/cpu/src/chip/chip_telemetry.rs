@@ -18,8 +18,8 @@ use super::stats::{CpuLoadMeter, DeviceStats, FpsMeter, LatencyHist};
 use super::str_buf::StrBuf;
 use super::system_metrics::{StreamInfo, SystemMetrics};
 use super::telemetry::{
-    AUX_BOOT, AUX_CAMERA, AUX_LINK, AUX_POWER, AUX_SENSOR, AUX_STREAM, AUX_SYS, AUX_VISION,
-    TelemetryConfig, TelemetryScheduler,
+    AUX_BOOT, AUX_CAMERA, AUX_LINK, AUX_POWER, AUX_SENSOR, AUX_STAGE_TIMELINE, AUX_STREAM, AUX_SYS,
+    AUX_VISION, TelemetryConfig, TelemetryScheduler,
 };
 pub use super::telemetry::{DeviceContext, TelemetryExtras};
 
@@ -46,8 +46,8 @@ pub struct ChipTelemetry<const STAGES: usize, const FAULTS: usize> {
     scheduler: TelemetryScheduler,
     faults: FaultLog<FAULTS>,
     drop_count: u32,
-    emit_aux: u8,
-    pending_aux: u8,
+    emit_aux: u16,
+    pending_aux: u16,
     pending_stats: bool,
     pending_budget: bool,
     pending_param_snapshot: bool,
@@ -153,7 +153,7 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
     }
 
     #[inline]
-    fn set_emit_aux(&mut self, bit: u8, enable: bool) {
+    fn set_emit_aux(&mut self, bit: u16, enable: bool) {
         if enable {
             self.emit_aux |= bit;
         } else {
@@ -162,108 +162,94 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         }
     }
 
-    /// Opts into scheduling tag `0x07` [`SystemMetrics`] frames on the same cadence as `0x05`
-    /// [`DeviceStats`].
+    /// Opts into tag `0x07` [`SystemMetrics`] scheduling.
     pub const fn with_system_metrics(mut self) -> Self {
         self.emit_aux |= AUX_SYS;
         self
     }
-
-    /// Enables or disables automatic tag `0x07` [`SystemMetrics`] scheduling at runtime.
     #[inline]
     pub fn set_emit_system_metrics(&mut self, enable: bool) {
         self.set_emit_aux(AUX_SYS, enable);
     }
 
-    /// Opts into scheduling tag `0x08` [`StreamInfo`] frames on the same cadence as `0x05`
-    /// [`DeviceStats`].
+    /// Opts into tag `0x08` [`StreamInfo`] scheduling.
     pub const fn with_stream_info(mut self) -> Self {
         self.emit_aux |= AUX_STREAM;
         self
     }
-
-    /// Enables or disables automatic tag `0x08` [`StreamInfo`] scheduling at runtime.
     #[inline]
     pub fn set_emit_stream_info(&mut self, enable: bool) {
         self.set_emit_aux(AUX_STREAM, enable);
     }
 
-    /// Opts into scheduling tag `0x09` [`PowerMetrics`] frames on the same cadence as `0x05`
-    /// [`DeviceStats`].
+    /// Opts into tag `0x09` [`PowerMetrics`] scheduling.
     pub const fn with_power_metrics(mut self) -> Self {
         self.emit_aux |= AUX_POWER;
         self
     }
-
-    /// Enables or disables automatic tag `0x09` [`PowerMetrics`] scheduling at runtime.
     #[inline]
     pub fn set_emit_power_metrics(&mut self, enable: bool) {
         self.set_emit_aux(AUX_POWER, enable);
     }
 
-    /// Opts into scheduling tag `0x0A` [`LinkMetrics`] frames on the same cadence as `0x05`
-    /// [`DeviceStats`].
+    /// Opts into tag `0x0A` [`super::LinkMetrics`] scheduling.
     pub const fn with_link_metrics(mut self) -> Self {
         self.emit_aux |= AUX_LINK;
         self
     }
-
-    /// Enables or disables automatic tag `0x0A` [`LinkMetrics`] scheduling at runtime.
     #[inline]
     pub fn set_emit_link_metrics(&mut self, enable: bool) {
         self.set_emit_aux(AUX_LINK, enable);
     }
 
-    /// Opts into scheduling tag `0x0B` [`super::SensorMetrics`] frames on the same cadence as
-    /// `0x05` [`DeviceStats`].
+    /// Opts into tag `0x0B` [`super::SensorMetrics`] scheduling.
     pub const fn with_sensor_metrics(mut self) -> Self {
         self.emit_aux |= AUX_SENSOR;
         self
     }
-
-    /// Enables or disables automatic tag `0x0B` [`super::SensorMetrics`] scheduling at runtime.
     #[inline]
     pub fn set_emit_sensor_metrics(&mut self, enable: bool) {
         self.set_emit_aux(AUX_SENSOR, enable);
     }
 
-    /// Opts into scheduling tag `0x0C` [`super::BootMetrics`] frames on the same cadence as `0x05`
-    /// [`DeviceStats`].
+    /// Opts into tag `0x0C` [`super::BootMetrics`] scheduling.
     pub const fn with_boot_metrics(mut self) -> Self {
         self.emit_aux |= AUX_BOOT;
         self
     }
-
-    /// Enables or disables automatic tag `0x0C` [`super::BootMetrics`] scheduling at runtime.
     #[inline]
     pub fn set_emit_boot_metrics(&mut self, enable: bool) {
         self.set_emit_aux(AUX_BOOT, enable);
     }
 
-    /// Opts into scheduling tag `0x0D` [`super::CameraMetrics`] frames on the same cadence as
-    /// `0x05` [`DeviceStats`].
+    /// Opts into tag `0x0D` [`super::CameraMetrics`] scheduling.
     pub const fn with_camera_metrics(mut self) -> Self {
         self.emit_aux |= AUX_CAMERA;
         self
     }
-
-    /// Enables or disables automatic tag `0x0D` [`super::CameraMetrics`] scheduling at runtime.
     #[inline]
     pub fn set_emit_camera_metrics(&mut self, enable: bool) {
         self.set_emit_aux(AUX_CAMERA, enable);
     }
 
-    /// Opts into scheduling tag `0x0E` [`super::VisionMetrics`] frames on the same cadence as
-    /// `0x05` [`DeviceStats`].
+    /// Opts into tag `0x0E` [`super::VisionMetrics`] scheduling.
     pub const fn with_vision_metrics(mut self) -> Self {
         self.emit_aux |= AUX_VISION;
         self
     }
-
-    /// Enables or disables automatic tag `0x0E` [`super::VisionMetrics`] scheduling at runtime.
     #[inline]
     pub fn set_emit_vision_metrics(&mut self, enable: bool) {
         self.set_emit_aux(AUX_VISION, enable);
+    }
+
+    /// Opts into tag `0x0F` [`super::StageTimeline`] scheduling.
+    pub const fn with_stage_timeline(mut self) -> Self {
+        self.emit_aux |= AUX_STAGE_TIMELINE;
+        self
+    }
+    #[inline]
+    pub fn set_emit_stage_timeline(&mut self, enable: bool) {
+        self.set_emit_aux(AUX_STAGE_TIMELINE, enable);
     }
 
     /// Records one pipeline stage duration in microseconds (`0..STAGES`).
@@ -401,6 +387,12 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
     #[inline]
     pub fn request_vision_metrics(&mut self) {
         self.pending_aux |= AUX_VISION;
+    }
+
+    /// Queues an immediate `0x0F` `StageTimeline` frame on the next `_extras` poll.
+    #[inline]
+    pub fn request_stage_timeline(&mut self) {
+        self.pending_aux |= AUX_STAGE_TIMELINE;
     }
 
     /// Queues an immediate `0x02` `PipelineBudget` frame on the next poll.

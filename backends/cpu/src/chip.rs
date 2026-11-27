@@ -27,6 +27,7 @@ mod sample_ring;
 mod scalar;
 mod sensor;
 mod slot_ring;
+mod stage_timeline;
 mod stall;
 mod stats;
 mod str_buf;
@@ -88,6 +89,7 @@ pub use sample_ring::{SampleRing, SampleRingIter, SampleValue, SparklineRing};
 pub use scalar::{Scalar, ScalarType};
 pub use sensor::SensorMetrics;
 pub use slot_ring::SlotRing;
+pub use stage_timeline::{StageId, StageSample, StageTimeline};
 pub use stall::{StallDetector, StallReport};
 pub use stats::{
     CpuLoadMeter, DeviceStats, FpsMeter, LatencyHist, PerfTier, period_us_to_fps_x10,

@@ -528,6 +528,40 @@ fn render(fleet: &FleetTelemetry, openmetrics: bool) -> String {
         }
     }
 
+    // 14. StageTimeline families (emitted only when at least one device reports tag 0x0F)
+    if devices
+        .iter()
+        .any(|(_, r)| r.stage_timeline.is_some_and(|t| !t.is_empty()))
+    {
+        out.push_str("# HELP mcu_stage_us Per-stage frame duration in microseconds.\n");
+        out.push_str("# TYPE mcu_stage_us gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(tl) = rec.stage_timeline {
+                for i in 0..tl.len() {
+                    out.push_str("mcu_stage_us{device=\"");
+                    write_escaped_label(&mut out, id);
+                    let _ = writeln!(
+                        out,
+                        "\",stage=\"{}\"}} {}",
+                        tl.stage_ids[i].as_str(),
+                        tl.stage_us[i]
+                    );
+                }
+            }
+        }
+        out.push_str("# HELP mcu_stage_total_us Sum of named stage durations in microseconds.\n");
+        out.push_str("# TYPE mcu_stage_total_us gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(tl) = rec.stage_timeline
+                && !tl.is_empty()
+            {
+                out.push_str("mcu_stage_total_us{device=\"");
+                write_escaped_label(&mut out, id);
+                let _ = writeln!(out, "\"}} {}", tl.total_us());
+            }
+        }
+    }
+
     if openmetrics {
         out.push_str("# EOF\n");
     }

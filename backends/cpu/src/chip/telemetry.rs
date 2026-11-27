@@ -10,6 +10,7 @@ use super::link::LinkMetrics;
 use super::metrics::BudgetStatus;
 use super::power::PowerMetrics;
 use super::sensor::SensorMetrics;
+use super::stage_timeline::StageTimeline;
 use super::stats::DeviceStats;
 use super::system_metrics::{StreamInfo, SystemMetrics};
 use super::vision::VisionMetrics;
@@ -204,19 +205,20 @@ impl DeviceContext {
     };
 }
 
-pub(crate) const AUX_SYS: u8 = 1 << 0;
-pub(crate) const AUX_STREAM: u8 = 1 << 1;
-pub(crate) const AUX_POWER: u8 = 1 << 2;
-pub(crate) const AUX_LINK: u8 = 1 << 3;
-pub(crate) const AUX_SENSOR: u8 = 1 << 4;
-pub(crate) const AUX_BOOT: u8 = 1 << 5;
-pub(crate) const AUX_CAMERA: u8 = 1 << 6;
-pub(crate) const AUX_VISION: u8 = 1 << 7;
+pub(crate) const AUX_SYS: u16 = 1 << 0;
+pub(crate) const AUX_STREAM: u16 = 1 << 1;
+pub(crate) const AUX_POWER: u16 = 1 << 2;
+pub(crate) const AUX_LINK: u16 = 1 << 3;
+pub(crate) const AUX_SENSOR: u16 = 1 << 4;
+pub(crate) const AUX_BOOT: u16 = 1 << 5;
+pub(crate) const AUX_CAMERA: u16 = 1 << 6;
+pub(crate) const AUX_VISION: u16 = 1 << 7;
+pub(crate) const AUX_STAGE_TIMELINE: u16 = 1 << 8;
 
 /// Optional auxiliary telemetry snapshots (`0x07` [`SystemMetrics`], `0x08` [`StreamInfo`],
 /// `0x09` [`PowerMetrics`], `0x0A` [`LinkMetrics`], `0x0B` [`SensorMetrics`], `0x0C`
-/// [`BootMetrics`], `0x0D` [`CameraMetrics`], `0x0E` [`VisionMetrics`]) passed to
-/// [`super::ChipTelemetry::poll_next_device_frame_extras`] and
+/// [`BootMetrics`], `0x0D` [`CameraMetrics`], `0x0E` [`VisionMetrics`], `0x0F` [`StageTimeline`])
+/// passed to [`super::ChipTelemetry::poll_next_device_frame_extras`] and
 /// [`super::ChipTelemetry::poll_next_wire_frame_extras`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TelemetryExtras<'a> {
@@ -228,6 +230,7 @@ pub struct TelemetryExtras<'a> {
     pub boot: Option<&'a BootMetrics>,
     pub camera: Option<&'a CameraMetrics>,
     pub vision: Option<&'a VisionMetrics>,
+    pub stage_timeline: Option<&'a StageTimeline>,
 }
 
 impl<'a> TelemetryExtras<'a> {
@@ -240,6 +243,7 @@ impl<'a> TelemetryExtras<'a> {
         boot: None,
         camera: None,
         vision: None,
+        stage_timeline: None,
     };
 
     pub const fn with_system(mut self, system: &'a SystemMetrics) -> Self {
@@ -282,7 +286,12 @@ impl<'a> TelemetryExtras<'a> {
         self
     }
 
-    pub(crate) fn encode_next(&self, pending_aux: &mut u8, out_buf: &mut [u8]) -> Option<usize> {
+    pub const fn with_stage_timeline(mut self, stage_timeline: &'a StageTimeline) -> Self {
+        self.stage_timeline = Some(stage_timeline);
+        self
+    }
+
+    pub(crate) fn encode_next(&self, pending_aux: &mut u16, out_buf: &mut [u8]) -> Option<usize> {
         if (*pending_aux & AUX_SYS) != 0
             && let Some(m) = self.system
             && let Ok(n) = m.encode(out_buf)
@@ -337,6 +346,13 @@ impl<'a> TelemetryExtras<'a> {
             && let Ok(n) = v.encode(out_buf)
         {
             *pending_aux &= !AUX_VISION;
+            return Some(n);
+        }
+        if (*pending_aux & AUX_STAGE_TIMELINE) != 0
+            && let Some(t) = self.stage_timeline
+            && let Ok(n) = t.encode(out_buf)
+        {
+            *pending_aux &= !AUX_STAGE_TIMELINE;
             return Some(n);
         }
         None
