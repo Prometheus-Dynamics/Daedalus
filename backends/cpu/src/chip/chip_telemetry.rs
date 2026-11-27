@@ -8,6 +8,7 @@
 //! into a caller-supplied byte slice via [`ChipTelemetry::poll_next_wire_frame`].
 
 use super::fault_log::{FaultEvent, FaultLog};
+use super::log_linear_hist::{LogLinearHist, RollingLogLinearHist};
 use super::metrics::{BudgetStatus, PipelineBudget};
 #[cfg(feature = "chip-params")]
 use super::param::{ParamTable, Tunable};
@@ -18,9 +19,13 @@ use super::system_metrics::{StreamInfo, SystemMetrics};
 use super::telemetry::{TelemetryConfig, TelemetryScheduler};
 
 /// Default bucket count for [`ChipTelemetry`]'s embedded [`LatencyHist`] (`base_shift = 4`:
-/// `16 us` resolution up to `131 ms` in 40 B RAM).
+/// `16 us` resolution up to `131 ms` in 52 B RAM).
 pub const DEFAULT_HIST_BUCKETS: usize = 14;
 const DEFAULT_HIST_BASE_SHIFT: u8 = 4;
+
+/// Default octave count for [`ChipTelemetry`]'s opt-in [`RollingLogLinearHist`] (`16` octaves
+/// x 8 sub-buckets = `0..262_143 us` at `1 us` base resolution with `<= 6.25%` quantile error).
+pub const DEFAULT_HDR_OCTAVES: usize = 16;
 
 /// System metadata snapshot supplied by firmware when building [`DeviceStats`] (`0x05`) or HUD
 /// lines without coupling [`ChipTelemetry`] to board-specific HALs.
@@ -68,6 +73,7 @@ pub struct ChipTelemetry<const STAGES: usize, const FAULTS: usize> {
     budget: PipelineBudget<STAGES>,
     fps: FpsMeter,
     latency: RollingLatencyHist<DEFAULT_HIST_BUCKETS>,
+    hdr_latency: Option<RollingLogLinearHist<DEFAULT_HDR_OCTAVES>>,
     cpu_load: CpuLoadMeter,
     scheduler: TelemetryScheduler,
     faults: FaultLog<FAULTS>,
@@ -86,13 +92,15 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
     ///
     /// By default, latency stats accumulate across the session (`window_samples = u32::MAX`);
     /// chain [`Self::with_window`] (e.g. `60` or `120` frames) for double-buffered rolling
-    /// windows that drop boot spikes automatically, [`Self::with_system_metrics`] for tag `0x07`
+    /// windows that drop boot spikes automatically, [`Self::with_hdr_latency`] for `<= 6.25%`
+    /// sub-octave `P50 / P90 / P99` precision, [`Self::with_system_metrics`] for tag `0x07`
     /// [`SystemMetrics`], and [`Self::with_stream_info`] for tag `0x08` [`StreamInfo`].
     pub const fn new(target_us: u32, config: TelemetryConfig) -> Self {
         Self {
             budget: PipelineBudget::new(target_us),
             fps: FpsMeter::new(),
             latency: RollingLatencyHist::with_base_shift(u32::MAX, DEFAULT_HIST_BASE_SHIFT),
+            hdr_latency: None,
             cpu_load: CpuLoadMeter::new(),
             scheduler: TelemetryScheduler::new(config),
             faults: FaultLog::new(),
@@ -126,13 +134,59 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
     /// one-time boot glitch.
     pub const fn with_window(mut self, window_samples: u32) -> Self {
         self.latency = RollingLatencyHist::with_base_shift(window_samples, DEFAULT_HIST_BASE_SHIFT);
+        if let Some(hdr) = self.hdr_latency {
+            self.hdr_latency = Some(RollingLogLinearHist::with_base_shift(
+                window_samples,
+                hdr.current().base_shift(),
+            ));
+        }
         self
+    }
+
+    /// Opts into sub-octave [`RollingLogLinearHist`] (`16` octaves, `base_shift = 0`,
+    /// `0..262_143 us`, `<= 6.25%` quantile error) so [`Self::device_stats`],
+    /// [`Self::format_hud_line`], and emitted `0x05` frames report high-precision `P50 / P90 / P99`.
+    pub const fn with_hdr_latency(self) -> Self {
+        self.with_hdr_latency_shift(0)
+    }
+
+    /// Like [`Self::with_hdr_latency`], with an explicit `base_shift` (`2^base_shift` us unit;
+    /// e.g. `2` for `4 us .. 1.05 s`).
+    pub const fn with_hdr_latency_shift(mut self, base_shift: u8) -> Self {
+        self.hdr_latency = Some(RollingLogLinearHist::with_base_shift(
+            self.latency.window_samples(),
+            base_shift,
+        ));
+        self
+    }
+
+    /// Enables (or resets) high-precision sub-octave latency telemetry at runtime using the
+    /// configured window length and `base_shift`.
+    pub fn enable_hdr_latency(&mut self, base_shift: u8) {
+        self.hdr_latency = Some(RollingLogLinearHist::with_base_shift(
+            self.latency.window_samples(),
+            base_shift,
+        ));
+    }
+
+    /// Disables high-precision sub-octave latency telemetry and reverts to [`LatencyHist`].
+    pub fn disable_hdr_latency(&mut self) {
+        self.hdr_latency = None;
+    }
+
+    /// Returns `true` when sub-octave [`RollingLogLinearHist`] telemetry is enabled.
+    #[inline]
+    pub const fn has_hdr_latency(&self) -> bool {
+        self.hdr_latency.is_some()
     }
 
     /// Updates the rolling latency window size (`0` clamps to `1`) at runtime.
     #[inline]
     pub fn set_latency_window(&mut self, window_samples: u32) {
         self.latency.set_window_samples(window_samples);
+        if let Some(hdr) = &mut self.hdr_latency {
+            hdr.set_window_samples(window_samples);
+        }
     }
 
     /// Opts into scheduling tag `0x07` [`SystemMetrics`] frames on the same cadence as `0x05`
@@ -182,6 +236,9 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
     pub fn record_frame(&mut self, active_us: u32, period_us: u32) -> BudgetStatus {
         let _ = self.fps.tick_period(period_us);
         self.latency.record(active_us);
+        if let Some(hdr) = &mut self.hdr_latency {
+            hdr.record(active_us);
+        }
         let _ = self.cpu_load.record(active_us, period_us);
         let status = self.budget.finish_frame_with(active_us);
         self.latch_due(status);
@@ -200,6 +257,9 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
             None => self.budget.target_us(),
         };
         self.latency.record(active_us);
+        if let Some(hdr) = &mut self.hdr_latency {
+            hdr.record(active_us);
+        }
         let _ = self.cpu_load.record(active_us, period_us);
         let status = self.budget.finish_frame_with(active_us);
         self.latch_due(status);
@@ -298,7 +358,10 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
 
     /// Builds a [`DeviceStats`] (`0x05`) snapshot from live meters and `ctx`.
     pub fn device_stats(&self, ctx: &DeviceContext) -> DeviceStats {
-        let mut stats = DeviceStats::from_meters(&self.fps, self.latency.current());
+        let mut stats = match &self.hdr_latency {
+            Some(hdr) => hdr.to_device_stats(&self.fps),
+            None => DeviceStats::from_meters(&self.fps, self.latency.current()),
+        };
         stats.frame_count = self.budget.frame().count;
         stats.drop_count = self.drop_count;
         stats.heap_used_bytes = ctx.heap_used_bytes;
@@ -311,7 +374,7 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
     }
 
     /// Formats a compact zero-`core::fmt`, zero-float live HUD line into `out`, e.g.
-    /// `"30.0 FPS AVG:21.4 P50:32.8 P90:32.8 P99:32.8 MAX:21.4ms HEAP:64K 42.0C CPU:64.2% F:2"`.
+    /// `"30.0 FPS AVG:21.4 P50:21.4 P90:21.4 P99:21.4 MAX:21.4ms HEAP:64K 42.0C CPU:64.2% F:2"`.
     ///
     /// Returns `true` if the full HUD line fit without truncation.
     pub fn format_hud_line<const N: usize>(
@@ -549,6 +612,21 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         &self.latency
     }
 
+    /// Active or most recently published high-precision [`LogLinearHist`] window when opted in via
+    /// [`Self::with_hdr_latency`].
+    pub const fn hdr_latency(&self) -> Option<&LogLinearHist<DEFAULT_HDR_OCTAVES>> {
+        match &self.hdr_latency {
+            Some(hdr) => Some(hdr.current()),
+            None => None,
+        }
+    }
+
+    /// Underlying double-buffered [`RollingLogLinearHist`] when opted in via
+    /// [`Self::with_hdr_latency`].
+    pub const fn rolling_hdr_latency(&self) -> Option<&RollingLogLinearHist<DEFAULT_HDR_OCTAVES>> {
+        self.hdr_latency.as_ref()
+    }
+
     pub const fn cpu_load(&self) -> &CpuLoadMeter {
         &self.cpu_load
     }
@@ -578,6 +656,9 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         self.budget.reset();
         self.fps.reset();
         self.latency.reset();
+        if let Some(hdr) = &mut self.hdr_latency {
+            hdr.reset();
+        }
         self.cpu_load.reset();
         self.scheduler.reset();
         self.faults.reset();

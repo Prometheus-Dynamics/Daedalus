@@ -250,6 +250,112 @@ impl<const OCTAVES: usize> LogLinearHist<OCTAVES> {
         self.total = sum;
     }
 
+    /// Merges all samples from `other` into `self` in place without heap allocation, floats, or
+    /// 64-bit division, preserving quantile fidelity across dual-core, multi-window, or
+    /// multi-board aggregation.
+    ///
+    /// When both histograms share the same `base_shift`, sub-bucket counts add directly (halving
+    /// both sides identically if any sub-bucket would exceed `u16::MAX` so relative weights stay
+    /// balanced). When `base_shift` differs, each non-zero sub-bucket of `other` is re-binned at
+    /// its representative midpoint into `self`.
+    pub fn merge(&mut self, other: &Self) {
+        if OCTAVES == 0 || other.total == 0 {
+            return;
+        }
+        if self.total == 0 && self.base_shift == other.base_shift {
+            *self = *other;
+            return;
+        }
+
+        if self.total == 0 {
+            self.min_us = other.min_us;
+            self.max_us = other.max_us;
+        } else {
+            if other.min_us < self.min_us {
+                self.min_us = other.min_us;
+            }
+            if other.max_us > self.max_us {
+                self.max_us = other.max_us;
+            }
+        }
+
+        // Merge mean accumulators with equal-weight halving if either would overflow u32.
+        let mut a_sum = self.sum_us;
+        let mut a_cnt = self.avg_count;
+        let mut b_sum = other.sum_us;
+        let mut b_cnt = other.avg_count;
+        if a_cnt > 0 && b_cnt > 0 && (a_sum > u32::MAX - b_sum || a_cnt > u32::MAX - b_cnt) {
+            a_sum >>= 1;
+            a_cnt = (a_cnt >> 1).max(1);
+            b_sum >>= 1;
+            b_cnt = (b_cnt >> 1).max(1);
+        }
+        self.sum_us = a_sum.saturating_add(b_sum);
+        self.avg_count = a_cnt.saturating_add(b_cnt);
+
+        if self.base_shift == other.base_shift {
+            let mut needs_halve = self.total > u32::MAX - other.total;
+            if !needs_halve {
+                'check: for oct in 0..OCTAVES {
+                    for sub in 0..SUB_BUCKETS_PER_OCTAVE {
+                        if u32::from(self.buckets[oct][sub]) + u32::from(other.buckets[oct][sub])
+                            > u32::from(u16::MAX)
+                        {
+                            needs_halve = true;
+                            break 'check;
+                        }
+                    }
+                }
+            }
+            let mut sum = 0u32;
+            for oct in 0..OCTAVES {
+                for sub in 0..SUB_BUCKETS_PER_OCTAVE {
+                    let merged = if needs_halve {
+                        (self.buckets[oct][sub] >> 1) + (other.buckets[oct][sub] >> 1)
+                    } else {
+                        self.buckets[oct][sub] + other.buckets[oct][sub]
+                    };
+                    self.buckets[oct][sub] = merged;
+                    sum = sum.saturating_add(u32::from(merged));
+                }
+            }
+            self.total = sum;
+        } else {
+            let mut incoming_shift = 0u8;
+            for oct in 0..OCTAVES {
+                for sub in 0..SUB_BUCKETS_PER_OCTAVE {
+                    let raw = other.buckets[oct][sub];
+                    if raw == 0 {
+                        continue;
+                    }
+                    let mut c = if incoming_shift >= 16 {
+                        0
+                    } else {
+                        raw >> incoming_shift
+                    };
+                    if c == 0 {
+                        continue;
+                    }
+                    let mid = other.bucket_midpoint_us(oct, sub);
+                    let (dst_oct, dst_sub) = self.bucket_of(mid);
+                    while u32::from(self.buckets[dst_oct][dst_sub]) + u32::from(c)
+                        > u32::from(u16::MAX)
+                        || self.total > u32::MAX - u32::from(c)
+                    {
+                        self.halve();
+                        c >>= 1;
+                        incoming_shift = incoming_shift.saturating_add(1);
+                        if c == 0 {
+                            break;
+                        }
+                    }
+                    self.buckets[dst_oct][dst_sub] += c;
+                    self.total += u32::from(c);
+                }
+            }
+        }
+    }
+
     /// Returns the integer microsecond percentile estimate for `pct` (`1..=100`), clamped to
     /// `[min_us, max_us]` so `p50_us <= p90_us <= p99_us <= max_us` always holds, or `0` when
     /// empty.

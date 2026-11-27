@@ -2,12 +2,15 @@ use core::mem::size_of;
 
 use daedalus_abi::counting::counted;
 use daedalus_cpu::chip::{
-    BenchSummary, DeviceStats, FpsMeter, LogLinearHist, RollingLogLinearHist,
-    SUB_BUCKETS_PER_OCTAVE, StrBuf,
+    BenchSummary, ChipTelemetry, DEFAULT_HDR_OCTAVES, DeviceContext, DeviceStats, FpsMeter,
+    LogLinearHist, RollingLogLinearHist, SUB_BUCKETS_PER_OCTAVE, StrBuf,
 };
 
 static STATIC_HIST: LogLinearHist<16> = LogLinearHist::new();
 static STATIC_ROLLING: RollingLogLinearHist<16> = RollingLogLinearHist::new(60);
+static STATIC_TEL_HDR: ChipTelemetry<3, 4> = ChipTelemetry::with_cadence(33_333, 30, 0)
+    .with_window(60)
+    .with_hdr_latency();
 
 fn exact_percentile(sorted: &[u32], pct: u8) -> u32 {
     assert!(!sorted.is_empty());
@@ -319,4 +322,170 @@ fn rolling_log_linear_hist_rotates_windows_integrates_stats_and_bench_with_zero_
     assert!(!rolling.has_published());
     assert_eq!(rolling.avg_us(), 0);
     assert_eq!(rolling.lifetime_max_us(), 0);
+}
+
+#[test]
+fn log_linear_hist_merge_matches_combined_samples_handles_overflow_and_shift_mismatch() {
+    // Dual-core / multi-board split: merging core0 + core1 must match recording all samples in one.
+    let mut core0 = LogLinearHist::<16>::new();
+    let mut core1 = LogLinearHist::<16>::new();
+    let mut combined = LogLinearHist::<16>::new();
+
+    for i in 0..100u32 {
+        let a = 12_000 + (i * 150); // 12_000 .. 26_850 us
+        let b = 48_000 + (i * 440); // 48_000 .. 91_560 us
+        core0.record(a);
+        core1.record(b);
+        combined.record(a);
+        combined.record(b);
+    }
+
+    let (merged, allocated) = counted(|| {
+        let mut dst = core0;
+        dst.merge(&core1);
+        // Merging an empty histogram is a clean no-op.
+        let empty = LogLinearHist::<16>::new();
+        dst.merge(&empty);
+        // Merging into an empty histogram copies identically.
+        let mut into_empty = LogLinearHist::<16>::new();
+        into_empty.merge(&dst);
+        assert_eq!(into_empty, dst);
+        dst
+    });
+    assert_eq!(allocated, 0);
+    assert_eq!(merged, combined);
+    assert_eq!(merged.count(), 200);
+    assert_eq!(merged.avg_us(), combined.avg_us());
+    assert_eq!(merged.p50_us(), combined.p50_us());
+    assert_eq!(merged.p90_us(), combined.p90_us());
+    assert_eq!(merged.p99_us(), combined.p99_us());
+    assert_eq!(merged.max_us(), combined.max_us());
+
+    // Overflow-resilient merge: two histograms each with 50_000 samples in one bin exceed u16::MAX
+    // on merge, triggering simultaneous equal-weight halving while keeping exact mean & quantiles.
+    let mut h_a = LogLinearHist::<16>::new();
+    let mut h_b = LogLinearHist::<16>::new();
+    for _ in 0..50_000u32 {
+        h_a.record(20_000);
+        h_b.record(20_000);
+    }
+    for _ in 0..2_000u32 {
+        h_b.record(80_000);
+    }
+    h_a.merge(&h_b);
+    // Exact mean = (100_000*20_000 + 2_000*80_000) / 102_000 = 21_176 us; 1.96% tail -> p99 ~ 80_000.
+    assert!(h_a.avg_us().abs_diff(21_176) <= 2);
+    assert!(h_a.p50_us().abs_diff(20_000) * 16 <= 20_000);
+    assert!(h_a.p99_us().abs_diff(80_000) * 16 <= 80_000);
+    assert_eq!(h_a.max_us(), 80_000);
+    assert!(
+        h_a.p50_us() <= h_a.p90_us()
+            && h_a.p90_us() <= h_a.p99_us()
+            && h_a.p99_us() <= h_a.max_us()
+    );
+
+    // Cross-base_shift merge: base_shift = 0 re-bins cleanly into base_shift = 2.
+    let mut fine = LogLinearHist::<16>::with_base_shift(0);
+    let mut coarse = LogLinearHist::<16>::with_base_shift(2);
+    for _ in 0..80 {
+        fine.record(54_000);
+    }
+    for _ in 0..20 {
+        fine.record(88_000);
+    }
+    for _ in 0..50 {
+        coarse.record(54_000);
+    }
+    coarse.merge(&fine);
+    assert_eq!(coarse.base_shift(), 2);
+    assert_eq!(coarse.count(), 150);
+    assert_eq!(coarse.max_us(), 88_000);
+    assert!(coarse.p50_us().abs_diff(54_000) * 16 <= 54_000);
+    assert!(coarse.p90_us().abs_diff(88_000) * 16 <= 88_000);
+    assert!(
+        coarse.p50_us() <= coarse.p90_us()
+            && coarse.p90_us() <= coarse.p99_us()
+            && coarse.p99_us() <= coarse.max_us()
+    );
+}
+
+#[test]
+fn chip_telemetry_opt_in_hdr_latency_delivers_high_precision_wire_and_hud_with_zero_alloc() {
+    assert_eq!(DEFAULT_HDR_OCTAVES, 16);
+    assert!(STATIC_TEL_HDR.has_hdr_latency());
+    assert_eq!(
+        STATIC_TEL_HDR
+            .rolling_hdr_latency()
+            .unwrap()
+            .window_samples(),
+        60
+    );
+
+    // Order-independent builder: with_hdr_latency().with_window(20) == with_window(20).with_hdr_latency().
+    let tel_a = ChipTelemetry::<2, 2>::with_cadence(33_333, 20, 0)
+        .with_hdr_latency()
+        .with_window(20);
+    let mut tel_hdr = ChipTelemetry::<2, 2>::with_cadence(33_333, 20, 0)
+        .with_window(20)
+        .with_hdr_latency();
+    let mut tel_coarse = ChipTelemetry::<2, 2>::with_cadence(33_333, 20, 0).with_window(20);
+    assert_eq!(tel_a, tel_hdr);
+    assert!(!tel_coarse.has_hdr_latency());
+    assert!(tel_coarse.hdr_latency().is_none());
+
+    let ctx = DeviceContext {
+        heap_used_bytes: 64 * 1024,
+        heap_free_bytes: 192 * 1024,
+        uptime_s: 120,
+        temp_c_x10: 420,
+        cpu_mhz: 360,
+        active_cores: 2,
+    };
+    let mut hud_hdr = StrBuf::<128>::new();
+    let mut wire = [0u8; 128];
+
+    // Feed 20 frames across 54..91.8 ms (same shape where coarse log2 jumps to 65.5 / 91.8 ms).
+    let ((stats_hdr, stats_coarse, wire_decoded, hud_ok), allocated) = counted(|| {
+        for i in 0..20u32 {
+            let active = if i < 16 {
+                54_000
+            } else if i < 19 {
+                70_000
+            } else {
+                91_788
+            };
+            tel_hdr.record_frame(active, 60_000);
+            tel_coarse.record_frame(active, 60_000);
+        }
+        let stats_hdr = tel_hdr.device_stats(&ctx);
+        let stats_coarse = tel_coarse.device_stats(&ctx);
+        let hud_ok = tel_hdr.format_hud_line(&ctx, &mut hud_hdr);
+        let n = tel_hdr.poll_next_device_frame(&ctx, &mut wire).unwrap();
+        let wire_decoded = DeviceStats::decode(&wire[..n]).unwrap();
+        (stats_hdr, stats_coarse, wire_decoded, hud_ok)
+    });
+    assert_eq!(allocated, 0);
+    assert!(hud_ok);
+    assert_eq!(wire_decoded, stats_hdr);
+
+    // Coarse LatencyHist rounds 54_000 -> 65_536 (+21.4%) and 70_000 -> 91_788 (+31.1%).
+    assert_eq!(stats_coarse.p50_us, 65_536);
+    assert_eq!(stats_coarse.p90_us, 91_788);
+    // HDR LogLinearHist stays within 6.25% of true 54_000 / 70_000 / 91_788 us!
+    assert!(stats_hdr.p50_us.abs_diff(54_000) * 16 <= 54_000);
+    assert!(stats_hdr.p90_us.abs_diff(70_000) * 16 <= 70_000);
+    assert_eq!(stats_hdr.max_us, 91_788);
+    assert!(stats_hdr.p50_us <= stats_hdr.p90_us);
+    assert!(stats_hdr.p90_us <= stats_hdr.p99_us);
+    assert!(stats_hdr.p99_us <= stats_hdr.max_us);
+    assert!(hud_hdr.as_str().contains("P50:55.3 P90:69.6"));
+    assert!(!hud_hdr.as_str().contains("MIN"));
+
+    // Runtime toggle + reset work cleanly.
+    tel_hdr.reset();
+    assert_eq!(tel_hdr.hdr_latency().unwrap().count(), 0);
+    tel_hdr.disable_hdr_latency();
+    assert!(!tel_hdr.has_hdr_latency());
+    tel_hdr.enable_hdr_latency(2);
+    assert_eq!(tel_hdr.hdr_latency().unwrap().base_shift(), 2);
 }
