@@ -115,6 +115,9 @@ mod chip_stage_timeline;
 #[path = "chip_stall.rs"]
 mod chip_stall;
 #[cfg(feature = "chip")]
+#[path = "chip_stereo.rs"]
+mod chip_stereo;
+#[cfg(feature = "chip")]
 #[path = "chip_system_metrics.rs"]
 mod chip_system_metrics;
 #[cfg(feature = "chip")]

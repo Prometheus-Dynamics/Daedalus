@@ -35,6 +35,7 @@ mod slot_ring;
 mod stage_timeline;
 mod stall;
 mod stats;
+mod stereo;
 mod str_buf;
 mod system_metrics;
 mod telemetry;
@@ -106,6 +107,7 @@ pub use stats::{
     CpuLoadMeter, DeviceStats, FpsMeter, LatencyHist, PerfTier, period_us_to_fps_x10,
     ratio_to_permille,
 };
+pub use stereo::StereoMetrics;
 pub use str_buf::StrBuf;
 pub use system_metrics::{CoreLoadTracker, StreamInfo, SystemMetrics};
 pub use telemetry::{TelemetryConfig, TelemetryDue, TelemetryScheduler};

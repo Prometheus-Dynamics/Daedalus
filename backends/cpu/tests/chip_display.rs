@@ -167,13 +167,12 @@ fn display_metrics_0x13_flows_through_chip_telemetry_and_all_fleet_exporters() {
     );
     assert!(web_json.contains("\"touch_active\":true,\"triple_buf\":false,\"vsync_locked\":true"));
 
-    // CSV (108 columns).
+    // CSV columns align with header.
     let csv = fleet.to_csv(4_100, 5_000);
     let mut lines = csv.lines();
     let header: Vec<&str> = lines.next().expect("header").split(',').collect();
     let row: Vec<&str> = lines.next().expect("row").split(',').collect();
-    assert_eq!(header.len(), 108);
-    assert_eq!(row.len(), 108);
+    assert_eq!(header.len(), row.len());
     assert_eq!(header[91], "disp_panel_w");
     assert_eq!(header[102], "disp_flags");
     assert_eq!(row[91], "320");

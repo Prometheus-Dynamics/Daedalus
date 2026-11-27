@@ -9,7 +9,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write as _;
 
-use crate::chip::{DisplayMetrics, FlowMetrics, PoseMetrics, StageTimeline, StreamInfo};
+use crate::chip::{
+    DisplayMetrics, FlowMetrics, PoseMetrics, StageTimeline, StereoMetrics, StreamInfo,
+};
 use crate::fleet::{DeviceRecord, FleetTelemetry};
 use crate::fleet_alerts::{
     AlertSeverity, AlertThresholds, FleetAlertEvaluator, compute_board_count_summary,
@@ -385,6 +387,13 @@ fn write_board_status(
         None => out.push_str("null"),
     }
 
+    // Stereo disparity / depth / LRC.
+    out.push_str(",\"stereo\":");
+    match rec.stereo_metrics {
+        Some(s) => write_stereo(out, &s),
+        None => out.push_str("null"),
+    }
+
     out.push('}');
 }
 
@@ -554,6 +563,27 @@ fn write_display(out: &mut String, d: &DisplayMetrics) {
         d.is_touch_active(),
         d.is_triple_buf(),
         d.is_vsync_locked()
+    );
+}
+
+fn write_stereo(out: &mut String, s: &StereoMetrics) {
+    let _ = write!(
+        out,
+        "{{\"disparity_us\":{},\"valid_pct_x100\":{},\"lrc_rejected_pct_x100\":{},\"nearest_depth_mm\":{},\"nearest_sector_idx\":{},\"max_disparity\":{},\"baseline_um_x10\":{},\"focal_px\":{},\"flags\":{},\"valid\":{},\"lrc_enabled\":{},\"obstacle_near\":{},\"subpixel\":{},\"rectified\":{}}}",
+        s.disparity_us,
+        s.valid_pct_x100,
+        s.lrc_rejected_pct_x100,
+        s.nearest_depth_mm,
+        s.nearest_sector_idx,
+        s.max_disparity,
+        s.baseline_um_x10,
+        s.focal_px,
+        s.flags,
+        s.is_valid(),
+        s.is_lrc_enabled(),
+        s.is_obstacle_near(),
+        s.is_subpixel(),
+        s.is_rectified()
     );
 }
 

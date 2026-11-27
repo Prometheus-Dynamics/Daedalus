@@ -69,6 +69,7 @@ pub(crate) fn render_terminal_dashboard(
         write_cycle_profile_line(&mut out, rec, use_color);
         write_flow_line(&mut out, rec, use_color);
         write_display_line(&mut out, rec, use_color);
+        write_stereo_line(&mut out, rec, use_color);
     }
     out
 }
@@ -454,6 +455,28 @@ fn write_display_line(out: &mut String, rec: &DeviceRecord, use_color: bool) {
     out.push_str("  ");
     push_ansi(out, use_color, color);
     out.push_str("DISP");
+    push_ansi(out, use_color, RESET);
+    out.push_str("  ");
+    out.push_str(hud.as_str());
+    out.push('\n');
+}
+
+fn write_stereo_line(out: &mut String, rec: &DeviceRecord, use_color: bool) {
+    let Some(s) = rec.stereo_metrics else {
+        return;
+    };
+    let mut hud = crate::chip::StrBuf::<96>::new();
+    let _ = s.format_hud(&mut hud);
+    let color = if s.is_obstacle_near() {
+        RED
+    } else if s.is_valid() {
+        GREEN
+    } else {
+        CYAN
+    };
+    out.push_str("  ");
+    push_ansi(out, use_color, color);
+    out.push_str("STEREO");
     push_ansi(out, use_color, RESET);
     out.push_str("  ");
     out.push_str(hud.as_str());

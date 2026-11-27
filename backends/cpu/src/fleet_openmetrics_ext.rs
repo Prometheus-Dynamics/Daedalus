@@ -1,5 +1,5 @@
-//! Extended OpenMetrics / Prometheus exposition families (`0x0F..=0x13`: `StageTimeline`,
-//! `PoseMetrics`, `CycleProfile`, `FlowMetrics`, and `DisplayMetrics`).
+//! Extended OpenMetrics / Prometheus exposition families (`0x0F..=0x14`: `StageTimeline`,
+//! `PoseMetrics`, `CycleProfile`, `FlowMetrics`, `DisplayMetrics`, and `StereoMetrics`).
 
 use alloc::string::String;
 use core::fmt::Write as _;
@@ -286,6 +286,63 @@ pub(crate) fn render_ext_families(
                 out.push_str("mcu_display_vsync_timeouts_total{device=\"");
                 write_escaped_label(out, id);
                 let _ = writeln!(out, "\"}} {}", d.vsync_timeouts);
+            }
+        }
+    }
+
+    // 19. StereoMetrics families (emitted only when at least one device reports tag 0x14)
+    if devices.iter().any(|(_, r)| r.stereo_metrics.is_some()) {
+        out.push_str(
+            "# HELP mcu_stereo_disparity_us Stereo disparity computation duration in us.\n",
+        );
+        out.push_str("# TYPE mcu_stereo_disparity_us gauge\n");
+        for &(id, rec) in devices {
+            if let Some(s) = rec.stereo_metrics {
+                out.push_str("mcu_stereo_disparity_us{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", s.disparity_us);
+            }
+        }
+        out.push_str("# HELP mcu_stereo_valid_pct Percentage of valid disparity pixels.\n");
+        out.push_str("# TYPE mcu_stereo_valid_pct gauge\n");
+        for &(id, rec) in devices {
+            if let Some(s) = rec.stereo_metrics {
+                out.push_str("mcu_stereo_valid_pct{device=\"");
+                write_escaped_label(out, id);
+                out.push_str("\"} ");
+                write_tenths(out, s.valid_pct_x10());
+                out.push('\n');
+            }
+        }
+        out.push_str(
+            "# HELP mcu_stereo_lrc_rejected_pct Percentage of pixels rejected by LRC check.\n",
+        );
+        out.push_str("# TYPE mcu_stereo_lrc_rejected_pct gauge\n");
+        for &(id, rec) in devices {
+            if let Some(s) = rec.stereo_metrics {
+                out.push_str("mcu_stereo_lrc_rejected_pct{device=\"");
+                write_escaped_label(out, id);
+                out.push_str("\"} ");
+                write_tenths(out, s.lrc_rejected_pct_x10());
+                out.push('\n');
+            }
+        }
+        out.push_str("# HELP mcu_stereo_nearest_depth_mm Nearest obstacle depth in millimeters.\n");
+        out.push_str("# TYPE mcu_stereo_nearest_depth_mm gauge\n");
+        for &(id, rec) in devices {
+            if let Some(s) = rec.stereo_metrics {
+                out.push_str("mcu_stereo_nearest_depth_mm{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", s.nearest_depth_mm);
+            }
+        }
+        out.push_str("# HELP mcu_stereo_max_disparity Maximum stereo disparity search range.\n");
+        out.push_str("# TYPE mcu_stereo_max_disparity gauge\n");
+        for &(id, rec) in devices {
+            if let Some(s) = rec.stereo_metrics {
+                out.push_str("mcu_stereo_max_disparity{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", s.max_disparity);
             }
         }
     }

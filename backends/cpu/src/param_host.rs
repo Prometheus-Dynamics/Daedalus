@@ -9,14 +9,14 @@ use crate::chip::wire::{
     Reader, TAG_BOOT_METRICS, TAG_CAMERA_METRICS, TAG_CYCLE_PROFILE, TAG_DEVICE_STATS,
     TAG_DISPLAY_METRICS, TAG_FAULT_LOG, TAG_FLOW_METRICS, TAG_LINK_METRICS, TAG_PARAM_PATCH,
     TAG_PARAM_SNAPSHOT, TAG_PIPELINE_BUDGET, TAG_POSE_METRICS, TAG_POWER_METRICS,
-    TAG_SENSOR_METRICS, TAG_STAGE_METRICS, TAG_STAGE_TIMELINE, TAG_STREAM_INFO, TAG_SYSTEM_METRICS,
-    TAG_VISION_METRICS, WIRE_VERSION,
+    TAG_SENSOR_METRICS, TAG_STAGE_METRICS, TAG_STAGE_TIMELINE, TAG_STEREO_METRICS, TAG_STREAM_INFO,
+    TAG_SYSTEM_METRICS, TAG_VISION_METRICS, WIRE_VERSION,
 };
 use crate::chip::{
     BootMetrics, CameraMetrics, CycleProfile, DeviceStats, DisplayMetrics, FlowMetrics,
     LinkMetrics, PARAM_ENTRY_MAX_LEN, PARAM_FRAME_HEADER_LEN, ParamError, ParamFrameKind,
     ParamSpec, ParamUpdate, PoseMetrics, PowerMetrics, Scalar, SensorMetrics, StageTimeline,
-    StreamInfo, SystemMetrics, VisionMetrics, encode_param_frame,
+    StereoMetrics, StreamInfo, SystemMetrics, VisionMetrics, encode_param_frame,
 };
 pub use crate::chip::{
     FaultLogReport, PipelineBudgetReport, StageMetricsReport, decode_fault_log,
@@ -241,9 +241,11 @@ pub enum ChipWireFrame {
     FlowMetrics(FlowMetrics),
     /// Tag `0x13`: display panel, VSYNC, backlight & touch telemetry (`32` B LE).
     DisplayMetrics(DisplayMetrics),
+    /// Tag `0x14`: stereo disparity, LRC validity & nearest-obstacle depth telemetry (`24` B LE).
+    StereoMetrics(StereoMetrics),
 }
 
-/// Any versioned chip binary wire frame (`0x01..=0x13`), with parameter ids resolved to names.
+/// Any versioned chip binary wire frame (`0x01..=0x14`), with parameter ids resolved to names.
 #[derive(Clone, Debug, PartialEq)]
 pub enum NamedChipWireFrame<'a> {
     /// Tag `0x01`: per-stage integer microsecond timing report.
@@ -284,9 +286,11 @@ pub enum NamedChipWireFrame<'a> {
     FlowMetrics(FlowMetrics),
     /// Tag `0x13`: display panel, VSYNC, backlight & touch telemetry (`32` B LE).
     DisplayMetrics(DisplayMetrics),
+    /// Tag `0x14`: stereo disparity, LRC validity & nearest-obstacle depth telemetry (`24` B LE).
+    StereoMetrics(StereoMetrics),
 }
 
-/// Dispatches any versioned chip binary wire frame (`0x01..=0x13`) by its leading tag byte.
+/// Dispatches any versioned chip binary wire frame (`0x01..=0x14`) by its leading tag byte.
 pub fn decode_chip_frame(frame: &[u8]) -> Result<ChipWireFrame, ParamError> {
     match frame.first().copied() {
         Some(TAG_STAGE_METRICS) => Ok(ChipWireFrame::StageMetrics(decode_stage_metrics(frame)?)),
@@ -318,11 +322,12 @@ pub fn decode_chip_frame(frame: &[u8]) -> Result<ChipWireFrame, ParamError> {
         Some(TAG_DISPLAY_METRICS) => Ok(ChipWireFrame::DisplayMetrics(DisplayMetrics::decode(
             frame,
         )?)),
+        Some(TAG_STEREO_METRICS) => Ok(ChipWireFrame::StereoMetrics(StereoMetrics::decode(frame)?)),
         _ => Err(ParamError::Malformed),
     }
 }
 
-/// Dispatches any versioned chip binary wire frame (`0x01..=0x13`), resolving parameter ids against
+/// Dispatches any versioned chip binary wire frame (`0x01..=0x14`), resolving parameter ids against
 /// `names`.
 pub fn decode_chip_frame_named<'a>(
     names: &'a [&str],
@@ -374,6 +379,9 @@ pub fn decode_chip_frame_named<'a>(
         Some(TAG_DISPLAY_METRICS) => Ok(NamedChipWireFrame::DisplayMetrics(
             DisplayMetrics::decode(frame)?,
         )),
+        Some(TAG_STEREO_METRICS) => Ok(NamedChipWireFrame::StereoMetrics(StereoMetrics::decode(
+            frame,
+        )?)),
         _ => Err(ParamError::Malformed),
     }
 }

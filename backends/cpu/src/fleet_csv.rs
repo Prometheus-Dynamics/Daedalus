@@ -11,7 +11,7 @@ use crate::chip::StreamInfo;
 use crate::fleet::FleetTelemetry;
 use crate::fleet_bench::FleetBenchTable;
 
-const FLEET_CSV_HEADER: &str = "device_id,status,age_ms,stream_width,stream_height,stream_fourcc,detected_count,fps,avg_us,p50_us,p90_us,p99_us,max_us,cpu_pct,sram_used_kb,sram_total_kb,psram_used_kb,psram_total_kb,power_mw,energy_uwh,link_tx_bps,link_rx_bps,link_rx_errors,link_busy_drops,link_reconnects,link_rtt_us,sensor_roll_cdeg,sensor_pitch_cdeg,sensor_yaw_cdeg,sensor_mag_heading_cdeg,sensor_pressure_pa,sensor_humidity_pct_x100,boot_count,reset_reason,crash_count,wdt_count,active_slot,firmware_version,firmware_hash,boot_uptime_ms,cam_width,cam_height,cam_fps,cam_exposure_us,cam_gain_q8,cam_disp_boost_q8,cam_mean_luma,cam_wb_r_q8,cam_wb_g_q8,cam_wb_b_q8,cam_csi_drops,cam_display_underruns,vis_width,vis_height,vis_full_us,vis_trk_us,vis_detected_count,vis_relock_hits,vis_fallback_count,vis_pose_count,vis_subpx_err_x100,vis_mode_flags,stage_count,stage_total_us,stage_summary,pose_tag_id,pose_tag_count,pose_flags,pose_tx_mm,pose_ty_mm,pose_tz_mm,pose_roll_cdeg,pose_pitch_cdeg,pose_yaw_cdeg,pose_reproj_err_x100,pose_solve_us,cycle_count,cycle_total_us,cycle_total_k,cycle_cpu_mhz,cycle_summary,flow_corners,flow_tracks_ok,flow_inliers,flow_blobs,flow_ego_dx_q4,flow_ego_dy_q4,flow_mad_q4,flow_detect_us,flow_track_us,flow_flags,disp_panel_w,disp_panel_h,disp_refresh_hz_x10,disp_backlight_permille,disp_draw_us,disp_commit_us,disp_vsync_wait_us,disp_underruns,disp_vsync_timeouts,disp_touch_x,disp_touch_y,disp_flags,chip_temp_c,heap_used_bytes,overruns,fault_total,param_count\r\n";
+const FLEET_CSV_HEADER: &str = "device_id,status,age_ms,stream_width,stream_height,stream_fourcc,detected_count,fps,avg_us,p50_us,p90_us,p99_us,max_us,cpu_pct,sram_used_kb,sram_total_kb,psram_used_kb,psram_total_kb,power_mw,energy_uwh,link_tx_bps,link_rx_bps,link_rx_errors,link_busy_drops,link_reconnects,link_rtt_us,sensor_roll_cdeg,sensor_pitch_cdeg,sensor_yaw_cdeg,sensor_mag_heading_cdeg,sensor_pressure_pa,sensor_humidity_pct_x100,boot_count,reset_reason,crash_count,wdt_count,active_slot,firmware_version,firmware_hash,boot_uptime_ms,cam_width,cam_height,cam_fps,cam_exposure_us,cam_gain_q8,cam_disp_boost_q8,cam_mean_luma,cam_wb_r_q8,cam_wb_g_q8,cam_wb_b_q8,cam_csi_drops,cam_display_underruns,vis_width,vis_height,vis_full_us,vis_trk_us,vis_detected_count,vis_relock_hits,vis_fallback_count,vis_pose_count,vis_subpx_err_x100,vis_mode_flags,stage_count,stage_total_us,stage_summary,pose_tag_id,pose_tag_count,pose_flags,pose_tx_mm,pose_ty_mm,pose_tz_mm,pose_roll_cdeg,pose_pitch_cdeg,pose_yaw_cdeg,pose_reproj_err_x100,pose_solve_us,cycle_count,cycle_total_us,cycle_total_k,cycle_cpu_mhz,cycle_summary,flow_corners,flow_tracks_ok,flow_inliers,flow_blobs,flow_ego_dx_q4,flow_ego_dy_q4,flow_mad_q4,flow_detect_us,flow_track_us,flow_flags,disp_panel_w,disp_panel_h,disp_refresh_hz_x10,disp_backlight_permille,disp_draw_us,disp_commit_us,disp_vsync_wait_us,disp_underruns,disp_vsync_timeouts,disp_touch_x,disp_touch_y,disp_flags,stereo_disparity_us,stereo_valid_pct_x100,stereo_lrc_rejected_pct_x100,stereo_nearest_depth_mm,stereo_nearest_sector_idx,stereo_max_disparity,stereo_baseline_um_x10,stereo_focal_px,stereo_flags,chip_temp_c,heap_used_bytes,overruns,fault_total,param_count\r\n";
 
 const BENCH_CSV_HEADER: &str = "device_id,width,height,fourcc,samples,fps,avg_us,p50_us,p90_us,p99_us,max_us,tier_met_fps,core0_pct,core1_pct,core2_pct,core3_pct,peak_chip_temp_c,peak_sensor_temp_c,sram_used_kb,sram_total_kb,sram_headroom_kb,psram_used_kb,psram_total_kb,psram_headroom_kb\r\n";
 
@@ -266,6 +266,25 @@ pub(crate) fn fleet_to_csv(fleet: &FleetTelemetry, now_ms: u64, stale_after_ms: 
                 );
             }
             None => out.push_str(",,,,,,,,,,,,"),
+        }
+
+        match rec.stereo_metrics {
+            Some(s) => {
+                let _ = write!(
+                    out,
+                    ",{},{},{},{},{},{},{},{},{}",
+                    s.disparity_us,
+                    s.valid_pct_x100,
+                    s.lrc_rejected_pct_x100,
+                    s.nearest_depth_mm,
+                    s.nearest_sector_idx,
+                    s.max_disparity,
+                    s.baseline_um_x10,
+                    s.focal_px,
+                    s.flags
+                );
+            }
+            None => out.push_str(",,,,,,,,,"),
         }
 
         out.push(',');

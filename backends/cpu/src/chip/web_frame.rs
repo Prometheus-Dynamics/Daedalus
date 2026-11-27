@@ -10,9 +10,12 @@
 use super::camera::CameraMetrics;
 use super::display::DisplayMetrics;
 use super::stats::DeviceStats;
+use super::stereo::StereoMetrics;
 use super::system_metrics::SystemMetrics;
 use super::vision::VisionMetrics;
-pub use super::web_frame_metrics::write_openmetrics_no_std;
+pub use super::web_frame_metrics::{
+    write_openmetrics_no_std, write_openmetrics_with_metrics_no_std,
+};
 
 /// Maximum request-line length accepted by [`parse_http_request`] (prevents unbounded scanning).
 pub const MAX_REQUEST_LINE_LEN: usize = 256;
@@ -257,6 +260,52 @@ pub fn write_sse_data_frame(
     Ok(w.len())
 }
 
+/// Optional auxiliary telemetry snapshots passed to [`write_status_json_with_metrics_no_std`]
+/// and [`write_openmetrics_with_metrics_no_std`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StatusMetrics<'a> {
+    pub system: Option<&'a SystemMetrics>,
+    pub camera: Option<&'a CameraMetrics>,
+    pub vision: Option<&'a VisionMetrics>,
+    pub display: Option<&'a DisplayMetrics>,
+    pub stereo: Option<&'a StereoMetrics>,
+}
+
+impl<'a> StatusMetrics<'a> {
+    pub const EMPTY: Self = Self {
+        system: None,
+        camera: None,
+        vision: None,
+        display: None,
+        stereo: None,
+    };
+
+    pub const fn with_system(mut self, system: &'a SystemMetrics) -> Self {
+        self.system = Some(system);
+        self
+    }
+
+    pub const fn with_camera(mut self, camera: &'a CameraMetrics) -> Self {
+        self.camera = Some(camera);
+        self
+    }
+
+    pub const fn with_vision(mut self, vision: &'a VisionMetrics) -> Self {
+        self.vision = Some(vision);
+        self
+    }
+
+    pub const fn with_display(mut self, display: &'a DisplayMetrics) -> Self {
+        self.display = Some(display);
+        self
+    }
+
+    pub const fn with_stereo(mut self, stereo: &'a StereoMetrics) -> Self {
+        self.stereo = Some(stereo);
+        self
+    }
+}
+
 /// Writes a compact single-line RFC 8259 JSON board-status snapshot directly into `out` with zero
 /// heap allocations, zero `core::fmt`, zero soft-float, and zero 64-bit division.
 ///
@@ -269,6 +318,27 @@ pub fn write_status_json_no_std(
     camera: Option<&CameraMetrics>,
     vision: Option<&VisionMetrics>,
     display: Option<&DisplayMetrics>,
+) -> Result<usize, WebFrameError> {
+    write_status_json_with_metrics_no_std(
+        out,
+        stats,
+        &StatusMetrics {
+            system,
+            camera,
+            vision,
+            display,
+            stereo: None,
+        },
+    )
+}
+
+/// Writes a compact single-line RFC 8259 JSON board-status snapshot including optional
+/// [`StereoMetrics`] (`"stereo"`) with zero heap, zero `core::fmt`, zero soft-float, and zero
+/// 64-bit division.
+pub fn write_status_json_with_metrics_no_std(
+    out: &mut [u8],
+    stats: &DeviceStats,
+    metrics: &StatusMetrics<'_>,
 ) -> Result<usize, WebFrameError> {
     let mut w = ByteWriter::new(out);
     w.bytes(b"{\"schema_version\":1,\"fps\":")?;
@@ -304,23 +374,28 @@ pub fn write_status_json_no_std(
     w.u32(u32::from(stats.active_cores))?;
 
     w.bytes(b",\"system\":")?;
-    match system {
-        Some(sys) => write_system_json(&mut w, sys)?,
+    match metrics.system {
+        Some(sys) => super::web_frame_metrics::write_system_json(&mut w, sys)?,
         None => w.bytes(b"null")?,
     }
     w.bytes(b",\"camera\":")?;
-    match camera {
-        Some(cam) => write_camera_json(&mut w, cam)?,
+    match metrics.camera {
+        Some(cam) => super::web_frame_metrics::write_camera_json(&mut w, cam)?,
         None => w.bytes(b"null")?,
     }
     w.bytes(b",\"vision\":")?;
-    match vision {
-        Some(vis) => write_vision_json(&mut w, vis)?,
+    match metrics.vision {
+        Some(vis) => super::web_frame_metrics::write_vision_json(&mut w, vis)?,
         None => w.bytes(b"null")?,
     }
     w.bytes(b",\"display\":")?;
-    match display {
-        Some(disp) => write_display_json(&mut w, disp)?,
+    match metrics.display {
+        Some(disp) => super::web_frame_metrics::write_display_json(&mut w, disp)?,
+        None => w.bytes(b"null")?,
+    }
+    w.bytes(b",\"stereo\":")?;
+    match metrics.stereo {
+        Some(st) => super::web_frame_metrics::write_stereo_json(&mut w, st)?,
         None => w.bytes(b"null")?,
     }
     w.byte(b'}')?;
@@ -349,109 +424,6 @@ pub fn write_param_ack_json_no_std(
     }
     w.byte(b'}')?;
     Ok(w.len())
-}
-
-fn write_system_json(w: &mut ByteWriter<'_>, s: &SystemMetrics) -> Result<(), WebFrameError> {
-    let count = usize::from(s.core_count).min(SystemMetrics::MAX_CORES);
-    w.bytes(b"{\"core_count\":")?;
-    w.u32(count as u32)?;
-    w.bytes(b",\"core_permille\":[")?;
-    for i in 0..count {
-        if i > 0 {
-            w.byte(b',')?;
-        }
-        w.u32(u32::from(s.core_permille[i]))?;
-    }
-    w.bytes(b"],\"sram_used_kb\":")?;
-    w.u32(s.sram_used_kb)?;
-    w.bytes(b",\"sram_total_kb\":")?;
-    w.u32(s.sram_total_kb)?;
-    w.bytes(b",\"psram_used_kb\":")?;
-    w.u32(s.psram_used_kb)?;
-    w.bytes(b",\"psram_total_kb\":")?;
-    w.u32(s.psram_total_kb)?;
-    w.bytes(b",\"chip_temp_c\":")?;
-    match s.chip_temp_c_x10() {
-        Some(t) => w.signed_tenths(i32::from(t))?,
-        None => w.bytes(b"null")?,
-    }
-    w.byte(b'}')
-}
-
-fn write_camera_json(w: &mut ByteWriter<'_>, c: &CameraMetrics) -> Result<(), WebFrameError> {
-    w.bytes(b"{\"width\":")?;
-    w.u32(u32::from(c.width))?;
-    w.bytes(b",\"height\":")?;
-    w.u32(u32::from(c.height))?;
-    w.bytes(b",\"fps\":")?;
-    w.tenths_u32(u32::from(c.sensor_fps_x10))?;
-    w.bytes(b",\"exposure_us\":")?;
-    w.u32(c.exposure_us)?;
-    w.bytes(b",\"gain_q8\":")?;
-    w.u32(u32::from(c.gain_q8))?;
-    w.bytes(b",\"mean_luma\":")?;
-    w.u32(u32::from(c.mean_luma))?;
-    w.bytes(b",\"csi_drops\":")?;
-    w.u32(c.csi_drops)?;
-    w.bytes(b",\"display_underruns\":")?;
-    w.u32(c.display_underruns)?;
-    w.byte(b'}')
-}
-
-fn write_vision_json(w: &mut ByteWriter<'_>, v: &VisionMetrics) -> Result<(), WebFrameError> {
-    w.bytes(b"{\"width\":")?;
-    w.u32(u32::from(v.width))?;
-    w.bytes(b",\"height\":")?;
-    w.u32(u32::from(v.height))?;
-    w.bytes(b",\"mode\":\"")?;
-    w.bytes(v.mode_str().as_bytes())?;
-    w.bytes(b"\",\"full_us\":")?;
-    w.u32(v.full_us)?;
-    w.bytes(b",\"trk_us\":")?;
-    w.u32(v.trk_us)?;
-    w.bytes(b",\"detected\":")?;
-    w.u32(u32::from(v.detected_count))?;
-    w.bytes(b",\"poses\":")?;
-    w.u32(u32::from(v.pose_count))?;
-    w.bytes(b",\"relock_hits\":")?;
-    w.u32(v.relock_hits)?;
-    w.bytes(b",\"fallbacks\":")?;
-    w.u32(v.fallback_count)?;
-    w.bytes(b",\"subpx_err_x100\":")?;
-    w.u32(u32::from(v.subpx_err_x100))?;
-    w.byte(b'}')
-}
-
-fn write_display_json(w: &mut ByteWriter<'_>, d: &DisplayMetrics) -> Result<(), WebFrameError> {
-    w.bytes(b"{\"panel_w\":")?;
-    w.u32(u32::from(d.panel_w))?;
-    w.bytes(b",\"panel_h\":")?;
-    w.u32(u32::from(d.panel_h))?;
-    w.bytes(b",\"refresh_hz_x10\":")?;
-    w.u32(u32::from(d.refresh_hz_x10))?;
-    w.bytes(b",\"backlight_permille\":")?;
-    w.u32(u32::from(d.backlight_permille))?;
-    w.bytes(b",\"draw_us\":")?;
-    w.u32(d.draw_us)?;
-    w.bytes(b",\"commit_us\":")?;
-    w.u32(d.commit_us)?;
-    w.bytes(b",\"vsync_wait_us\":")?;
-    w.u32(d.vsync_wait_us)?;
-    w.bytes(b",\"underruns\":")?;
-    w.u32(u32::from(d.underruns))?;
-    w.bytes(b",\"vsync_timeouts\":")?;
-    w.u32(u32::from(d.vsync_timeouts))?;
-    w.bytes(b",\"touch_x\":")?;
-    w.u32(u32::from(d.touch_x))?;
-    w.bytes(b",\"touch_y\":")?;
-    w.u32(u32::from(d.touch_y))?;
-    w.bytes(b",\"touch_active\":")?;
-    w.bool_lit(d.is_touch_active())?;
-    w.bytes(b",\"triple_buf\":")?;
-    w.bool_lit(d.is_triple_buf())?;
-    w.bytes(b",\"vsync_locked\":")?;
-    w.bool_lit(d.is_vsync_locked())?;
-    w.byte(b'}')
 }
 
 fn parse_param_query(mut query: &[u8]) -> Result<ParamCommand, HttpParseError> {

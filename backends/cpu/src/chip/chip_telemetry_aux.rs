@@ -4,7 +4,7 @@
 use super::chip_telemetry::ChipTelemetry;
 use super::telemetry::{
     AUX_BOOT, AUX_CAMERA, AUX_CYCLE_PROFILE, AUX_DISPLAY, AUX_FLOW, AUX_LINK, AUX_POSE, AUX_POWER,
-    AUX_SENSOR, AUX_STAGE_TIMELINE, AUX_STREAM, AUX_SYS, AUX_VISION,
+    AUX_SENSOR, AUX_STAGE_TIMELINE, AUX_STEREO, AUX_STREAM, AUX_SYS, AUX_VISION,
 };
 
 impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
@@ -148,6 +148,16 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         self.set_emit_aux(AUX_DISPLAY, enable);
     }
 
+    /// Opts into tag `0x14` [`super::StereoMetrics`] scheduling.
+    pub const fn with_stereo_metrics(mut self) -> Self {
+        self.emit_aux |= AUX_STEREO;
+        self
+    }
+    #[inline]
+    pub fn set_emit_stereo_metrics(&mut self, enable: bool) {
+        self.set_emit_aux(AUX_STEREO, enable);
+    }
+
     /// Queues an immediate `0x07` `SystemMetrics` frame on the next `_with_sys` / `_full` poll.
     #[inline]
     pub fn request_system_metrics(&mut self) {
@@ -224,5 +234,11 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
     #[inline]
     pub fn request_display_metrics(&mut self) {
         self.pending_aux |= AUX_DISPLAY;
+    }
+
+    /// Queues an immediate `0x14` `StereoMetrics` frame on the next `_extras` poll.
+    #[inline]
+    pub fn request_stereo_metrics(&mut self) {
+        self.pending_aux |= AUX_STEREO;
     }
 }

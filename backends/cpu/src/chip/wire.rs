@@ -48,6 +48,8 @@ pub const TAG_CYCLE_PROFILE: u8 = 0x11;
 pub const TAG_FLOW_METRICS: u8 = 0x12;
 /// Frame tag for [`super::DisplayMetrics`] display panel, VSYNC, backlight & touch telemetry (`32` B LE).
 pub const TAG_DISPLAY_METRICS: u8 = 0x13;
+/// Frame tag for [`super::StereoMetrics`] stereo disparity, LRC & nearest-obstacle depth (`24` B LE).
+pub const TAG_STEREO_METRICS: u8 = 0x14;
 
 /// Malformed or truncated input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
