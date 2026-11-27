@@ -34,6 +34,9 @@ mod chip_scalar;
 #[path = "chip_slot_ring.rs"]
 mod chip_slot_ring;
 #[cfg(feature = "chip")]
+#[path = "chip_sparkline_nv.rs"]
+mod chip_sparkline_nv;
+#[cfg(feature = "chip")]
 #[path = "chip_triple_slot.rs"]
 mod chip_triple_slot;
 #[cfg(feature = "chip-params")]

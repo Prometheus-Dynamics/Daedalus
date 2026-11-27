@@ -9,6 +9,7 @@ mod health;
 mod metrics;
 #[cfg(feature = "chip-params")]
 mod param;
+mod sample_ring;
 #[cfg(feature = "chip-params")]
 mod scalar;
 mod slot_ring;
@@ -44,6 +45,7 @@ pub use param::{
     PARAM_ENTRY_MAX_LEN, PARAM_FRAME_HEADER_LEN, ParamError, ParamFrameKind, ParamSpec, ParamTable,
     ParamUpdate, Tunable, checked, encode_param_frame,
 };
+pub use sample_ring::{SampleRing, SampleRingIter, SampleValue, SparklineRing};
 #[cfg(feature = "chip-params")]
 pub use scalar::{Scalar, ScalarType};
 pub use slot_ring::SlotRing;
