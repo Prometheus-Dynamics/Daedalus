@@ -347,9 +347,9 @@ fn fleet_to_json_is_valid_rfc8259_round_trips_all_fields_and_is_order_independen
     let d0_stats = d0["device_stats"].as_obj();
     assert_eq!(d0_stats["fps_x10"].as_num(), "300");
     assert_eq!(d0_stats["avg_us"].as_num(), "21400");
-    assert_eq!(d0_stats["p50_us"].as_num(), "32768");
-    assert_eq!(d0_stats["p90_us"].as_num(), "32768");
-    assert_eq!(d0_stats["p99_us"].as_num(), "32768");
+    assert_eq!(d0_stats["p50_us"].as_num(), "21400");
+    assert_eq!(d0_stats["p90_us"].as_num(), "21400");
+    assert_eq!(d0_stats["p99_us"].as_num(), "21400");
     assert_eq!(d0_stats["max_us"].as_num(), "21400");
     assert_eq!(d0_stats["temp_c_x10"].as_num(), "415");
     assert_eq!(d0["budget"].as_obj()["target_us"].as_num(), "33333");

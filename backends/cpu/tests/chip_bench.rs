@@ -112,7 +112,7 @@ fn rolling_latency_hist_rotates_windows_drops_boot_glitches_and_allocates_nothin
     assert_eq!(w2_max, 12_000);
     assert_eq!(w2_p50, 8_192);
     assert_eq!(w2_p90, 8_192);
-    assert_eq!(w2_p99, 16_384);
+    assert_eq!(w2_p99, 12_000);
     // Lifetime peak still preserves the 95 ms boot glitch separately!
     assert_eq!(lifetime_max, 95_000);
 
@@ -202,11 +202,11 @@ fn run_bench_measures_warmup_wraparound_percentiles_tiers_and_formats_report_wit
     assert_eq!(summary.avg_us, 9_000);
     assert_eq!(summary.p50_us, 8_192);
     assert_eq!(summary.p90_us, 8_192);
-    assert_eq!(summary.p99_us, 32_768);
+    assert_eq!(summary.p99_us, 20_000);
     assert_eq!(summary.max_us, 20_000);
     assert_eq!(summary.fps_x10, 1111);
 
-    // Tier ladder: avg (9_000 us) meets 60 FPS; p90 (8_192 us) meets 120 FPS; p99 (32_768 us) meets 30 FPS!
+    // Tier ladder: avg (9_000 us) meets 60 FPS; p90 (8_192 us) meets 120 FPS; p99 (20_000 us) meets 30 FPS!
     assert_eq!(
         summary.highest_met(&LADDER, 640, 480),
         Some(PerfTier::new(640, 480, 60))
@@ -223,17 +223,17 @@ fn run_bench_measures_warmup_wraparound_percentiles_tiers_and_formats_report_wit
     assert!(report_ok);
     assert_eq!(
         report.as_str(),
-        "sobel: 111.1 FPS AVG:9.0 P50:8.2 P90:8.2 P99:32.8 MAX:20.0ms (n=20)"
+        "sobel: 111.1 FPS AVG:9.0 P50:8.2 P90:8.2 P99:20.0 MAX:20.0ms (n=20)"
     );
     assert!(unlabeled_ok);
     assert_eq!(
         unlabeled.as_str(),
-        "111.1 FPS AVG:9.0 P50:8.2 P90:8.2 P99:32.8 MAX:20.0ms (n=20)"
+        "111.1 FPS AVG:9.0 P50:8.2 P90:8.2 P99:20.0 MAX:20.0ms (n=20)"
     );
 
     assert_eq!(fine.iters, 10);
     assert_eq!(fine.avg_us, 5);
-    assert_eq!(fine.p50_us, 8);
+    assert_eq!(fine.p50_us, 5);
     assert_eq!(fine.max_us, 5);
 
     // Zero measured iterations returns BenchSummary::EMPTY cleanly.

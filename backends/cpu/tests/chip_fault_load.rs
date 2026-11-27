@@ -369,7 +369,7 @@ fn chip_telemetry_prioritizes_wire_frames_formats_hud_and_allocates_nothing() {
     assert!(hud_ok);
     assert_eq!(
         hud.as_str(),
-        "30.0 FPS AVG:21.4 P50:32.8 P90:32.8 P99:32.8 MAX:21.4ms HEAP:64K 42.0C CPU:64.2% F:2"
+        "30.0 FPS AVG:21.4 P50:21.4 P90:21.4 P99:21.4 MAX:21.4ms HEAP:64K 42.0C CPU:64.2% F:2"
     );
     // Exact priority order: 0x06 fault drain -> 0x04 dirty patch -> 0x05 stats -> 0x02 budget -> 0x03 snapshot.
     assert_eq!(emitted, 5);

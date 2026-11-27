@@ -419,10 +419,10 @@ fn fps_meter_tracks_tenths_of_fps_across_stretch_ladder_and_u32_wraparound() {
 
 #[test]
 fn latency_hist_tracks_log2_avg_p50_p90_p99_max_in_compact_ram_with_zero_alloc() {
-    assert_eq!(size_of::<LatencyHist<14>>(), 48);
-    assert_eq!(size_of::<LatencyHist<16>>(), 52);
+    assert_eq!(size_of::<LatencyHist<14>>(), 52);
+    assert_eq!(size_of::<LatencyHist<16>>(), 56);
 
-    // base_shift=4 (16 us unit): 14 buckets cover 16 us .. 131_072 us in exactly 48 B RAM.
+    // base_shift=4 (16 us unit): 14 buckets cover 16 us .. 131_072 us in exactly 52 B RAM.
     const EMPTY: LatencyHist<14> = LatencyHist::with_base_shift(4);
     let mut hist = EMPTY;
     assert_eq!(hist.bucket_upper_us(0), 16);
@@ -459,7 +459,7 @@ fn latency_hist_tracks_log2_avg_p50_p90_p99_max_in_compact_ram_with_zero_alloc()
         assert_eq!(hist.p90_us(), 8_192);
         assert_eq!(hist.p95_us(), 8_192);
         assert_eq!(hist.p99_us(), 16_384);
-        assert_eq!(hist.percentile_us(100), 65_536);
+        assert_eq!(hist.percentile_us(100), 40_000);
 
         // Overflow sample (> top bucket 131_072 us) returns exact max_us at p100.
         hist.record(250_000);
@@ -476,7 +476,7 @@ fn latency_hist_tracks_log2_avg_p50_p90_p99_max_in_compact_ram_with_zero_alloc()
     let mut long_run = LatencyHist::<16>::with_base_shift(4);
     for i in 0..70_000u32 {
         if i % 50 == 0 {
-            long_run.record(15_000); // 2% tail -> bucket 10 (<= 16_384)
+            long_run.record(15_000); // 2% tail -> bucket 10 (<= 16_384, clamped to max 15_000)
         } else {
             long_run.record(3_900); // 98% fast -> bucket 8 (<= 4_096)
         }
@@ -484,8 +484,28 @@ fn latency_hist_tracks_log2_avg_p50_p90_p99_max_in_compact_ram_with_zero_alloc()
     assert_eq!(long_run.avg_us(), 4_122);
     assert_eq!(long_run.p50_us(), 4_096);
     assert_eq!(long_run.p90_us(), 4_096);
-    assert_eq!(long_run.p99_us(), 16_384);
+    assert_eq!(long_run.p99_us(), 15_000);
     assert_eq!(long_run.max_us(), 15_000);
+
+    // Regression: bucket ceiling (131_072 us) must never exceed observed max_us (91_788 us),
+    // and p50 <= p90 <= p99 <= max_us must always hold.
+    let mut clamped = LatencyHist::<16>::with_base_shift(4);
+    for _ in 0..80 {
+        clamped.record(54_000);
+    }
+    for _ in 0..15 {
+        clamped.record(70_000);
+    }
+    for _ in 0..5 {
+        clamped.record(91_788);
+    }
+    assert_eq!(clamped.max_us(), 91_788);
+    assert_eq!(clamped.p50_us(), 65_536);
+    assert_eq!(clamped.p90_us(), 91_788);
+    assert_eq!(clamped.p99_us(), 91_788);
+    assert!(clamped.p50_us() <= clamped.p90_us());
+    assert!(clamped.p90_us() <= clamped.p99_us());
+    assert!(clamped.p99_us() <= clamped.max_us());
 
     // 32-bit sum halving resilience past u32::MAX (200_000 * 33_333 > 6.6e9 > u32::MAX).
     let mut multi_hour = LatencyHist::<14>::with_base_shift(4);
@@ -493,6 +513,8 @@ fn latency_hist_tracks_log2_avg_p50_p90_p99_max_in_compact_ram_with_zero_alloc()
         multi_hour.record(33_333);
     }
     assert_eq!(multi_hour.avg_us(), 33_333);
+    assert_eq!(multi_hour.p50_us(), 33_333);
+    assert_eq!(multi_hour.p99_us(), 33_333);
     assert_eq!(multi_hour.max_us(), 33_333);
 }
 

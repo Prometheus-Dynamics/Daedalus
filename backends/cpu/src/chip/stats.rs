@@ -321,6 +321,7 @@ impl CpuLoadMeter {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LatencyHist<const B: usize> {
     total: u32,
+    min_us: u32,
     max_us: u32,
     sum_us: u32,
     avg_count: u32,
@@ -342,8 +343,8 @@ impl<const B: usize> LatencyHist<B> {
     }
 
     /// Creates an empty histogram with `2^base_shift` microsecond base resolution (for example
-    /// `base_shift = 4` gives `16 us` base resolution so `B = 14` covers `16 us..131 ms` in 48 B
-    /// RAM and `B = 16` covers `16 us..524 ms` in 52 B RAM).
+    /// `base_shift = 4` gives `16 us` base resolution so `B = 14` covers `16 us..131 ms` in 52 B
+    /// RAM and `B = 16` covers `16 us..524 ms` in 56 B RAM).
     pub const fn with_base_shift(base_shift: u8) -> Self {
         let shift = if base_shift > MAX_BASE_SHIFT {
             MAX_BASE_SHIFT
@@ -352,6 +353,7 @@ impl<const B: usize> LatencyHist<B> {
         };
         Self {
             total: 0,
+            min_us: 0,
             max_us: 0,
             sum_us: 0,
             avg_count: 0,
@@ -432,8 +434,16 @@ impl<const B: usize> LatencyHist<B> {
         if B == 0 {
             return;
         }
-        if duration_us > self.max_us {
+        if self.total == 0 {
+            self.min_us = duration_us;
             self.max_us = duration_us;
+        } else {
+            if duration_us < self.min_us {
+                self.min_us = duration_us;
+            }
+            if duration_us > self.max_us {
+                self.max_us = duration_us;
+            }
         }
         if self.avg_count > 0
             && (self.sum_us > u32::MAX - duration_us || self.avg_count == u32::MAX)
@@ -465,8 +475,8 @@ impl<const B: usize> LatencyHist<B> {
         self.total = sum;
     }
 
-    /// Returns the integer microsecond upper bound for percentile `pct` (`1..=100`), or `0` when
-    /// no samples have been recorded.
+    /// Returns the integer microsecond percentile estimate for `pct` (`1..=100`), clamped to
+    /// `[min_us, max_us]` so `p50 <= p90 <= p99 <= max_us` always holds, or `0` when empty.
     #[inline]
     pub fn percentile_us(&self, pct: u8) -> u32 {
         if B == 0 || self.total == 0 {
@@ -483,11 +493,12 @@ impl<const B: usize> LatencyHist<B> {
             seen = seen.saturating_add(u32::from(count));
             if seen >= target {
                 let upper = self.bucket_upper_us(idx);
-                return if idx + 1 == B && self.max_us > upper {
+                let val = if idx + 1 == B && self.max_us > upper {
                     self.max_us
                 } else {
-                    upper
+                    upper.min(self.max_us)
                 };
+                return val.max(self.min_us);
             }
         }
         self.max_us
@@ -513,9 +524,11 @@ impl<const B: usize> LatencyHist<B> {
         self.percentile_us(99)
     }
 
-    /// Clears all bucket counts, `sum_us`, `avg_count`, and `max_us` while keeping `base_shift`.
+    /// Clears all bucket counts, `min_us`, `max_us`, `sum_us`, and `avg_count` while keeping
+    /// `base_shift`.
     pub fn reset(&mut self) {
         self.total = 0;
+        self.min_us = 0;
         self.max_us = 0;
         self.sum_us = 0;
         self.avg_count = 0;
