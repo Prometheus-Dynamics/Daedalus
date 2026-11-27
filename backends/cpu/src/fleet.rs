@@ -325,6 +325,19 @@ impl FleetTelemetry {
         crate::fleet_csv::fleet_to_csv(self, now_ms, stale_after_ms)
     }
 
+    /// Renders a deterministic ANSI / Unicode live terminal dashboard showing per-board health,
+    /// inline Unicode progress bars and sparklines (`▁▂▃▄▅▆▇█`), per-core CPU%, chip/sensor
+    /// temperatures, SRAM/PSRAM, stream resolution/tier, power draw, and `AVG/P50/P90/P99/MAX`
+    /// latency (omitting `min`). Emits zero ANSI escape codes when `use_color` is `false`.
+    pub fn render_terminal_dashboard(
+        &self,
+        now_ms: u64,
+        stale_after_ms: u64,
+        use_color: bool,
+    ) -> String {
+        crate::fleet_dashboard::render_terminal_dashboard(self, now_ms, stale_after_ms, use_color)
+    }
+
     /// Serializes a deterministic RFC 8259 JSON snapshot of the entire fleet (`now_ms`,
     /// `stale_after_ms`, and `devices` sorted lexicographically by `device_id`) without external
     /// serialization crates.

@@ -21,6 +21,9 @@ mod chip_bench_diff;
 #[cfg(all(feature = "std", feature = "chip-params"))]
 #[path = "chip_csv.rs"]
 mod chip_csv;
+#[cfg(all(feature = "std", feature = "chip-params"))]
+#[path = "chip_dashboard.rs"]
+mod chip_dashboard;
 #[cfg(feature = "chip")]
 #[path = "chip_epoch_dispatch.rs"]
 mod chip_epoch_dispatch;

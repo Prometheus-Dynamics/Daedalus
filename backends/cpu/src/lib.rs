@@ -21,6 +21,8 @@ mod fleet_bench_diff;
 #[cfg(all(feature = "std", feature = "chip-params"))]
 mod fleet_csv;
 #[cfg(all(feature = "std", feature = "chip-params"))]
+mod fleet_dashboard;
+#[cfg(all(feature = "std", feature = "chip-params"))]
 mod fleet_log;
 #[cfg(all(feature = "std", feature = "chip-params"))]
 mod fleet_openmetrics;

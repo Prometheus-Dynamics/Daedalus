@@ -1,0 +1,348 @@
+//! Zero-dependency ANSI / Unicode terminal fleet dashboard renderer for [`FleetTelemetry`].
+//!
+//! Renders deterministic per-board health panels with inline Unicode progress bars (`█`/`░`),
+//! 8-level sparkline blocks (`▁▂▃▄▅▆▇█`), per-core CPU%, chip & sensor temperatures, SRAM / PSRAM
+//! headroom, stream resolution & met [`PerfTier`], power draw (`mW` / `mWh`), and first-class
+//! `AVG / P50 / P90 / P99 / MAX` latency (strictly omitting `min`), with optional ANSI color codes
+//! (`use_color = true`) or clean plain-text Unicode fallback (`use_color = false`).
+
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::fmt::Write as _;
+
+use crate::chip::{PerfTier, StreamInfo, ratio_to_permille};
+use crate::fleet::{DeviceRecord, FleetTelemetry};
+use crate::fleet_bench::STRETCH_LADDER;
+
+const SPARK: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+
+const RESET: &str = "\x1b[0m";
+const BOLD: &str = "\x1b[1m";
+const DIM: &str = "\x1b[2m";
+const RED: &str = "\x1b[31m";
+const GREEN: &str = "\x1b[32m";
+const YELLOW: &str = "\x1b[33m";
+const CYAN: &str = "\x1b[36m";
+
+/// Renders a deterministic live terminal fleet dashboard for `fleet` at host timestamp `now_ms`.
+pub(crate) fn render_terminal_dashboard(
+    fleet: &FleetTelemetry,
+    now_ms: u64,
+    stale_after_ms: u64,
+    use_color: bool,
+) -> String {
+    let devices: Vec<(&str, &DeviceRecord)> = fleet.devices().collect();
+    let stale_count = devices
+        .iter()
+        .filter(|(_, r)| r.is_stale(now_ms, stale_after_ms))
+        .count();
+    let ok_count = devices.len().saturating_sub(stale_count);
+
+    let mut out = String::new();
+    push_ansi(&mut out, use_color, BOLD);
+    let _ = write!(
+        out,
+        "FLEET DASHBOARD | boards:{} (ok:{ok_count} stale:{stale_count}) | t={now_ms}ms",
+        devices.len()
+    );
+    push_ansi(&mut out, use_color, RESET);
+    out.push('\n');
+
+    if devices.is_empty() {
+        out.push_str("(no devices reported)\n");
+        return out;
+    }
+
+    for (id, rec) in devices {
+        out.push_str("────────────────────────────────────────────────────────────────────────\n");
+        write_header_line(&mut out, id, rec, now_ms, stale_after_ms, use_color);
+        write_latency_line(&mut out, rec, use_color);
+        write_cpu_temp_line(&mut out, rec, use_color);
+        write_mem_power_line(&mut out, rec, use_color);
+    }
+    out
+}
+
+fn write_header_line(
+    out: &mut String,
+    id: &str,
+    rec: &DeviceRecord,
+    now_ms: u64,
+    stale_after_ms: u64,
+    use_color: bool,
+) {
+    let stale = rec.is_stale(now_ms, stale_after_ms);
+    if stale {
+        push_ansi(out, use_color, RED);
+        out.push_str("[STALE]");
+    } else {
+        push_ansi(out, use_color, GREEN);
+        out.push_str("[OK   ]");
+    }
+    push_ansi(out, use_color, RESET);
+    out.push(' ');
+    push_ansi(out, use_color, BOLD);
+    out.push_str(id);
+    push_ansi(out, use_color, RESET);
+    let _ = write!(out, "  age:{}ms", rec.age_ms(now_ms));
+
+    if let Some(info) = rec.stream_info {
+        let fourcc = format_fourcc(&info);
+        let _ = write!(
+            out,
+            "  {}x{} {fourcc} ({}T)",
+            info.width, info.height, info.detected_count
+        );
+        let tier_fps = rec
+            .device_stats
+            .filter(|ds| ds.avg_us > 0)
+            .and_then(|ds| {
+                PerfTier::highest_met(&STRETCH_LADDER, info.width, info.height, ds.avg_us)
+            })
+            .map(|t| t.target_fps)
+            .or_else(|| (info.tier_met_fps > 0).then_some(info.tier_met_fps));
+        if let Some(fps) = tier_fps {
+            out.push(' ');
+            push_ansi(out, use_color, CYAN);
+            let _ = write!(out, "tier:{fps}FPS");
+            push_ansi(out, use_color, RESET);
+        }
+    }
+    out.push('\n');
+}
+
+fn write_latency_line(out: &mut String, rec: &DeviceRecord, use_color: bool) {
+    let Some(ds) = rec.device_stats else {
+        return;
+    };
+    out.push_str("  ");
+    push_ansi(out, use_color, CYAN);
+    out.push_str("LAT");
+    push_ansi(out, use_color, RESET);
+    out.push_str("  ");
+    write_tenths(out, ds.fps_x10);
+    out.push_str(" FPS  AVG:");
+    write_ms_tenths(out, ds.avg_us);
+    out.push_str(" P50:");
+    write_ms_tenths(out, ds.p50_us);
+    out.push_str(" P90:");
+    write_ms_tenths(out, ds.p90_us);
+    out.push_str(" P99:");
+    write_ms_tenths(out, ds.p99_us);
+    out.push_str(" MAX:");
+    write_ms_tenths(out, ds.max_us);
+    out.push_str("ms  ");
+    write_sparkline(
+        out,
+        &[ds.avg_us, ds.p50_us, ds.p90_us, ds.p99_us, ds.max_us],
+    );
+    out.push('\n');
+}
+
+fn write_cpu_temp_line(out: &mut String, rec: &DeviceRecord, use_color: bool) {
+    let sys = rec.system_metrics;
+    let core_count = sys.map(|s| usize::from(s.core_count).min(4)).unwrap_or(0);
+    let chip_t = sys
+        .and_then(|s| s.chip_temp_c_x10())
+        .or_else(|| rec.device_stats.and_then(|s| s.temp_c_x10()));
+    let sensor_t = sys.and_then(|s| s.sensor_temp_c_x10());
+    let fallback_cpu = if core_count == 0 {
+        rec.cpu_load_permille()
+    } else {
+        None
+    };
+
+    if core_count == 0 && fallback_cpu.is_none() && chip_t.is_none() && sensor_t.is_none() {
+        return;
+    }
+
+    out.push_str("  ");
+    push_ansi(out, use_color, CYAN);
+    out.push_str("CPU");
+    push_ansi(out, use_color, RESET);
+
+    if let Some(s) = sys
+        && core_count > 0
+    {
+        for (idx, &pm) in s.core_permille[..core_count].iter().enumerate() {
+            let _ = write!(out, "  C{idx} ");
+            write_bar_colored(out, pm, 8, use_color);
+            out.push(' ');
+            write_tenths(out, u32::from(pm));
+            out.push('%');
+        }
+    } else if let Some(pm) = fallback_cpu {
+        out.push_str("  ALL ");
+        write_bar_colored(out, pm, 8, use_color);
+        out.push(' ');
+        write_tenths(out, u32::from(pm));
+        out.push('%');
+    }
+
+    if chip_t.is_some() || sensor_t.is_some() {
+        out.push_str("  ");
+        push_ansi(out, use_color, CYAN);
+        out.push_str("TEMP");
+        push_ansi(out, use_color, RESET);
+        if let Some(t) = chip_t {
+            out.push_str(" chip:");
+            let color = temp_color(t);
+            push_ansi(out, use_color, color);
+            write_signed_tenths(out, i32::from(t));
+            out.push('C');
+            push_ansi(out, use_color, RESET);
+        }
+        if let Some(t) = sensor_t {
+            out.push_str(" sensor:");
+            write_signed_tenths(out, i32::from(t));
+            out.push('C');
+        }
+    }
+    out.push('\n');
+}
+
+fn write_mem_power_line(out: &mut String, rec: &DeviceRecord, use_color: bool) {
+    let sys = rec.system_metrics;
+    let has_sram = sys.is_some_and(|s| s.sram_total_kb > 0 || s.sram_used_kb > 0);
+    let has_psram = sys.is_some_and(|s| s.psram_total_kb > 0 || s.psram_used_kb > 0);
+    let pwr = rec.power_metrics;
+    let drops = rec.device_stats.map(|s| s.drop_count).unwrap_or(0);
+    let faults = rec.fault_total;
+
+    if !has_sram && !has_psram && pwr.is_none() && drops == 0 && faults == 0 {
+        return;
+    }
+
+    out.push_str("  ");
+    push_ansi(out, use_color, CYAN);
+    out.push_str("SYS");
+    push_ansi(out, use_color, RESET);
+
+    if let Some(s) = sys
+        && has_sram
+    {
+        out.push_str("  SRAM ");
+        if s.sram_total_kb > 0 {
+            let pm = ratio_to_permille(s.sram_used_kb, s.sram_total_kb);
+            write_bar_colored(out, pm, 8, use_color);
+            let _ = write!(out, " {}/{}K(", s.sram_used_kb, s.sram_total_kb);
+            write_tenths(out, u32::from(pm));
+            out.push_str("%)");
+        } else {
+            let _ = write!(out, "{}K", s.sram_used_kb);
+        }
+    }
+
+    if let Some(s) = sys
+        && has_psram
+    {
+        out.push_str("  PSRAM ");
+        if s.psram_total_kb > 0 {
+            let pm = ratio_to_permille(s.psram_used_kb, s.psram_total_kb);
+            write_bar_colored(out, pm, 8, use_color);
+            let _ = write!(out, " {}/{}K(", s.psram_used_kb, s.psram_total_kb);
+            write_tenths(out, u32::from(pm));
+            out.push_str("%)");
+        } else {
+            let _ = write!(out, "{}K", s.psram_used_kb);
+        }
+    }
+
+    if let Some(p) = pwr {
+        let _ = write!(out, "  PWR {}mW", p.power_mw);
+        if p.energy_uwh > 0 {
+            out.push('(');
+            write_tenths(out, p.energy_mwh_x10());
+            out.push_str("mWh)");
+        }
+    }
+
+    let _ = writeln!(out, "  D:{drops} F:{faults}");
+}
+
+fn write_bar_colored(out: &mut String, permille: u16, width: usize, use_color: bool) {
+    let clamped = u32::from(permille.min(1_000));
+    let filled = ((clamped * width as u32 + 500) / 1_000) as usize;
+    let color = if permille >= 850 {
+        RED
+    } else if permille >= 650 {
+        YELLOW
+    } else {
+        GREEN
+    };
+    out.push('[');
+    push_ansi(out, use_color, color);
+    for _ in 0..filled {
+        out.push('█');
+    }
+    push_ansi(out, use_color, RESET);
+    push_ansi(out, use_color, DIM);
+    for _ in filled..width {
+        out.push('░');
+    }
+    push_ansi(out, use_color, RESET);
+    out.push(']');
+}
+
+fn write_sparkline(out: &mut String, values: &[u32]) {
+    let max = values.iter().copied().max().unwrap_or(0);
+    if max == 0 {
+        for _ in values {
+            out.push(SPARK[0]);
+        }
+        return;
+    }
+    for &v in values {
+        let idx = ((u64::from(v) * 7 + u64::from(max) / 2) / u64::from(max)).min(7) as usize;
+        out.push(SPARK[idx]);
+    }
+}
+
+fn temp_color(temp_c_x10: i16) -> &'static str {
+    if temp_c_x10 >= 750 {
+        RED
+    } else if temp_c_x10 >= 650 {
+        YELLOW
+    } else {
+        GREEN
+    }
+}
+
+fn push_ansi(out: &mut String, use_color: bool, code: &str) {
+    if use_color {
+        out.push_str(code);
+    }
+}
+
+fn format_fourcc(info: &StreamInfo) -> String {
+    let mut len = 4;
+    while len > 0 && info.fourcc[len - 1] == b' ' {
+        len -= 1;
+    }
+    let mut s = String::with_capacity(len);
+    for &b in &info.fourcc[..len] {
+        s.push(if (0x20..=0x7e).contains(&b) {
+            b as char
+        } else {
+            '?'
+        });
+    }
+    s
+}
+
+fn write_tenths(out: &mut String, value_x10: u32) {
+    let _ = write!(out, "{}.{}", value_x10 / 10, value_x10 % 10);
+}
+
+fn write_signed_tenths(out: &mut String, value_x10: i32) {
+    if value_x10 < 0 {
+        out.push('-');
+        write_tenths(out, value_x10.unsigned_abs());
+    } else {
+        write_tenths(out, value_x10 as u32);
+    }
+}
+
+fn write_ms_tenths(out: &mut String, us: u32) {
+    write_tenths(out, us.saturating_add(50) / 100);
+}
