@@ -143,3 +143,106 @@ impl ParamUpdate {
         out.finish()
     }
 }
+
+/// A fixed-size, heap-free [`Tunable`] backed by a static `[ParamSpec; N]` schema.
+///
+/// Gives bare-metal firmware drop-in parameter storage without generated code or proc macros:
+/// construct with [`Self::new`] in a `const`/`static` or on the stack, read typed values via
+/// [`Self::get`], apply single or batched host updates via [`Tunable::apply_update`] /
+/// [`Tunable::apply_updates`], and publish snapshots back with [`Tunable::encode_snapshot`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ParamTable<const N: usize> {
+    specs: &'static [ParamSpec; N],
+    values: [Scalar; N],
+}
+
+impl<const N: usize> ParamTable<N> {
+    /// Worst-case byte length of [`Tunable::encode_snapshot`] for `N` parameters.
+    pub const MAX_SNAPSHOT_LEN: usize = N * ParamUpdate::MAX_LEN;
+
+    /// Builds a table with `defaults`. `const fn` so a table can sit in a `static` with no setup.
+    ///
+    /// Use [`Self::try_new`] when `defaults` should be checked and coerced against `specs`.
+    pub const fn new(specs: &'static [ParamSpec; N], defaults: [Scalar; N]) -> Self {
+        Self {
+            specs,
+            values: defaults,
+        }
+    }
+
+    /// Builds a table after checking and coercing every default against its [`ParamSpec`].
+    pub fn try_new(
+        specs: &'static [ParamSpec; N],
+        mut defaults: [Scalar; N],
+    ) -> Result<Self, ParamError> {
+        for (spec, value) in specs.iter().zip(defaults.iter_mut()) {
+            *value = spec.check(*value)?;
+        }
+        Ok(Self {
+            specs,
+            values: defaults,
+        })
+    }
+
+    pub const fn specs(&self) -> &'static [ParamSpec; N] {
+        self.specs
+    }
+
+    pub const fn values(&self) -> &[Scalar; N] {
+        &self.values
+    }
+
+    pub const fn len(&self) -> usize {
+        N
+    }
+
+    pub const fn is_empty(&self) -> bool {
+        N == 0
+    }
+
+    /// Reads parameter `id` as `T`, returning `None` if `id` is out of range or has another type.
+    pub fn get<T: ScalarType>(&self, id: usize) -> Option<T> {
+        self.values.get(id).copied().and_then(T::from_scalar)
+    }
+
+    /// Validates `value` against `specs[id]` and updates parameter `id`.
+    pub fn set<T: ScalarType>(&mut self, id: usize, value: T) -> Result<(), ParamError> {
+        let id = u16::try_from(id).map_err(|_| ParamError::Id)?;
+        self.set_param(id, value.into_scalar())
+    }
+}
+
+impl<const N: usize> Tunable for ParamTable<N> {
+    fn set_param(&mut self, id: u16, value: Scalar) -> Result<(), ParamError> {
+        let at = usize::from(id);
+        let spec = self.specs.get(at).ok_or(ParamError::Id)?;
+        self.values[at] = spec.check(value)?;
+        Ok(())
+    }
+
+    fn param(&self, id: u16) -> Option<Scalar> {
+        self.values.get(usize::from(id)).copied()
+    }
+
+    /// Validates framing, ids, types, and ranges across every update in `message` before mutating
+    /// any parameter, so a bad batch leaves the whole table unchanged.
+    fn apply_updates(&mut self, message: &[u8]) -> Result<usize, ParamError> {
+        let mut scan = Reader::new(message);
+        let mut count = 0usize;
+        while !scan.rest().is_empty() {
+            let update = ParamUpdate::decode_from(&mut scan)?;
+            let spec = self
+                .specs
+                .get(usize::from(update.id))
+                .ok_or(ParamError::Id)?;
+            spec.check(update.value)?;
+            count += 1;
+        }
+        let mut reader = Reader::new(message);
+        while !reader.rest().is_empty() {
+            let update = ParamUpdate::decode_from(&mut reader)?;
+            self.set_param(update.id, update.value)?;
+        }
+        Ok(count)
+    }
+}

@@ -17,7 +17,7 @@ pub use clock::Clock;
 pub use daedalus_runner::{FixedQueue as Queue, Overflow, QueueFull};
 pub use errors::ChipError;
 #[cfg(feature = "chip-params")]
-pub use param::{ParamError, ParamSpec, ParamUpdate, Tunable, checked};
+pub use param::{ParamError, ParamSpec, ParamTable, ParamUpdate, Tunable, checked};
 #[cfg(feature = "chip-params")]
 pub use scalar::{Scalar, ScalarType};
 

@@ -5,7 +5,7 @@
 use daedalus_abi::counting::counted;
 use daedalus_cpu::chip::wire::{Reader, SliceWriter, WireError, Write};
 use daedalus_cpu::chip::{
-    ParamError, ParamSpec, ParamUpdate, Scalar, ScalarKind, Tunable, checked,
+    ParamError, ParamSpec, ParamTable, ParamUpdate, Scalar, ScalarKind, Tunable, checked,
 };
 
 fn encoded(update: ParamUpdate) -> Vec<u8> {
@@ -187,5 +187,101 @@ fn scalar_tuning_batch_and_snapshot_round_trip_with_zero_device_alloc() {
     assert_eq!(
         encode_updates(&NAMES, &SPECS, &[("op.mode", Scalar::U8(9))]),
         Err(ParamError::Range)
+    );
+}
+
+#[cfg(feature = "std")]
+#[test]
+fn param_table_is_drop_in_atomic_and_zero_alloc() {
+    use daedalus_cpu::param_host::{decode_updates, encode_updates};
+
+    const NAMES: [&str; 3] = ["cv.mode", "cv.threshold", "cv.invert"];
+    const SPECS: [ParamSpec; 3] = [
+        ParamSpec {
+            kind: ScalarKind::U8,
+            min: Scalar::U8(0),
+            max: Scalar::U8(3),
+        },
+        ParamSpec::full(ScalarKind::U8),
+        ParamSpec::full(ScalarKind::Bool),
+    ];
+
+    // Const construction works for statics; try_new validates & coerces defaults.
+    const DEFAULT_TABLE: ParamTable<3> = ParamTable::new(
+        &SPECS,
+        [Scalar::U8(0), Scalar::U8(128), Scalar::Bool(false)],
+    );
+    assert_eq!(DEFAULT_TABLE.len(), 3);
+    assert!(!DEFAULT_TABLE.is_empty());
+    assert_eq!(
+        ParamTable::try_new(
+            &SPECS,
+            [Scalar::I32(1), Scalar::U16(64), Scalar::Bool(true)]
+        )
+        .unwrap()
+        .values(),
+        &[Scalar::U8(1), Scalar::U8(64), Scalar::Bool(true)]
+    );
+    assert_eq!(
+        ParamTable::try_new(&SPECS, [Scalar::U8(9), Scalar::U8(0), Scalar::Bool(false)]),
+        Err(ParamError::Range)
+    );
+
+    let mut table = DEFAULT_TABLE;
+    let payload = encode_updates(
+        &NAMES,
+        &SPECS,
+        &[
+            ("cv.mode", Scalar::U8(3)),
+            ("cv.threshold", Scalar::U8(210)),
+            ("cv.invert", Scalar::Bool(true)),
+        ],
+    )
+    .unwrap();
+
+    // Out-of-range second update in a raw wire batch must leave the first parameter unchanged.
+    let mut bad_batch = [0u8; 2 * ParamUpdate::MAX_LEN];
+    let n1 = ParamUpdate {
+        id: 0,
+        value: Scalar::U8(1),
+    }
+    .to_slice(&mut bad_batch)
+    .unwrap();
+    let n2 = ParamUpdate {
+        id: 0,
+        value: Scalar::U8(9),
+    }
+    .to_slice(&mut bad_batch[n1..])
+    .unwrap();
+
+    let mut snap = [0u8; ParamTable::<3>::MAX_SNAPSHOT_LEN];
+    let ((applied, bad_res, snap_len, mode, threshold, invert), allocated) = counted(|| {
+        let applied = table.apply_updates(&payload).unwrap();
+        let bad_res = table.apply_updates(&bad_batch[..n1 + n2]);
+        let snap_len = table.encode_snapshot(&mut snap).unwrap();
+        let mode: Option<u8> = table.get(0);
+        let threshold: Option<u8> = table.get(1);
+        let invert: Option<bool> = table.get(2);
+        (applied, bad_res, snap_len, mode, threshold, invert)
+    });
+    assert_eq!(allocated, 0);
+    assert_eq!(applied, 3);
+    assert_eq!(bad_res, Err(ParamError::Range));
+    assert_eq!((mode, threshold, invert), (Some(3), Some(210), Some(true)));
+    assert_eq!(table.get::<f32>(0), None);
+
+    // Typed local setter also enforces bounds.
+    table.set(0, 2u8).unwrap();
+    assert_eq!(table.set(0, 7u8), Err(ParamError::Range));
+    assert_eq!(table.get::<u8>(0), Some(2));
+
+    // Host decodes the snapshot taken before the local set.
+    assert_eq!(
+        decode_updates(&NAMES, &snap[..snap_len]).unwrap(),
+        vec![
+            ("cv.mode", Scalar::U8(3)),
+            ("cv.threshold", Scalar::U8(210)),
+            ("cv.invert", Scalar::Bool(true)),
+        ]
     );
 }
