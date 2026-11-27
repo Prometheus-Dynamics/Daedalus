@@ -1,5 +1,5 @@
 //! Host-side multi-device telemetry aggregator ([`FleetTelemetry`]) consuming decoded
-//! [`ChipWireFrame`] reports (`0x01..=0x07`) keyed by `device_id`.
+//! [`ChipWireFrame`] reports (`0x01..=0x08`) keyed by `device_id`.
 
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -9,7 +9,7 @@ use core::fmt::Write as _;
 
 use crate::chip::{
     DeviceStats, FaultEvent, ParamError, PipelineBudgetReport, Scalar, StageMetricsReport,
-    StageStat, SystemMetrics, ratio_to_permille,
+    StageStat, StreamInfo, SystemMetrics, ratio_to_permille,
 };
 use crate::param_host::{ChipWireFrame, decode_chip_frame};
 
@@ -21,6 +21,7 @@ pub struct DeviceRecord {
     pub frames_received: u64,
     pub device_stats: Option<DeviceStats>,
     pub system_metrics: Option<SystemMetrics>,
+    pub stream_info: Option<StreamInfo>,
     pub budget: Option<PipelineBudgetReport>,
     pub stage_metrics: Option<StageMetricsReport>,
     pub params: BTreeMap<u16, Scalar>,
@@ -37,6 +38,7 @@ impl DeviceRecord {
             frames_received: 0,
             device_stats: None,
             system_metrics: None,
+            stream_info: None,
             budget: None,
             stage_metrics: None,
             params: BTreeMap::new(),
@@ -103,7 +105,7 @@ impl FleetTelemetry {
         self.devices.remove(device_id)
     }
 
-    /// Records a decoded [`ChipWireFrame`] (`0x01..=0x07`) for `device_id` at host time `now_ms`.
+    /// Records a decoded [`ChipWireFrame`] (`0x01..=0x08`) for `device_id` at host time `now_ms`.
     pub fn ingest(&mut self, device_id: &str, now_ms: u64, frame: ChipWireFrame) {
         let rec = self
             .devices
@@ -116,6 +118,7 @@ impl FleetTelemetry {
             ChipWireFrame::PipelineBudget(report) => rec.budget = Some(report),
             ChipWireFrame::DeviceStats(stats) => rec.device_stats = Some(stats),
             ChipWireFrame::SystemMetrics(sys) => rec.system_metrics = Some(sys),
+            ChipWireFrame::StreamInfo(info) => rec.stream_info = Some(info),
             ChipWireFrame::ParamSnapshot(entries) => {
                 rec.params.clear();
                 for u in entries {
@@ -165,17 +168,22 @@ impl FleetTelemetry {
 
     /// Renders a deterministic, column-aligned status table sorted by `device_id`.
     pub fn format_table(&self, now_ms: u64, stale_after_ms: u64) -> String {
-        const HEADERS: [&str; 17] = [
-            "DEVICE", "STATUS", "FPS", "AVGms", "P50ms", "P90ms", "P99ms", "MAXms", "CPU%",
-            "SRAM_K", "PSRAM_K", "TEMP_C", "HEAP_K", "OVERRUNS", "FAULTS", "PARAMS", "AGE_ms",
+        const HEADERS: [&str; 18] = [
+            "DEVICE", "STATUS", "STREAM", "FPS", "AVGms", "P50ms", "P90ms", "P99ms", "MAXms",
+            "CPU%", "SRAM_K", "PSRAM_K", "TEMP_C", "HEAP_K", "OVERRUNS", "FAULTS", "PARAMS",
+            "AGE_ms",
         ];
 
-        let mut rows: Vec<[String; 17]> = Vec::with_capacity(self.devices.len());
+        let mut rows: Vec<[String; 18]> = Vec::with_capacity(self.devices.len());
         for (id, rec) in &self.devices {
             let status = if rec.is_stale(now_ms, stale_after_ms) {
                 "STALE"
             } else {
                 "OK"
+            };
+            let stream = match rec.stream_info {
+                Some(info) => format!("{}x{}/{}T", info.width, info.height, info.detected_count),
+                None => "-".to_string(),
             };
             let (fps, avg, p50, p90, p99, max, heap_k) = match rec.device_stats {
                 Some(s) => (
@@ -226,6 +234,7 @@ impl FleetTelemetry {
             rows.push([
                 id.clone(),
                 status.to_string(),
+                stream,
                 fps,
                 avg,
                 p50,
@@ -272,6 +281,7 @@ impl FleetTelemetry {
                 row[14].as_str(),
                 row[15].as_str(),
                 row[16].as_str(),
+                row[17].as_str(),
             ];
             write_row(&mut out, &refs, &widths);
         }
@@ -330,6 +340,11 @@ fn write_device_json(
     out.push_str(",\"system_metrics\":");
     match &rec.system_metrics {
         Some(sys) => write_system_metrics_json(out, sys),
+        None => out.push_str("null"),
+    }
+    out.push_str(",\"stream_info\":");
+    match &rec.stream_info {
+        Some(info) => write_stream_info_json(out, info),
         None => out.push_str("null"),
     }
     out.push_str(",\"budget\":");
@@ -421,6 +436,36 @@ fn write_system_metrics_json(out: &mut String, s: &SystemMetrics) {
         None => out.push_str("null"),
     }
     out.push('}');
+}
+
+fn write_stream_info_json(out: &mut String, info: &StreamInfo) {
+    let mut fourcc_len = 4;
+    while fourcc_len > 0 && info.fourcc[fourcc_len - 1] == b' ' {
+        fourcc_len -= 1;
+    }
+    let mut fourcc = String::with_capacity(fourcc_len);
+    for &b in &info.fourcc[..fourcc_len] {
+        fourcc.push(if (0x20..=0x7e).contains(&b) {
+            b as char
+        } else {
+            '?'
+        });
+    }
+    let _ = write!(
+        out,
+        "{{\"width\":{},\"height\":{},\"fourcc\":",
+        info.width, info.height
+    );
+    write_json_str(out, &fourcc);
+    let _ = write!(
+        out,
+        ",\"detected_count\":{},\"flags\":{},\"live_camera\":{},\"full_search\":{},\"tier_met_fps\":{}}}",
+        info.detected_count,
+        info.flags,
+        info.is_live_camera(),
+        info.is_full_search(),
+        info.tier_met_fps
+    );
 }
 
 fn write_stage_stat_json(out: &mut String, s: &StageStat) {
@@ -558,7 +603,7 @@ fn fmt_ms_tenths(us: u32) -> String {
     fmt_tenths(us.saturating_add(50) / 100)
 }
 
-fn write_row(out: &mut String, cells: &[&str; 17], widths: &[usize; 17]) {
+fn write_row(out: &mut String, cells: &[&str; 18], widths: &[usize; 18]) {
     for (idx, (&cell, &width)) in cells.iter().zip(widths.iter()).enumerate() {
         if idx > 0 {
             out.push_str("  ");

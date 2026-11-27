@@ -1,8 +1,8 @@
 //! Zero-alloc tests for `CoreLoadTracker<CORES>` and `SystemMetrics` (`tag = 0x07`).
 
 use daedalus_abi::counting::counted;
-use daedalus_cpu::chip::wire::{TAG_SYSTEM_METRICS, WIRE_VERSION, WireError};
-use daedalus_cpu::chip::{CoreLoadTracker, StrBuf, SystemMetrics};
+use daedalus_cpu::chip::wire::{TAG_STREAM_INFO, TAG_SYSTEM_METRICS, WIRE_VERSION, WireError};
+use daedalus_cpu::chip::{CoreLoadTracker, StrBuf, StreamInfo, SystemMetrics};
 
 static STATIC_DUAL_CORES: CoreLoadTracker<2> = CoreLoadTracker::new();
 
@@ -283,4 +283,117 @@ fn chip_telemetry_windowed_mode_and_system_metrics_cadence_allocate_nothing() {
         ]
     );
     assert!(!tel.has_pending_frame());
+}
+
+#[test]
+fn stream_info_tag_0x08_round_trips_16_bytes_formats_hud_and_allocates_nothing() {
+    assert_eq!(StreamInfo::WIRE_LEN, 16);
+    assert!(!StreamInfo::EMPTY.is_live_camera());
+    assert!(!StreamInfo::EMPTY.is_full_search());
+
+    let cam = StreamInfo {
+        width: 640,
+        height: 480,
+        fourcc: *b"RAW8",
+        detected_count: 5,
+        flags: StreamInfo::FLAG_LIVE_CAMERA,
+        tier_met_fps: 60,
+    };
+    let sim = StreamInfo {
+        width: 320,
+        height: 240,
+        fourcc: *b"R8  ",
+        detected_count: 2,
+        flags: StreamInfo::FLAG_FULL_SEARCH,
+        tier_met_fps: 0,
+    };
+
+    let mut buf = [0u8; StreamInfo::WIRE_LEN];
+    let mut hud_cam = StrBuf::<64>::new();
+    let mut hud_sim = StrBuf::<64>::new();
+
+    let ((len, decoded, ok_cam, ok_sim), allocated) = counted(|| {
+        let len = cam.encode(&mut buf).unwrap();
+        let decoded = StreamInfo::decode(&buf[..len]).unwrap();
+        let ok_cam = cam.format_hud(&mut hud_cam);
+        let ok_sim = sim.format_hud(&mut hud_sim);
+        (len, decoded, ok_cam, ok_sim)
+    });
+
+    assert_eq!(allocated, 0);
+    assert_eq!(len, 16);
+    assert_eq!(
+        &buf[..4],
+        &[
+            TAG_STREAM_INFO,
+            WIRE_VERSION,
+            StreamInfo::FLAG_LIVE_CAMERA,
+            0
+        ]
+    );
+    assert_eq!(decoded, cam);
+    assert!(decoded.is_live_camera());
+    assert!(!decoded.is_full_search());
+    assert!(ok_cam);
+    assert_eq!(hud_cam.as_str(), "CAM 640x480 RAW8 5T [60FPS]");
+    assert!(ok_sim);
+    assert_eq!(hud_sim.as_str(), "SIM 320x240 R8 2T FS");
+
+    // Reject bad tag, bad version, non-zero reserved, truncated, and tiny output buffer.
+    let mut bad_tag = buf;
+    bad_tag[0] = 0x07;
+    assert_eq!(StreamInfo::decode(&bad_tag), Err(WireError));
+
+    let mut bad_ver = buf;
+    bad_ver[1] = WIRE_VERSION + 1;
+    assert_eq!(StreamInfo::decode(&bad_ver), Err(WireError));
+
+    let mut bad_res = buf;
+    bad_res[3] = 1;
+    assert_eq!(StreamInfo::decode(&bad_res), Err(WireError));
+
+    assert_eq!(StreamInfo::decode(&buf[..15]), Err(WireError));
+    let mut tiny = [0u8; 8];
+    assert_eq!(cam.encode(&mut tiny), Err(WireError));
+}
+
+#[cfg(all(feature = "std", feature = "chip-params"))]
+#[test]
+fn host_wire_dispatch_and_fleet_telemetry_ingest_stream_info_table_and_json() {
+    use daedalus_cpu::param_host::{
+        ChipWireFrame, FleetTelemetry, NamedChipWireFrame, decode_chip_frame,
+        decode_chip_frame_named,
+    };
+
+    let info = StreamInfo {
+        width: 1280,
+        height: 720,
+        fourcc: *b"RAW8",
+        detected_count: 3,
+        flags: StreamInfo::FLAG_LIVE_CAMERA | StreamInfo::FLAG_FULL_SEARCH,
+        tier_met_fps: 30,
+    };
+    let mut buf = [0u8; StreamInfo::WIRE_LEN];
+    let len = info.encode(&mut buf).unwrap();
+
+    assert_eq!(
+        decode_chip_frame(&buf[..len]).unwrap(),
+        ChipWireFrame::StreamInfo(info)
+    );
+    assert_eq!(
+        decode_chip_frame_named(&[], &buf[..len]).unwrap(),
+        NamedChipWireFrame::StreamInfo(info)
+    );
+
+    let mut fleet = FleetTelemetry::new();
+    fleet.ingest_bytes("cam-node", 4_000, &buf[..len]).unwrap();
+    assert_eq!(fleet.device("cam-node").unwrap().stream_info, Some(info));
+
+    let table = fleet.format_table(4_200, 2_000);
+    assert!(table.contains("STREAM"));
+    assert!(table.contains("cam-node") && table.contains("1280x720/3T"));
+
+    let json = fleet.to_json(4_200, 2_000);
+    assert!(json.contains("\"stream_info\":{\"width\":1280,\"height\":720,\"fourcc\":\"RAW8\",\"detected_count\":3,\"flags\":3,\"live_camera\":true,\"full_search\":true,\"tier_met_fps\":30}"));
+    assert_eq!(json, fleet.to_json(4_200, 2_000));
 }

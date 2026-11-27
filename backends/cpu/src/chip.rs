@@ -66,7 +66,7 @@ pub use stats::{
     ratio_to_permille,
 };
 pub use str_buf::StrBuf;
-pub use system_metrics::{CoreLoadTracker, SystemMetrics};
+pub use system_metrics::{CoreLoadTracker, StreamInfo, SystemMetrics};
 pub use telemetry::{TelemetryConfig, TelemetryDue, TelemetryScheduler};
 pub use triple_slot::{TripleReader, TripleSlot, TripleWriter};
 

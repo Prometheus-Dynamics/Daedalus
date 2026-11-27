@@ -3,7 +3,9 @@
 
 use super::stats::{CpuLoadMeter, DeviceStats};
 use super::str_buf::StrBuf;
-use super::wire::{Reader, SliceWriter, TAG_SYSTEM_METRICS, WIRE_VERSION, WireError, Write};
+use super::wire::{
+    Reader, SliceWriter, TAG_STREAM_INFO, TAG_SYSTEM_METRICS, WIRE_VERSION, WireError, Write,
+};
 
 /// Zero-alloc, zero-float per-core CPU utilization tracker wrapping `[CpuLoadMeter; CORES]`
 /// (`12 * CORES` bytes RAM; `const fn` constructible for `static` storage).
@@ -380,6 +382,133 @@ impl SystemMetrics {
             ok &= out.push_str("S:");
             ok &= out.push_signed_tenths(i32::from(temp));
             ok &= out.push_byte(b'C');
+        }
+        ok
+    }
+}
+
+/// Fixed-width zero-float capture/detection stream metadata snapshot (`16` bytes little-endian,
+/// tag `0x08`, `WIRE_VERSION = 1`).
+///
+/// Reports active resolution (`width x height`), 4-byte pixel format `fourcc` (e.g. `*b"RAW8"` or
+/// `*b"R8  "`), active detection/target count, stream mode flags, and highest met performance-tier
+/// frame rate for live MCU HUD banners and host fleet dashboards.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct StreamInfo {
+    /// Active stream width in pixels.
+    pub width: u16,
+    /// Active stream height in pixels.
+    pub height: u16,
+    /// Four-character pixel format code (ASCII, right-padded with spaces if shorter than 4 bytes).
+    pub fourcc: [u8; 4],
+    /// Number of detections/targets observed in the latest frame.
+    pub detected_count: u16,
+    /// Mode flags bitmask ([`Self::FLAG_LIVE_CAMERA`], [`Self::FLAG_FULL_SEARCH`]).
+    pub flags: u8,
+    /// Highest met [`super::PerfTier`] target FPS (`0` when unspecified or none met).
+    pub tier_met_fps: u16,
+}
+
+impl StreamInfo {
+    /// Exact deterministic little-endian wire size in bytes (`4`-byte header + `12`-byte body).
+    pub const WIRE_LEN: usize = 16;
+    /// Flag bit `0`: stream comes from a live physical sensor/camera (`0` = synthetic/replay).
+    pub const FLAG_LIVE_CAMERA: u8 = 1 << 0;
+    /// Flag bit `1`: detector is running full-frame search rather than tracked ROI.
+    pub const FLAG_FULL_SEARCH: u8 = 1 << 1;
+
+    /// Zeroed stream info with blank `fourcc`.
+    pub const EMPTY: Self = Self {
+        width: 0,
+        height: 0,
+        fourcc: *b"    ",
+        detected_count: 0,
+        flags: 0,
+        tier_met_fps: 0,
+    };
+
+    /// Returns `true` when [`Self::FLAG_LIVE_CAMERA`] is set.
+    #[inline]
+    pub const fn is_live_camera(&self) -> bool {
+        (self.flags & Self::FLAG_LIVE_CAMERA) != 0
+    }
+
+    /// Returns `true` when [`Self::FLAG_FULL_SEARCH`] is set.
+    #[inline]
+    pub const fn is_full_search(&self) -> bool {
+        (self.flags & Self::FLAG_FULL_SEARCH) != 0
+    }
+
+    /// Encodes a deterministic 16-byte little-endian `StreamInfo` frame (`tag = 0x08`) into `buf`.
+    pub fn encode(&self, buf: &mut [u8]) -> Result<usize, WireError> {
+        let mut out = SliceWriter::new(buf);
+        out.put(&[TAG_STREAM_INFO, WIRE_VERSION, self.flags, 0]);
+        out.u16_le(self.width);
+        out.u16_le(self.height);
+        out.put(&self.fourcc);
+        out.u16_le(self.detected_count);
+        out.u16_le(self.tier_met_fps);
+        out.finish()
+    }
+
+    /// Decodes a deterministic 16-byte little-endian `StreamInfo` frame (`tag = 0x08`).
+    pub fn decode(frame: &[u8]) -> Result<Self, WireError> {
+        let mut reader = Reader::new(frame);
+        let tag = reader.u8()?;
+        let version = reader.u8()?;
+        let flags = reader.u8()?;
+        let reserved = reader.u8()?;
+        if tag != TAG_STREAM_INFO || version != WIRE_VERSION || reserved != 0 {
+            return Err(WireError);
+        }
+        let info = Self {
+            width: reader.u16_le()?,
+            height: reader.u16_le()?,
+            fourcc: reader.bytes::<4>()?,
+            detected_count: reader.u16_le()?,
+            flags,
+            tier_met_fps: reader.u16_le()?,
+        };
+        reader.finish()?;
+        Ok(info)
+    }
+
+    /// Formats a compact zero-`core::fmt`, zero-float stream banner into `out`, e.g.
+    /// `"CAM 640x480 RAW8 5T [60FPS]"` (uses `"SIM "` when [`Self::FLAG_LIVE_CAMERA`] is clear,
+    /// trims trailing ASCII spaces from `fourcc`, appends `" FS"` when [`Self::FLAG_FULL_SEARCH`]
+    /// is set, and appends `" [<fps>FPS]"` when `tier_met_fps > 0`).
+    pub fn format_hud<const N: usize>(&self, out: &mut StrBuf<N>) -> bool {
+        let mut ok = out.push_str(if self.is_live_camera() {
+            "CAM "
+        } else {
+            "SIM "
+        });
+        ok &= out.push_u32(u32::from(self.width));
+        ok &= out.push_byte(b'x');
+        ok &= out.push_u32(u32::from(self.height));
+
+        let mut fourcc_len = 4;
+        while fourcc_len > 0 && self.fourcc[fourcc_len - 1] == b' ' {
+            fourcc_len -= 1;
+        }
+        if fourcc_len > 0 {
+            ok &= out.push_byte(b' ');
+            for &b in &self.fourcc[..fourcc_len] {
+                let ascii = if (0x20..=0x7e).contains(&b) { b } else { b'?' };
+                ok &= out.push_byte(ascii);
+            }
+        }
+        ok &= out.push_byte(b' ');
+        ok &= out.push_u32(u32::from(self.detected_count));
+        ok &= out.push_byte(b'T');
+        if self.is_full_search() {
+            ok &= out.push_str(" FS");
+        }
+        if self.tier_met_fps > 0 {
+            ok &= out.push_str(" [");
+            ok &= out.push_u32(u32::from(self.tier_met_fps));
+            ok &= out.push_str("FPS]");
         }
         ok
     }

@@ -24,6 +24,8 @@ pub const TAG_DEVICE_STATS: u8 = 0x05;
 pub const TAG_FAULT_LOG: u8 = 0x06;
 /// Frame tag for [`super::SystemMetrics`] per-core CPU, memory, and temperature telemetry.
 pub const TAG_SYSTEM_METRICS: u8 = 0x07;
+/// Frame tag for [`super::StreamInfo`] active capture/detection stream metadata.
+pub const TAG_STREAM_INFO: u8 = 0x08;
 
 /// Malformed or truncated input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
