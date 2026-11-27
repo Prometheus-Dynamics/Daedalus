@@ -4,6 +4,7 @@
 //! Combines any number of per-board or per-session NDJSON readers into a single deterministically
 //! sorted timeline (`(now_ms, device_id)`, preserving intra-stream packet order on equal keys).
 
+use alloc::string::String;
 use alloc::vec::Vec;
 use std::io::{BufRead, Write};
 
@@ -58,6 +59,31 @@ impl FleetLog {
         sort_timeline(&mut merged);
         merged
     }
+
+    /// Renders a self-contained single-file dark-mode HTML+SVG multi-board time-series report
+    /// (FPS, `AVG / P50 / P90 / P99 / MAX` latency strictly omitting `min`, CPU%, chip
+    /// temperature, and SRAM over time; zero external assets/CDNs/scripts).
+    pub fn export_html_timeline(entries: &[FleetLogEntry]) -> Result<String, FleetLogError> {
+        crate::fleet_timeline_html::export_html_timeline(entries)
+    }
+
+    /// Reads an NDJSON fleet log stream from `reader` and renders a self-contained HTML+SVG
+    /// multi-board time-series report.
+    pub fn export_html_timeline_reader<R: BufRead>(reader: R) -> Result<String, FleetLogError> {
+        let entries = read_fleet_log(reader)?;
+        Self::export_html_timeline(&entries)
+    }
+
+    /// Merges multiple NDJSON streams from `readers` and renders a self-contained HTML+SVG
+    /// multi-board time-series report.
+    pub fn export_html_timeline_readers<R, I>(readers: I) -> Result<String, FleetLogError>
+    where
+        R: BufRead,
+        I: IntoIterator<Item = R>,
+    {
+        let entries = Self::merge_readers(readers)?;
+        Self::export_html_timeline(&entries)
+    }
 }
 
 /// Free-function alias for [`FleetLog::merge_readers`].
@@ -67,6 +93,11 @@ where
     I: IntoIterator<Item = R>,
 {
     FleetLog::merge_readers(readers)
+}
+
+/// Free-function alias for [`FleetLog::export_html_timeline`].
+pub fn export_html_timeline(entries: &[FleetLogEntry]) -> Result<String, FleetLogError> {
+    FleetLog::export_html_timeline(entries)
 }
 
 fn sort_timeline(entries: &mut [FleetLogEntry]) {

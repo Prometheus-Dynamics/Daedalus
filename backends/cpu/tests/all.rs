@@ -90,6 +90,9 @@ mod chip_system_metrics;
 #[cfg(feature = "chip")]
 #[path = "chip_throughput.rs"]
 mod chip_throughput;
+#[cfg(all(feature = "std", feature = "chip-params"))]
+#[path = "chip_timeline_html.rs"]
+mod chip_timeline_html;
 #[cfg(feature = "chip")]
 #[path = "chip_triple_slot.rs"]
 mod chip_triple_slot;

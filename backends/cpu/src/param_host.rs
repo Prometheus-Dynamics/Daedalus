@@ -32,7 +32,7 @@ pub use crate::fleet_log::{
     filter_by_device, format_log_line, parse_log_line, read_fleet_log, replay_fleet_log,
     replay_fleet_log_until, slice_time_range, summarize, summarize_reader,
 };
-pub use crate::fleet_log_merge::{FleetLog, merge_readers};
+pub use crate::fleet_log_merge::{FleetLog, export_html_timeline, merge_readers};
 
 fn checked_update(
     names: &[&str],
