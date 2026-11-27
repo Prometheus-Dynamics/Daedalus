@@ -5,14 +5,16 @@
 //! Each recorded packet is written as one self-contained RFC 8259 JSON line:
 //! `{"now_ms":5800,"device_id":"board-a","payload_hex":"080101008002e0015241573805003c00"}\n`
 
-use alloc::string::String;
+use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt::{self, Write as _};
 use std::io::{self, BufRead, Write};
 
 use crate::chip::ParamError;
 use crate::fleet::FleetTelemetry;
-use crate::param_host::ChipWireFrame;
+use crate::param_host::{ChipWireFrame, decode_chip_frame};
 
 /// One recorded wire packet entry from a [`FleetLogWriter`] NDJSON stream.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -231,6 +233,362 @@ pub fn replay_fleet_log_until<R: BufRead>(
         replayed += 1;
     }
     Ok(replayed)
+}
+
+/// Filters log entries to those belonging to `device_id`, preserving chronological order.
+pub fn filter_by_device(entries: &[FleetLogEntry], device_id: &str) -> Vec<FleetLogEntry> {
+    entries
+        .iter()
+        .filter(|e| e.device_id == device_id)
+        .cloned()
+        .collect()
+}
+
+/// Slices log entries whose `now_ms` falls within the inclusive `[start_ms, end_ms]` window.
+pub fn slice_time_range(
+    entries: &[FleetLogEntry],
+    start_ms: u64,
+    end_ms: u64,
+) -> Vec<FleetLogEntry> {
+    entries
+        .iter()
+        .filter(|e| e.now_ms >= start_ms && e.now_ms <= end_ms)
+        .cloned()
+        .collect()
+}
+
+/// Per-device telemetry summary extracted from a [`FleetLogEntry`] sequence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceLogSummary {
+    pub device_id: String,
+    pub frame_count: u64,
+    pub first_ms: u64,
+    pub last_ms: u64,
+    pub duration_ms: u64,
+    /// Map from wire tag byte (`0x01..=0x09`) to frame count observed for this device.
+    pub tags_seen: BTreeMap<u8, u64>,
+    pub peak_chip_temp_c_x10: Option<i16>,
+    pub peak_sensor_temp_c_x10: Option<i16>,
+    pub peak_power_mw: Option<u32>,
+    pub max_energy_uwh: Option<u32>,
+    pub total_drops: u64,
+    pub total_faults: u64,
+}
+
+/// Aggregated multi-device summary over an NDJSON fleet telemetry log.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FleetLogSummary {
+    pub frame_count: u64,
+    pub first_ms: Option<u64>,
+    pub last_ms: Option<u64>,
+    pub duration_ms: u64,
+    pub devices: BTreeMap<String, DeviceLogSummary>,
+    pub total_drops: u64,
+    pub total_faults: u64,
+    pub peak_chip_temp_c_x10: Option<i16>,
+    pub peak_power_mw: Option<u32>,
+}
+
+/// Summarizes an in-memory slice of [`FleetLogEntry`] packets (for example after
+/// [`filter_by_device`] or [`slice_time_range`]) into a deterministic [`FleetLogSummary`].
+pub fn summarize(entries: &[FleetLogEntry]) -> Result<FleetLogSummary, FleetLogError> {
+    let mut summary = FleetLogSummary::default();
+    let mut prev_drops: BTreeMap<String, u32> = BTreeMap::new();
+    let mut prev_faults: BTreeMap<String, u32> = BTreeMap::new();
+
+    for (idx, entry) in entries.iter().enumerate() {
+        let frame = decode_chip_frame(&entry.payload).map_err(|error| FleetLogError::Wire {
+            line: idx + 1,
+            error,
+        })?;
+        let tag = entry.payload[0];
+
+        summary.frame_count = summary.frame_count.saturating_add(1);
+        summary.first_ms = Some(match summary.first_ms {
+            Some(prev) => prev.min(entry.now_ms),
+            None => entry.now_ms,
+        });
+        summary.last_ms = Some(match summary.last_ms {
+            Some(prev) => prev.max(entry.now_ms),
+            None => entry.now_ms,
+        });
+
+        let dev = summary
+            .devices
+            .entry(entry.device_id.clone())
+            .or_insert_with(|| DeviceLogSummary {
+                device_id: entry.device_id.clone(),
+                frame_count: 0,
+                first_ms: entry.now_ms,
+                last_ms: entry.now_ms,
+                duration_ms: 0,
+                tags_seen: BTreeMap::new(),
+                peak_chip_temp_c_x10: None,
+                peak_sensor_temp_c_x10: None,
+                peak_power_mw: None,
+                max_energy_uwh: None,
+                total_drops: 0,
+                total_faults: 0,
+            });
+        dev.frame_count = dev.frame_count.saturating_add(1);
+        dev.first_ms = dev.first_ms.min(entry.now_ms);
+        dev.last_ms = dev.last_ms.max(entry.now_ms);
+        dev.duration_ms = dev.last_ms.saturating_sub(dev.first_ms);
+        *dev.tags_seen.entry(tag).or_insert(0) += 1;
+
+        match frame {
+            ChipWireFrame::DeviceStats(s) => {
+                if let Some(t) = s.temp_c_x10() {
+                    update_peak_i16(&mut dev.peak_chip_temp_c_x10, t);
+                    update_peak_i16(&mut summary.peak_chip_temp_c_x10, t);
+                }
+                let delta = reboot_aware_delta(&mut prev_drops, &entry.device_id, s.drop_count);
+                dev.total_drops = dev.total_drops.saturating_add(delta);
+                summary.total_drops = summary.total_drops.saturating_add(delta);
+            }
+            ChipWireFrame::SystemMetrics(sys) => {
+                if let Some(t) = sys.chip_temp_c_x10() {
+                    update_peak_i16(&mut dev.peak_chip_temp_c_x10, t);
+                    update_peak_i16(&mut summary.peak_chip_temp_c_x10, t);
+                }
+                if let Some(t) = sys.sensor_temp_c_x10() {
+                    update_peak_i16(&mut dev.peak_sensor_temp_c_x10, t);
+                }
+            }
+            ChipWireFrame::PowerMetrics(pwr) => {
+                let peak = pwr.power_mw.max(pwr.peak_power_mw);
+                update_peak_u32(&mut dev.peak_power_mw, peak);
+                update_peak_u32(&mut summary.peak_power_mw, peak);
+                update_peak_u32(&mut dev.max_energy_uwh, pwr.energy_uwh);
+            }
+            ChipWireFrame::FaultLog(rep) => {
+                let delta =
+                    reboot_aware_delta(&mut prev_faults, &entry.device_id, rep.total_recorded);
+                dev.total_faults = dev.total_faults.saturating_add(delta);
+                summary.total_faults = summary.total_faults.saturating_add(delta);
+            }
+            ChipWireFrame::StageMetrics(_)
+            | ChipWireFrame::PipelineBudget(_)
+            | ChipWireFrame::ParamSnapshot(_)
+            | ChipWireFrame::ParamPatch(_)
+            | ChipWireFrame::StreamInfo(_) => {}
+        }
+    }
+
+    if let (Some(first), Some(last)) = (summary.first_ms, summary.last_ms) {
+        summary.duration_ms = last.saturating_sub(first);
+    }
+    Ok(summary)
+}
+
+/// Reads and summarizes an NDJSON fleet log stream directly into a [`FleetLogSummary`].
+pub fn summarize_reader<R: BufRead>(reader: R) -> Result<FleetLogSummary, FleetLogError> {
+    let entries = read_fleet_log(reader)?;
+    summarize(&entries)
+}
+
+const SUMMARY_HEADERS: [&str; 8] = [
+    "DEVICE", "FRAMES", "DUR_ms", "TAGS", "PEAK_T_C", "PEAK_mW", "DROPS", "FAULTS",
+];
+
+impl FleetLogSummary {
+    fn formatted_rows(&self) -> Vec<[String; 8]> {
+        self.devices
+            .values()
+            .map(|d| {
+                let tags = fmt_tags(&d.tags_seen);
+                let peak_t = match d.peak_chip_temp_c_x10 {
+                    Some(t) => fmt_signed_tenths(i32::from(t)),
+                    None => "-".to_string(),
+                };
+                let peak_mw = match d.peak_power_mw {
+                    Some(p) => format!("{p}"),
+                    None => "-".to_string(),
+                };
+                [
+                    d.device_id.clone(),
+                    format!("{}", d.frame_count),
+                    format!("{}", d.duration_ms),
+                    tags,
+                    peak_t,
+                    peak_mw,
+                    format!("{}", d.total_drops),
+                    format!("{}", d.total_faults),
+                ]
+            })
+            .collect()
+    }
+
+    /// Renders a deterministic, column-aligned ASCII summary table sorted by `device_id`.
+    pub fn format_table(&self) -> String {
+        let rows = self.formatted_rows();
+        let mut widths = SUMMARY_HEADERS.map(str::len);
+        for row in &rows {
+            for (w, cell) in widths.iter_mut().zip(row.iter()) {
+                *w = (*w).max(cell.len());
+            }
+        }
+        let mut out = String::new();
+        write_summary_ascii_row(&mut out, &SUMMARY_HEADERS, &widths);
+        for row in &rows {
+            let refs = core::array::from_fn(|i| row[i].as_str());
+            write_summary_ascii_row(&mut out, &refs, &widths);
+        }
+        out
+    }
+
+    /// Renders a deterministic GitHub-Flavored Markdown summary table sorted by `device_id`.
+    pub fn format_markdown(&self) -> String {
+        let rows = self.formatted_rows();
+        let mut out = String::new();
+        out.push('|');
+        for h in SUMMARY_HEADERS {
+            let _ = write!(out, " {h} |");
+        }
+        out.push_str("\n| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: |\n");
+        for row in &rows {
+            out.push('|');
+            for cell in row {
+                let _ = write!(out, " {cell} |");
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    /// Renders a deterministic RFC 8259 JSON summary (zero external crates).
+    pub fn to_json(&self) -> String {
+        let mut out = String::new();
+        let _ = write!(out, "{{\"frame_count\":{},\"first_ms\":", self.frame_count);
+        write_opt_u64(&mut out, self.first_ms);
+        out.push_str(",\"last_ms\":");
+        write_opt_u64(&mut out, self.last_ms);
+        let _ = write!(
+            out,
+            ",\"duration_ms\":{},\"total_drops\":{},\"total_faults\":{},\"peak_chip_temp_c_x10\":",
+            self.duration_ms, self.total_drops, self.total_faults
+        );
+        write_opt_i16(&mut out, self.peak_chip_temp_c_x10);
+        out.push_str(",\"peak_power_mw\":");
+        write_opt_u32(&mut out, self.peak_power_mw);
+        out.push_str(",\"devices\":[");
+        for (idx, d) in self.devices.values().enumerate() {
+            if idx > 0 {
+                out.push(',');
+            }
+            out.push_str("{\"device_id\":");
+            write_json_str(&mut out, &d.device_id);
+            let _ = write!(
+                out,
+                ",\"frame_count\":{},\"first_ms\":{},\"last_ms\":{},\"duration_ms\":{},\"tags_seen\":{{",
+                d.frame_count, d.first_ms, d.last_ms, d.duration_ms
+            );
+            for (t_idx, (&tag, &cnt)) in d.tags_seen.iter().enumerate() {
+                if t_idx > 0 {
+                    out.push(',');
+                }
+                let _ = write!(out, "\"0x{tag:02x}\":{cnt}");
+            }
+            out.push_str("},\"peak_chip_temp_c_x10\":");
+            write_opt_i16(&mut out, d.peak_chip_temp_c_x10);
+            out.push_str(",\"peak_sensor_temp_c_x10\":");
+            write_opt_i16(&mut out, d.peak_sensor_temp_c_x10);
+            out.push_str(",\"peak_power_mw\":");
+            write_opt_u32(&mut out, d.peak_power_mw);
+            out.push_str(",\"max_energy_uwh\":");
+            write_opt_u32(&mut out, d.max_energy_uwh);
+            let _ = write!(
+                out,
+                ",\"total_drops\":{},\"total_faults\":{}}}",
+                d.total_drops, d.total_faults
+            );
+        }
+        out.push_str("]}");
+        out
+    }
+}
+
+fn reboot_aware_delta(prev: &mut BTreeMap<String, u32>, device_id: &str, cur: u32) -> u64 {
+    let delta = match prev.get(device_id).copied() {
+        Some(p) if cur >= p => u64::from(cur - p),
+        Some(_) => u64::from(cur),
+        None => u64::from(cur),
+    };
+    prev.insert(device_id.to_string(), cur);
+    delta
+}
+
+fn update_peak_i16(slot: &mut Option<i16>, value: i16) {
+    *slot = Some(match *slot {
+        Some(prev) => prev.max(value),
+        None => value,
+    });
+}
+
+fn update_peak_u32(slot: &mut Option<u32>, value: u32) {
+    *slot = Some(match *slot {
+        Some(prev) => prev.max(value),
+        None => value,
+    });
+}
+
+fn fmt_tags(tags: &BTreeMap<u8, u64>) -> String {
+    let mut out = String::new();
+    for (idx, &tag) in tags.keys().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        let _ = write!(out, "0x{tag:02x}");
+    }
+    out
+}
+
+fn fmt_signed_tenths(value_x10: i32) -> String {
+    if value_x10 < 0 {
+        let mag = value_x10.unsigned_abs();
+        format!("-{}.{}", mag / 10, mag % 10)
+    } else {
+        format!("{}.{}", value_x10 / 10, value_x10 % 10)
+    }
+}
+
+fn write_summary_ascii_row(out: &mut String, cells: &[&str; 8], widths: &[usize; 8]) {
+    for (idx, (&cell, &width)) in cells.iter().zip(widths.iter()).enumerate() {
+        if idx > 0 {
+            out.push_str("  ");
+        }
+        let _ = write!(out, "{cell:<width$}");
+    }
+    let trimmed = out.trim_end_matches(' ').len();
+    out.truncate(trimmed);
+    out.push('\n');
+}
+
+fn write_opt_u64(out: &mut String, v: Option<u64>) {
+    match v {
+        Some(n) => {
+            let _ = write!(out, "{n}");
+        }
+        None => out.push_str("null"),
+    }
+}
+
+fn write_opt_u32(out: &mut String, v: Option<u32>) {
+    match v {
+        Some(n) => {
+            let _ = write!(out, "{n}");
+        }
+        None => out.push_str("null"),
+    }
+}
+
+fn write_opt_i16(out: &mut String, v: Option<i16>) {
+    match v {
+        Some(n) => {
+            let _ = write!(out, "{n}");
+        }
+        None => out.push_str("null"),
+    }
 }
 
 fn write_json_str(out: &mut String, text: &str) {

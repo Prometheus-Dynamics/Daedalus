@@ -23,8 +23,9 @@ pub use crate::fleet_bench::{
     TierChange,
 };
 pub use crate::fleet_log::{
-    FleetLogEntry, FleetLogError, FleetLogWriter, format_log_line, parse_log_line, read_fleet_log,
-    replay_fleet_log, replay_fleet_log_until,
+    DeviceLogSummary, FleetLogEntry, FleetLogError, FleetLogSummary, FleetLogWriter,
+    filter_by_device, format_log_line, parse_log_line, read_fleet_log, replay_fleet_log,
+    replay_fleet_log_until, slice_time_range, summarize, summarize_reader,
 };
 
 fn checked_update(
