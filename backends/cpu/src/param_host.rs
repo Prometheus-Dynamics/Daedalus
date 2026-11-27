@@ -18,7 +18,7 @@ pub use crate::chip::{
     FaultLogReport, PipelineBudgetReport, StageMetricsReport, decode_fault_log,
     decode_pipeline_budget, decode_stage_metrics,
 };
-pub use crate::fleet::{DeviceRecord, FleetTelemetry};
+pub use crate::fleet::{BoardCountSummary, DeviceRecord, FleetTelemetry};
 pub use crate::fleet_alerts::{
     AlertRule, AlertSeverity, AlertThresholds, AlertViolation, DeviceHealth, FleetAlertEvaluator,
     FleetHealthReport,
@@ -32,6 +32,7 @@ pub use crate::fleet_log::{
     filter_by_device, format_log_line, parse_log_line, read_fleet_log, replay_fleet_log,
     replay_fleet_log_until, slice_time_range, summarize, summarize_reader,
 };
+pub use crate::fleet_log_merge::{FleetLog, merge_readers};
 
 fn checked_update(
     names: &[&str],

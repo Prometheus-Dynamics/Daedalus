@@ -25,6 +25,8 @@ mod fleet_dashboard;
 #[cfg(all(feature = "std", feature = "chip-params"))]
 mod fleet_log;
 #[cfg(all(feature = "std", feature = "chip-params"))]
+mod fleet_log_merge;
+#[cfg(all(feature = "std", feature = "chip-params"))]
 mod fleet_openmetrics;
 #[cfg(all(feature = "std", feature = "chip-params"))]
 pub mod param_host;

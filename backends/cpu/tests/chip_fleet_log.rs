@@ -10,8 +10,9 @@ use daedalus_cpu::chip::{
     DeviceStats, FaultEvent, FaultLog, PowerMetrics, StreamInfo, SystemMetrics,
 };
 use daedalus_cpu::param_host::{
-    FleetLogError, FleetLogWriter, filter_by_device, read_fleet_log, slice_time_range, summarize,
-    summarize_reader,
+    AlertThresholds, BoardCountSummary, ChipWireFrame, FleetLog, FleetLogError, FleetLogWriter,
+    FleetTelemetry, filter_by_device, merge_readers, read_fleet_log, replay_fleet_log,
+    slice_time_range, summarize, summarize_reader,
 };
 
 fn rec_stats(log: &mut FleetLogWriter<Vec<u8>>, ts: u64, dev: &str, temp: i16, drops: u32) {
@@ -218,4 +219,145 @@ fn fleet_log_filter_slice_and_summarize_ascii_markdown_json() {
         summarize(&bad),
         Err(FleetLogError::Wire { line: 1, .. })
     ));
+}
+
+#[test]
+fn fleet_log_merge_readers_sorts_multi_board_timelines_and_board_count_summary_rolls_up() {
+    // Two separate per-board NDJSON streams with interleaved & colliding timestamps.
+    let mut log_b = FleetLogWriter::new(Vec::new());
+    rec_stats(&mut log_b, 1_500, "board-b", 700, 1);
+    rec_stats(&mut log_b, 3_000, "board-b", 720, 2);
+    let bytes_b = log_b.into_inner();
+
+    let mut log_a = FleetLogWriter::new(Vec::new());
+    rec_stats(&mut log_a, 1_000, "board-a", 410, 0);
+    rec_stats(&mut log_a, 1_500, "board-a", 420, 0); // same ts=1500 -> board-a sorts before board-b
+    rec_power(&mut log_a, 1_500, "board-a", 2_000, 2_100, 5_000); // intra-stream order preserved!
+    rec_stats(&mut log_a, 4_500, "board-a", 430, 0);
+    let bytes_a = log_a.into_inner();
+
+    let mut log_c = FleetLogWriter::new(Vec::new());
+    rec_stats(&mut log_c, 500, "board-c", 820, 5);
+    let bytes_c = log_c.into_inner();
+
+    let merged = FleetLog::merge_readers([
+        Cursor::new(&bytes_b),
+        Cursor::new(&bytes_a),
+        Cursor::new(&bytes_c),
+    ])
+    .unwrap();
+    assert_eq!(
+        merged,
+        merge_readers([
+            Cursor::new(&bytes_c),
+            Cursor::new(&bytes_b),
+            Cursor::new(&bytes_a),
+        ])
+        .unwrap()
+    );
+    assert_eq!(merged.len(), 7);
+    let timeline: Vec<(u64, &str, u8)> = merged
+        .iter()
+        .map(|e| (e.now_ms, e.device_id.as_str(), e.payload[0]))
+        .collect();
+    assert_eq!(
+        timeline,
+        vec![
+            (500, "board-c", TAG_DEVICE_STATS),
+            (1_000, "board-a", TAG_DEVICE_STATS),
+            (1_500, "board-a", TAG_DEVICE_STATS),
+            (1_500, "board-a", TAG_POWER_METRICS),
+            (1_500, "board-b", TAG_DEVICE_STATS),
+            (3_000, "board-b", TAG_DEVICE_STATS),
+            (4_500, "board-a", TAG_DEVICE_STATS),
+        ]
+    );
+
+    // merge_readers_to_writer produces a valid combined NDJSON stream that replays cleanly.
+    let mut combined = FleetLogWriter::new(Vec::new());
+    let written = FleetLog::merge_readers_to_writer(
+        [
+            Cursor::new(&bytes_a),
+            Cursor::new(&bytes_b),
+            Cursor::new(&bytes_c),
+        ],
+        &mut combined,
+    )
+    .unwrap();
+    assert_eq!(written, 7);
+    let combined_bytes = combined.into_inner();
+    assert_eq!(
+        read_fleet_log(Cursor::new(&combined_bytes)).unwrap(),
+        merged
+    );
+
+    // merge_entries matches merge_readers identically.
+    let ea = read_fleet_log(Cursor::new(&bytes_a)).unwrap();
+    let eb = read_fleet_log(Cursor::new(&bytes_b)).unwrap();
+    let ec = read_fleet_log(Cursor::new(&bytes_c)).unwrap();
+    assert_eq!(FleetLog::merge_entries(&[&eb, &ea, &ec]), merged);
+
+    // Replay into FleetTelemetry and test board_count_summary (both with thresholds and default).
+    let mut fleet = FleetTelemetry::new();
+    let replayed = replay_fleet_log(Cursor::new(&combined_bytes), &mut fleet).unwrap();
+    assert_eq!(replayed, 7);
+
+    // At now_ms = 5_000, stale_after_ms = 2_500:
+    // - board-a: last 4_500 (online, 43.0 C) -> Healthy
+    // - board-b: last 3_000 (online, 72.0 C) -> Warn (> 65.0 C)
+    // - board-c: last   500 (stale,  82.0 C) -> Crit (> 75.0 C + stale)
+    let thresholds = AlertThresholds {
+        warn_chip_temp_c_x10: Some(650),
+        max_chip_temp_c_x10: Some(750),
+        max_stale_ms: Some(2_500),
+        ..AlertThresholds::default()
+    };
+    let with_sla = fleet.board_count_summary(5_000, 2_500, Some(&thresholds));
+    assert_eq!(
+        with_sla,
+        BoardCountSummary {
+            total: 3,
+            online: 2,
+            stale: 1,
+            healthy: 1,
+            warn: 1,
+            crit: 1,
+        }
+    );
+    assert_eq!(
+        with_sla.format_line(),
+        "total=3 online=2 stale=1 healthy=1 warn=1 crit=1"
+    );
+    assert_eq!(
+        with_sla.to_json(),
+        "{\"total\":3,\"online\":2,\"stale\":1,\"healthy\":1,\"warn\":1,\"crit\":1}"
+    );
+
+    // Default (None thresholds): stale -> Crit; faults/overruns -> Warn; clean online -> Healthy.
+    let mut fl = FaultLog::<4>::new();
+    fl.record(100, 1, FaultEvent::SEVERITY_WARN, 1, 0);
+    let mut fbuf = [0u8; 64];
+    let fn_len = fl.drain_into(&mut fbuf).unwrap();
+    fleet
+        .ingest_bytes("board-b", 3_100, &fbuf[..fn_len])
+        .unwrap();
+    let default_rollup = fleet.board_count_summary(5_000, 2_500, None);
+    assert_eq!(
+        default_rollup,
+        BoardCountSummary {
+            total: 3,
+            online: 2,
+            stale: 1,
+            healthy: 1,
+            warn: 1,
+            crit: 1,
+        }
+    );
+
+    // Empty fleet rollup is all zeros.
+    let _ = ChipWireFrame::DeviceStats(DeviceStats::EMPTY);
+    assert_eq!(
+        FleetTelemetry::new().board_count_summary(0, 1_000, None),
+        BoardCountSummary::default()
+    );
 }

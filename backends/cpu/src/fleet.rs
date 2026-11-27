@@ -11,6 +11,8 @@ use crate::chip::{
     DeviceStats, FaultEvent, LinkMetrics, ParamError, PipelineBudgetReport, PowerMetrics, Scalar,
     StageMetricsReport, StageStat, StreamInfo, SystemMetrics, ratio_to_permille,
 };
+use crate::fleet_alerts::AlertThresholds;
+pub use crate::fleet_alerts::BoardCountSummary;
 use crate::param_host::{ChipWireFrame, decode_chip_frame};
 
 /// Latest observed telemetry, parameter state, and drained fault history for one remote device.
@@ -348,6 +350,17 @@ impl FleetTelemetry {
         use_color: bool,
     ) -> String {
         crate::fleet_dashboard::render_terminal_dashboard(self, now_ms, stale_after_ms, use_color)
+    }
+
+    /// Computes a concise `total / online / stale / healthy / warn / crit` rollup across all
+    /// known boards at host timestamp `now_ms`.
+    pub fn board_count_summary(
+        &self,
+        now_ms: u64,
+        stale_after_ms: u64,
+        thresholds: Option<&AlertThresholds>,
+    ) -> BoardCountSummary {
+        crate::fleet_alerts::compute_board_count_summary(self, now_ms, stale_after_ms, thresholds)
     }
 
     /// Serializes a deterministic RFC 8259 JSON snapshot of the entire fleet (`now_ms`,

@@ -255,6 +255,87 @@ impl FleetHealthReport {
     }
 }
 
+/// Concise fleet-wide board health & connectivity rollup produced by
+/// [`FleetTelemetry::board_count_summary`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BoardCountSummary {
+    pub total: usize,
+    pub online: usize,
+    pub stale: usize,
+    pub healthy: usize,
+    pub warn: usize,
+    pub crit: usize,
+}
+
+impl BoardCountSummary {
+    /// Compact single-line summary, e.g. `"total=3 online=2 stale=1 healthy=1 warn=1 crit=1"`.
+    pub fn format_line(&self) -> String {
+        format!(
+            "total={} online={} stale={} healthy={} warn={} crit={}",
+            self.total, self.online, self.stale, self.healthy, self.warn, self.crit
+        )
+    }
+
+    /// Deterministic RFC 8259 JSON representation (zero external crates).
+    pub fn to_json(&self) -> String {
+        format!(
+            "{{\"total\":{},\"online\":{},\"stale\":{},\"healthy\":{},\"warn\":{},\"crit\":{}}}",
+            self.total, self.online, self.stale, self.healthy, self.warn, self.crit
+        )
+    }
+}
+
+pub(crate) fn compute_board_count_summary(
+    fleet: &FleetTelemetry,
+    now_ms: u64,
+    stale_after_ms: u64,
+    thresholds: Option<&AlertThresholds>,
+) -> BoardCountSummary {
+    let total = fleet.len();
+    let stale = fleet
+        .devices()
+        .filter(|(_, rec)| rec.is_stale(now_ms, stale_after_ms))
+        .count();
+    let online = total.saturating_sub(stale);
+
+    let (healthy, warn, crit) = match thresholds {
+        Some(t) => {
+            let rep = FleetAlertEvaluator::new(*t).evaluate_fleet(fleet, now_ms);
+            (rep.healthy_count(), rep.warn_count(), rep.crit_count())
+        }
+        None => {
+            let mut h = 0usize;
+            let mut w = 0usize;
+            let mut c = 0usize;
+            for (_, rec) in fleet.devices() {
+                let sev = if rec.is_stale(now_ms, stale_after_ms) {
+                    AlertSeverity::Crit
+                } else if rec.fault_total > 0 || rec.budget.as_ref().is_some_and(|b| b.overruns > 0)
+                {
+                    AlertSeverity::Warn
+                } else {
+                    AlertSeverity::Healthy
+                };
+                match sev {
+                    AlertSeverity::Healthy => h += 1,
+                    AlertSeverity::Warn => w += 1,
+                    AlertSeverity::Crit => c += 1,
+                }
+            }
+            (h, w, c)
+        }
+    };
+
+    BoardCountSummary {
+        total,
+        online,
+        stale,
+        healthy,
+        warn,
+        crit,
+    }
+}
+
 /// Evaluates declarative [`AlertThresholds`] against live [`FleetTelemetry`] snapshots or
 /// replayed [`FleetLogEntry`] streams.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

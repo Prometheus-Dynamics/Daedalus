@@ -1,0 +1,78 @@
+//! Chronological multi-stream merger ([`FleetLog::merge_readers`]) for per-board NDJSON
+//! [`crate::fleet_log`] streams.
+//!
+//! Combines any number of per-board or per-session NDJSON readers into a single deterministically
+//! sorted timeline (`(now_ms, device_id)`, preserving intra-stream packet order on equal keys).
+
+use alloc::vec::Vec;
+use std::io::{BufRead, Write};
+
+use crate::fleet_log::{FleetLogEntry, FleetLogError, FleetLogWriter, read_fleet_log};
+
+/// Namespace for multi-stream fleet log timeline operations.
+pub struct FleetLog;
+
+impl FleetLog {
+    /// Reads all per-board / per-session NDJSON streams from `readers` and merges them into one
+    /// chronologically sorted timeline (`(now_ms, device_id)` with stable tie-breaking).
+    pub fn merge_readers<R, I>(readers: I) -> Result<Vec<FleetLogEntry>, FleetLogError>
+    where
+        R: BufRead,
+        I: IntoIterator<Item = R>,
+    {
+        let mut merged = Vec::new();
+        for reader in readers {
+            let entries = read_fleet_log(reader)?;
+            merged.extend(entries);
+        }
+        sort_timeline(&mut merged);
+        Ok(merged)
+    }
+
+    /// Merges multiple per-board NDJSON streams from `readers` and writes the sorted timeline
+    /// directly into `out`, returning the total number of packets written.
+    pub fn merge_readers_to_writer<R, I, W>(
+        readers: I,
+        out: &mut FleetLogWriter<W>,
+    ) -> Result<usize, FleetLogError>
+    where
+        R: BufRead,
+        I: IntoIterator<Item = R>,
+        W: Write,
+    {
+        let entries = Self::merge_readers(readers)?;
+        for entry in &entries {
+            out.record(entry.now_ms, &entry.device_id, &entry.payload)?;
+        }
+        Ok(entries.len())
+    }
+
+    /// Merges multiple in-memory [`FleetLogEntry`] slices into one chronologically sorted
+    /// timeline (`(now_ms, device_id)` with stable tie-breaking).
+    pub fn merge_entries(streams: &[&[FleetLogEntry]]) -> Vec<FleetLogEntry> {
+        let total: usize = streams.iter().map(|s| s.len()).sum();
+        let mut merged = Vec::with_capacity(total);
+        for slice in streams {
+            merged.extend_from_slice(slice);
+        }
+        sort_timeline(&mut merged);
+        merged
+    }
+}
+
+/// Free-function alias for [`FleetLog::merge_readers`].
+pub fn merge_readers<R, I>(readers: I) -> Result<Vec<FleetLogEntry>, FleetLogError>
+where
+    R: BufRead,
+    I: IntoIterator<Item = R>,
+{
+    FleetLog::merge_readers(readers)
+}
+
+fn sort_timeline(entries: &mut [FleetLogEntry]) {
+    entries.sort_by(|a, b| {
+        a.now_ms
+            .cmp(&b.now_ms)
+            .then_with(|| a.device_id.cmp(&b.device_id))
+    });
+}
