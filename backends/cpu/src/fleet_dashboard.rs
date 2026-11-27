@@ -72,6 +72,7 @@ pub(crate) fn render_terminal_dashboard(
         write_stereo_line(&mut out, rec, use_color);
         write_color_blob_line(&mut out, rec, use_color);
         write_vo_line(&mut out, rec, use_color);
+        write_camera_3a_line(&mut out, rec, use_color);
     }
     out
 }
@@ -525,6 +526,28 @@ fn write_vo_line(out: &mut String, rec: &DeviceRecord, use_color: bool) {
     out.push_str("  ");
     push_ansi(out, use_color, color);
     out.push_str("VO");
+    push_ansi(out, use_color, RESET);
+    out.push_str("    ");
+    out.push_str(hud.as_str());
+    out.push('\n');
+}
+
+fn write_camera_3a_line(out: &mut String, rec: &DeviceRecord, use_color: bool) {
+    let Some(c) = rec.camera_3a_metrics else {
+        return;
+    };
+    let mut hud = crate::chip::StrBuf::<96>::new();
+    let _ = c.format_hud(&mut hud);
+    let color = if c.is_clipping() || c.is_low_light() {
+        YELLOW
+    } else if c.is_ae_locked() && c.is_awb_locked() {
+        GREEN
+    } else {
+        CYAN
+    };
+    out.push_str("  ");
+    push_ansi(out, use_color, color);
+    out.push_str("3A");
     push_ansi(out, use_color, RESET);
     out.push_str("    ");
     out.push_str(hud.as_str());

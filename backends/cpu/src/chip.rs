@@ -3,6 +3,7 @@
 mod bench;
 mod boot;
 mod camera;
+mod camera_3a;
 mod chip_telemetry;
 mod chip_telemetry_aux;
 mod clock;
@@ -55,6 +56,7 @@ pub use crate::scalar_kind::ScalarKind;
 pub use bench::{BenchSummary, DEFAULT_BENCH_BASE_SHIFT, run_bench, run_bench_with_shift};
 pub use boot::{BootMetrics, ResetReason};
 pub use camera::CameraMetrics;
+pub use camera_3a::Camera3aMetrics;
 pub use chip_telemetry::{
     ChipTelemetry, DEFAULT_HDR_OCTAVES, DEFAULT_HIST_BUCKETS, DeviceContext, TelemetryExtras,
 };

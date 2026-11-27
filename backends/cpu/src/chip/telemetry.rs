@@ -6,6 +6,7 @@
 
 use super::boot::BootMetrics;
 use super::camera::CameraMetrics;
+use super::camera_3a::Camera3aMetrics;
 use super::color_blob::ColorBlobMetrics;
 use super::cycle_profile::CycleProfile;
 use super::display::DisplayMetrics;
@@ -212,29 +213,30 @@ impl DeviceContext {
     };
 }
 
-pub(crate) const AUX_SYS: u16 = 1 << 0;
-pub(crate) const AUX_STREAM: u16 = 1 << 1;
-pub(crate) const AUX_POWER: u16 = 1 << 2;
-pub(crate) const AUX_LINK: u16 = 1 << 3;
-pub(crate) const AUX_SENSOR: u16 = 1 << 4;
-pub(crate) const AUX_BOOT: u16 = 1 << 5;
-pub(crate) const AUX_CAMERA: u16 = 1 << 6;
-pub(crate) const AUX_VISION: u16 = 1 << 7;
-pub(crate) const AUX_STAGE_TIMELINE: u16 = 1 << 8;
-pub(crate) const AUX_POSE: u16 = 1 << 9;
-pub(crate) const AUX_CYCLE_PROFILE: u16 = 1 << 10;
-pub(crate) const AUX_FLOW: u16 = 1 << 11;
-pub(crate) const AUX_DISPLAY: u16 = 1 << 12;
-pub(crate) const AUX_STEREO: u16 = 1 << 13;
-pub(crate) const AUX_COLOR_BLOB: u16 = 1 << 14;
-pub(crate) const AUX_VO: u16 = 1 << 15;
+pub(crate) const AUX_SYS: u32 = 1 << 0;
+pub(crate) const AUX_STREAM: u32 = 1 << 1;
+pub(crate) const AUX_POWER: u32 = 1 << 2;
+pub(crate) const AUX_LINK: u32 = 1 << 3;
+pub(crate) const AUX_SENSOR: u32 = 1 << 4;
+pub(crate) const AUX_BOOT: u32 = 1 << 5;
+pub(crate) const AUX_CAMERA: u32 = 1 << 6;
+pub(crate) const AUX_VISION: u32 = 1 << 7;
+pub(crate) const AUX_STAGE_TIMELINE: u32 = 1 << 8;
+pub(crate) const AUX_POSE: u32 = 1 << 9;
+pub(crate) const AUX_CYCLE_PROFILE: u32 = 1 << 10;
+pub(crate) const AUX_FLOW: u32 = 1 << 11;
+pub(crate) const AUX_DISPLAY: u32 = 1 << 12;
+pub(crate) const AUX_STEREO: u32 = 1 << 13;
+pub(crate) const AUX_COLOR_BLOB: u32 = 1 << 14;
+pub(crate) const AUX_VO: u32 = 1 << 15;
+pub(crate) const AUX_CAMERA_3A: u32 = 1 << 16;
 
 /// Optional auxiliary telemetry snapshots (`0x07` [`SystemMetrics`], `0x08` [`StreamInfo`],
 /// `0x09` [`PowerMetrics`], `0x0A` [`LinkMetrics`], `0x0B` [`SensorMetrics`], `0x0C`
 /// [`BootMetrics`], `0x0D` [`CameraMetrics`], `0x0E` [`VisionMetrics`], `0x0F` [`StageTimeline`],
 /// `0x10` [`PoseMetrics`], `0x11` [`CycleProfile`], `0x12` [`FlowMetrics`], `0x13`
 /// [`DisplayMetrics`], `0x14` [`StereoMetrics`], `0x15` [`ColorBlobMetrics`], `0x16`
-/// [`VisualOdometryMetrics`]) passed to
+/// [`VisualOdometryMetrics`], `0x17` [`Camera3aMetrics`]) passed to
 /// [`super::ChipTelemetry::poll_next_device_frame_extras`] and
 /// [`super::ChipTelemetry::poll_next_wire_frame_extras`].
 #[derive(Clone, Copy, Debug, Default)]
@@ -255,6 +257,7 @@ pub struct TelemetryExtras<'a> {
     pub stereo: Option<&'a StereoMetrics>,
     pub color_blob: Option<&'a ColorBlobMetrics>,
     pub vo: Option<&'a VisualOdometryMetrics>,
+    pub camera_3a: Option<&'a Camera3aMetrics>,
 }
 
 impl<'a> TelemetryExtras<'a> {
@@ -275,6 +278,7 @@ impl<'a> TelemetryExtras<'a> {
         stereo: None,
         color_blob: None,
         vo: None,
+        camera_3a: None,
     };
 
     pub const fn with_system(mut self, system: &'a SystemMetrics) -> Self {
@@ -357,7 +361,12 @@ impl<'a> TelemetryExtras<'a> {
         self
     }
 
-    pub(crate) fn encode_next(&self, pending_aux: &mut u16, out_buf: &mut [u8]) -> Option<usize> {
+    pub const fn with_camera_3a(mut self, camera_3a: &'a Camera3aMetrics) -> Self {
+        self.camera_3a = Some(camera_3a);
+        self
+    }
+
+    pub(crate) fn encode_next(&self, pending_aux: &mut u32, out_buf: &mut [u8]) -> Option<usize> {
         if (*pending_aux & AUX_SYS) != 0
             && let Some(m) = self.system
             && let Ok(n) = m.encode(out_buf)
@@ -468,6 +477,13 @@ impl<'a> TelemetryExtras<'a> {
             && let Ok(n) = v.encode(out_buf)
         {
             *pending_aux &= !AUX_VO;
+            return Some(n);
+        }
+        if (*pending_aux & AUX_CAMERA_3A) != 0
+            && let Some(c) = self.camera_3a
+            && let Ok(n) = c.encode(out_buf)
+        {
+            *pending_aux &= !AUX_CAMERA_3A;
             return Some(n);
         }
         None

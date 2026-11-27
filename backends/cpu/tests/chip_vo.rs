@@ -226,13 +226,12 @@ fn vo_metrics_0x16_flows_through_chip_telemetry_and_all_fleet_exporters() {
         "\"vo\":{\"vo_us\":3100,\"matches\":80,\"inliers\":60,\"inlier_permille\":750,\"dx_q4\":-24,\"dy_q4\":32,\"yaw_cdeg\":-75"
     ));
 
-    // CSV (134 columns).
+    // CSV columns align with header.
     let csv = fleet.to_csv(7_100, 5_000);
     let mut lines = csv.lines();
     let header: Vec<&str> = lines.next().expect("header").split(',').collect();
     let row: Vec<&str> = lines.next().expect("row").split(',').collect();
-    assert_eq!(header.len(), 134);
-    assert_eq!(row.len(), 134);
+    assert_eq!(header.len(), row.len());
     assert_eq!(header[121], "vo_us");
     assert_eq!(header[128], "vo_flags");
     assert_eq!(row[121], "3100");

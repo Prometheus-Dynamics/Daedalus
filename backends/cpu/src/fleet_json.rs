@@ -4,10 +4,10 @@ use alloc::string::String;
 use core::fmt::Write as _;
 
 use crate::chip::{
-    BootMetrics, CameraMetrics, ColorBlobMetrics, CycleProfile, DeviceStats, DisplayMetrics,
-    FaultEvent, FlowMetrics, LinkMetrics, PipelineBudgetReport, PoseMetrics, PowerMetrics, Scalar,
-    SensorMetrics, StageMetricsReport, StageStat, StageTimeline, StereoMetrics, StreamInfo,
-    SystemMetrics, VisionMetrics, VisualOdometryMetrics,
+    BootMetrics, Camera3aMetrics, CameraMetrics, ColorBlobMetrics, CycleProfile, DeviceStats,
+    DisplayMetrics, FaultEvent, FlowMetrics, LinkMetrics, PipelineBudgetReport, PoseMetrics,
+    PowerMetrics, Scalar, SensorMetrics, StageMetricsReport, StageStat, StageTimeline,
+    StereoMetrics, StreamInfo, SystemMetrics, VisionMetrics, VisualOdometryMetrics,
 };
 use crate::fleet::{DeviceRecord, FleetTelemetry};
 
@@ -147,6 +147,12 @@ fn write_device_json(
         ",\"vo_metrics\":",
         rec.vo_metrics.as_ref(),
         write_vo_metrics_json,
+    );
+    write_opt_obj(
+        out,
+        ",\"camera_3a_metrics\":",
+        rec.camera_3a_metrics.as_ref(),
+        write_camera_3a_metrics_json,
     );
     write_opt_obj(out, ",\"budget\":", rec.budget.as_ref(), write_budget_json);
     write_opt_obj(
@@ -563,6 +569,29 @@ fn write_vo_metrics_json(out: &mut String, v: &VisualOdometryMetrics) {
         v.is_low_texture(),
         v.is_degenerate(),
         v.is_track_lost()
+    );
+}
+
+fn write_camera_3a_metrics_json(out: &mut String, c: &Camera3aMetrics) {
+    let _ = write!(
+        out,
+        "{{\"stats_us\":{},\"mean_luma\":{},\"r_gain_q8\":{},\"g_gain_q8\":{},\"b_gain_q8\":{},\"shadow_clip_pct_x100\":{},\"highlight_clip_pct_x100\":{},\"focus_score\":{},\"exposure_us\":{},\"gain_q8\":{},\"flags\":{},\"ae_locked\":{},\"awb_locked\":{},\"af_locked\":{},\"clipping\":{},\"low_light\":{}}}",
+        c.stats_us,
+        c.mean_luma,
+        c.r_gain_q8,
+        c.g_gain_q8,
+        c.b_gain_q8,
+        c.shadow_clip_pct_x100,
+        c.highlight_clip_pct_x100,
+        c.focus_score,
+        c.exposure_us,
+        c.gain_q8,
+        c.flags,
+        c.is_ae_locked(),
+        c.is_awb_locked(),
+        c.is_af_locked(),
+        c.is_clipping(),
+        c.is_low_light()
     );
 }
 

@@ -54,6 +54,8 @@ pub const TAG_STEREO_METRICS: u8 = 0x14;
 pub const TAG_COLOR_BLOB_METRICS: u8 = 0x15;
 /// Frame tag for [`super::VisualOdometryMetrics`] 2D similarity VO telemetry (`20` B LE).
 pub const TAG_VO_METRICS: u8 = 0x16;
+/// Frame tag for [`super::Camera3aMetrics`] single-pass camera 3A statistics (`28` B LE).
+pub const TAG_CAMERA_3A_METRICS: u8 = 0x17;
 
 /// Malformed or truncated input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -30,6 +30,9 @@ mod chip_boot;
 #[cfg(feature = "chip")]
 #[path = "chip_camera.rs"]
 mod chip_camera;
+#[cfg(feature = "chip")]
+#[path = "chip_camera_3a.rs"]
+mod chip_camera_3a;
 #[cfg(all(feature = "std", feature = "chip-params"))]
 #[path = "chip_capture_dir.rs"]
 mod chip_capture_dir;

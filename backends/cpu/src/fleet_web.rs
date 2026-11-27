@@ -10,8 +10,8 @@ use alloc::vec::Vec;
 use core::fmt::Write as _;
 
 use crate::chip::{
-    ColorBlobMetrics, DisplayMetrics, FlowMetrics, PoseMetrics, StageTimeline, StereoMetrics,
-    StreamInfo, VisualOdometryMetrics,
+    Camera3aMetrics, ColorBlobMetrics, DisplayMetrics, FlowMetrics, PoseMetrics, StageTimeline,
+    StereoMetrics, StreamInfo, VisualOdometryMetrics,
 };
 use crate::fleet::{DeviceRecord, FleetTelemetry};
 use crate::fleet_alerts::{
@@ -432,6 +432,13 @@ fn write_board_status(
         None => out.push_str("null"),
     }
 
+    // Single-pass camera 3A statistics.
+    out.push_str(",\"camera_3a\":");
+    match rec.camera_3a_metrics {
+        Some(c) => write_camera_3a(out, &c),
+        None => out.push_str("null"),
+    }
+
     // Bounded history ring (last TELEMETRY_HISTORY_CAP samples: FPS, AVG, P99; strictly no min).
     out.push_str(",\"history\":");
     write_history(out, rec);
@@ -669,6 +676,29 @@ fn write_vo(out: &mut String, v: &VisualOdometryMetrics) {
         v.is_low_texture(),
         v.is_degenerate(),
         v.is_track_lost()
+    );
+}
+
+fn write_camera_3a(out: &mut String, c: &Camera3aMetrics) {
+    let _ = write!(
+        out,
+        "{{\"stats_us\":{},\"mean_luma\":{},\"r_gain_q8\":{},\"g_gain_q8\":{},\"b_gain_q8\":{},\"shadow_clip_pct_x100\":{},\"highlight_clip_pct_x100\":{},\"focus_score\":{},\"exposure_us\":{},\"gain_q8\":{},\"flags\":{},\"ae_locked\":{},\"awb_locked\":{},\"af_locked\":{},\"clipping\":{},\"low_light\":{}}}",
+        c.stats_us,
+        c.mean_luma,
+        c.r_gain_q8,
+        c.g_gain_q8,
+        c.b_gain_q8,
+        c.shadow_clip_pct_x100,
+        c.highlight_clip_pct_x100,
+        c.focus_score,
+        c.exposure_us,
+        c.gain_q8,
+        c.flags,
+        c.is_ae_locked(),
+        c.is_awb_locked(),
+        c.is_af_locked(),
+        c.is_clipping(),
+        c.is_low_light()
     );
 }
 

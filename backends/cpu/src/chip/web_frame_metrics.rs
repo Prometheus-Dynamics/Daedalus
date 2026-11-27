@@ -2,6 +2,7 @@
 //! ([`write_openmetrics_no_std`]) for bare-metal MCU `/metrics` endpoints.
 
 use super::camera::CameraMetrics;
+use super::camera_3a::Camera3aMetrics;
 use super::color_blob::ColorBlobMetrics;
 use super::display::DisplayMetrics;
 use super::stats::DeviceStats;
@@ -33,6 +34,7 @@ pub fn write_openmetrics_no_std(
             stereo: None,
             color_blob: None,
             vo: None,
+            camera_3a: None,
         },
     )
 }
@@ -186,6 +188,22 @@ pub fn write_openmetrics_with_metrics_no_std(
         w.tenths_u32(u32::from(vo.inlier_permille()))?;
         w.bytes(b"\n# TYPE mcu_vo_yaw_cdeg gauge\nmcu_vo_yaw_cdeg ")?;
         w.i32(i32::from(vo.yaw_cdeg))?;
+        w.byte(b'\n')?;
+    }
+
+    if let Some(c) = metrics.camera_3a {
+        w.bytes(b"# TYPE mcu_camera_3a_stats_us gauge\nmcu_camera_3a_stats_us ")?;
+        w.u32(c.stats_us)?;
+        w.bytes(b"\n# TYPE mcu_camera_3a_mean_luma gauge\nmcu_camera_3a_mean_luma ")?;
+        w.u32(u32::from(c.mean_luma))?;
+        w.bytes(b"\n# TYPE mcu_camera_3a_exposure_us gauge\nmcu_camera_3a_exposure_us ")?;
+        w.u32(c.exposure_us)?;
+        w.bytes(b"\n# TYPE mcu_camera_3a_focus_score gauge\nmcu_camera_3a_focus_score ")?;
+        w.u32(c.focus_score)?;
+        w.bytes(b"\n# TYPE mcu_camera_3a_clip_pct gauge\nmcu_camera_3a_clip_pct{end=\"shadow\"} ")?;
+        w.tenths_u32(c.shadow_clip_pct_x10())?;
+        w.bytes(b"\nmcu_camera_3a_clip_pct{end=\"highlight\"} ")?;
+        w.tenths_u32(c.highlight_clip_pct_x10())?;
         w.byte(b'\n')?;
     }
 
@@ -378,5 +396,34 @@ pub(super) fn write_vo_json(
     w.u32(u32::from(v.scale_q12))?;
     w.bytes(b",\"flags\":")?;
     w.u32(u32::from(v.flags))?;
+    w.byte(b'}')
+}
+
+pub(super) fn write_camera_3a_json(
+    w: &mut ByteWriter<'_>,
+    c: &Camera3aMetrics,
+) -> Result<(), WebFrameError> {
+    w.bytes(b"{\"stats_us\":")?;
+    w.u32(c.stats_us)?;
+    w.bytes(b",\"mean_luma\":")?;
+    w.u32(u32::from(c.mean_luma))?;
+    w.bytes(b",\"r_gain_q8\":")?;
+    w.u32(u32::from(c.r_gain_q8))?;
+    w.bytes(b",\"g_gain_q8\":")?;
+    w.u32(u32::from(c.g_gain_q8))?;
+    w.bytes(b",\"b_gain_q8\":")?;
+    w.u32(u32::from(c.b_gain_q8))?;
+    w.bytes(b",\"shadow_clip_pct_x100\":")?;
+    w.u32(u32::from(c.shadow_clip_pct_x100))?;
+    w.bytes(b",\"highlight_clip_pct_x100\":")?;
+    w.u32(u32::from(c.highlight_clip_pct_x100))?;
+    w.bytes(b",\"focus_score\":")?;
+    w.u32(c.focus_score)?;
+    w.bytes(b",\"exposure_us\":")?;
+    w.u32(c.exposure_us)?;
+    w.bytes(b",\"gain_q8\":")?;
+    w.u32(u32::from(c.gain_q8))?;
+    w.bytes(b",\"flags\":")?;
+    w.u32(u32::from(c.flags))?;
     w.byte(b'}')
 }

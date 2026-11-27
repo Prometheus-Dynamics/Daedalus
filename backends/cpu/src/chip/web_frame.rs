@@ -8,6 +8,7 @@
 //! into caller-owned byte slices.
 
 use super::camera::CameraMetrics;
+use super::camera_3a::Camera3aMetrics;
 use super::color_blob::ColorBlobMetrics;
 use super::display::DisplayMetrics;
 use super::stats::DeviceStats;
@@ -273,6 +274,7 @@ pub struct StatusMetrics<'a> {
     pub stereo: Option<&'a StereoMetrics>,
     pub color_blob: Option<&'a ColorBlobMetrics>,
     pub vo: Option<&'a VisualOdometryMetrics>,
+    pub camera_3a: Option<&'a Camera3aMetrics>,
 }
 
 impl<'a> StatusMetrics<'a> {
@@ -284,6 +286,7 @@ impl<'a> StatusMetrics<'a> {
         stereo: None,
         color_blob: None,
         vo: None,
+        camera_3a: None,
     };
 
     pub const fn with_system(mut self, system: &'a SystemMetrics) -> Self {
@@ -320,6 +323,11 @@ impl<'a> StatusMetrics<'a> {
         self.vo = Some(vo);
         self
     }
+
+    pub const fn with_camera_3a(mut self, camera_3a: &'a Camera3aMetrics) -> Self {
+        self.camera_3a = Some(camera_3a);
+        self
+    }
 }
 
 /// Writes a compact single-line RFC 8259 JSON board-status snapshot directly into `out` with zero
@@ -346,6 +354,7 @@ pub fn write_status_json_no_std(
             stereo: None,
             color_blob: None,
             vo: None,
+            camera_3a: None,
         },
     )
 }
@@ -424,6 +433,11 @@ pub fn write_status_json_with_metrics_no_std(
     w.bytes(b",\"vo\":")?;
     match metrics.vo {
         Some(vo) => super::web_frame_metrics::write_vo_json(&mut w, vo)?,
+        None => w.bytes(b"null")?,
+    }
+    w.bytes(b",\"camera_3a\":")?;
+    match metrics.camera_3a {
+        Some(c3a) => super::web_frame_metrics::write_camera_3a_json(&mut w, c3a)?,
         None => w.bytes(b"null")?,
     }
     w.byte(b'}')?;

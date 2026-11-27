@@ -1,6 +1,6 @@
-//! Extended OpenMetrics / Prometheus exposition families (`0x0F..=0x16`: `StageTimeline`,
+//! Extended OpenMetrics / Prometheus exposition families (`0x0F..=0x17`: `StageTimeline`,
 //! `PoseMetrics`, `CycleProfile`, `FlowMetrics`, `DisplayMetrics`, `StereoMetrics`,
-//! `ColorBlobMetrics`, and `VisualOdometryMetrics`).
+//! `ColorBlobMetrics`, `VisualOdometryMetrics`, and `Camera3aMetrics`).
 
 use alloc::string::String;
 use core::fmt::Write as _;
@@ -436,6 +436,64 @@ pub(crate) fn render_ext_families(
                 out.push_str("mcu_vo_yaw_cdeg{device=\"");
                 write_escaped_label(out, id);
                 let _ = writeln!(out, "\"}} {}", v.yaw_cdeg);
+            }
+        }
+    }
+
+    // 22. Camera3aMetrics families (emitted only when at least one device reports tag 0x17)
+    if devices.iter().any(|(_, r)| r.camera_3a_metrics.is_some()) {
+        out.push_str("# HELP mcu_camera_3a_stats_us Single-pass 3A statistics duration in us.\n");
+        out.push_str("# TYPE mcu_camera_3a_stats_us gauge\n");
+        for &(id, rec) in devices {
+            if let Some(c) = rec.camera_3a_metrics {
+                out.push_str("mcu_camera_3a_stats_us{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", c.stats_us);
+            }
+        }
+        out.push_str("# HELP mcu_camera_3a_mean_luma Average frame luminance (0-255).\n");
+        out.push_str("# TYPE mcu_camera_3a_mean_luma gauge\n");
+        for &(id, rec) in devices {
+            if let Some(c) = rec.camera_3a_metrics {
+                out.push_str("mcu_camera_3a_mean_luma{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", c.mean_luma);
+            }
+        }
+        out.push_str("# HELP mcu_camera_3a_exposure_us Active 3A exposure duration in us.\n");
+        out.push_str("# TYPE mcu_camera_3a_exposure_us gauge\n");
+        for &(id, rec) in devices {
+            if let Some(c) = rec.camera_3a_metrics {
+                out.push_str("mcu_camera_3a_exposure_us{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", c.exposure_us);
+            }
+        }
+        out.push_str("# HELP mcu_camera_3a_focus_score Autofocus contrast sharpness score.\n");
+        out.push_str("# TYPE mcu_camera_3a_focus_score gauge\n");
+        for &(id, rec) in devices {
+            if let Some(c) = rec.camera_3a_metrics {
+                out.push_str("mcu_camera_3a_focus_score{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", c.focus_score);
+            }
+        }
+        out.push_str(
+            "# HELP mcu_camera_3a_clip_pct Shadow and highlight clipped pixel percentage.\n",
+        );
+        out.push_str("# TYPE mcu_camera_3a_clip_pct gauge\n");
+        for &(id, rec) in devices {
+            if let Some(c) = rec.camera_3a_metrics {
+                out.push_str("mcu_camera_3a_clip_pct{device=\"");
+                write_escaped_label(out, id);
+                out.push_str("\",end=\"shadow\"} ");
+                write_tenths(out, c.shadow_clip_pct_x10());
+                out.push('\n');
+                out.push_str("mcu_camera_3a_clip_pct{device=\"");
+                write_escaped_label(out, id);
+                out.push_str("\",end=\"highlight\"} ");
+                write_tenths(out, c.highlight_clip_pct_x10());
+                out.push('\n');
             }
         }
     }

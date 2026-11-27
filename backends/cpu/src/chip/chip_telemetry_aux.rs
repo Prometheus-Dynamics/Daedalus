@@ -3,14 +3,14 @@
 
 use super::chip_telemetry::ChipTelemetry;
 use super::telemetry::{
-    AUX_BOOT, AUX_CAMERA, AUX_COLOR_BLOB, AUX_CYCLE_PROFILE, AUX_DISPLAY, AUX_FLOW, AUX_LINK,
-    AUX_POSE, AUX_POWER, AUX_SENSOR, AUX_STAGE_TIMELINE, AUX_STEREO, AUX_STREAM, AUX_SYS,
+    AUX_BOOT, AUX_CAMERA, AUX_CAMERA_3A, AUX_COLOR_BLOB, AUX_CYCLE_PROFILE, AUX_DISPLAY, AUX_FLOW,
+    AUX_LINK, AUX_POSE, AUX_POWER, AUX_SENSOR, AUX_STAGE_TIMELINE, AUX_STEREO, AUX_STREAM, AUX_SYS,
     AUX_VISION, AUX_VO,
 };
 
 impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
     #[inline]
-    fn set_emit_aux(&mut self, bit: u16, enable: bool) {
+    fn set_emit_aux(&mut self, bit: u32, enable: bool) {
         if enable {
             self.emit_aux |= bit;
         } else {
@@ -179,6 +179,16 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         self.set_emit_aux(AUX_VO, enable);
     }
 
+    /// Opts into tag `0x17` [`super::Camera3aMetrics`] scheduling.
+    pub const fn with_camera_3a_metrics(mut self) -> Self {
+        self.emit_aux |= AUX_CAMERA_3A;
+        self
+    }
+    #[inline]
+    pub fn set_emit_camera_3a_metrics(&mut self, enable: bool) {
+        self.set_emit_aux(AUX_CAMERA_3A, enable);
+    }
+
     /// Queues an immediate `0x07` `SystemMetrics` frame on the next `_with_sys` / `_full` poll.
     #[inline]
     pub fn request_system_metrics(&mut self) {
@@ -273,5 +283,11 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
     #[inline]
     pub fn request_vo_metrics(&mut self) {
         self.pending_aux |= AUX_VO;
+    }
+
+    /// Queues an immediate `0x17` `Camera3aMetrics` frame on the next `_extras` poll.
+    #[inline]
+    pub fn request_camera_3a_metrics(&mut self) {
+        self.pending_aux |= AUX_CAMERA_3A;
     }
 }
