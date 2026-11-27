@@ -13,6 +13,9 @@ mod blob_library;
 #[path = "blob_receive.rs"]
 mod blob_receive;
 #[cfg(feature = "chip")]
+#[path = "chip_bench.rs"]
+mod chip_bench;
+#[cfg(feature = "chip")]
 #[path = "chip_epoch_dispatch.rs"]
 mod chip_epoch_dispatch;
 #[cfg(feature = "chip")]

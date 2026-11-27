@@ -10,6 +10,7 @@ mod metrics;
 mod nv_blob;
 #[cfg(feature = "chip-params")]
 mod param;
+mod rolling_hist;
 mod sample_ring;
 #[cfg(feature = "chip-params")]
 mod scalar;
@@ -52,6 +53,7 @@ pub use param::{
     PARAM_ENTRY_MAX_LEN, PARAM_FRAME_HEADER_LEN, ParamError, ParamFrameKind, ParamSpec, ParamTable,
     ParamUpdate, Tunable, checked, encode_param_frame,
 };
+pub use rolling_hist::RollingLatencyHist;
 pub use sample_ring::{SampleRing, SampleRingIter, SampleValue, SparklineRing};
 #[cfg(feature = "chip-params")]
 pub use scalar::{Scalar, ScalarType};
