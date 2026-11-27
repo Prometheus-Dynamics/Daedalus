@@ -1,11 +1,23 @@
-//! The postcard wire encoding of parameter updates, without serde: the
-//! device decodes with [`Reader`] and the host writes through
-//! [`Write`], so both sides share one codec. Unsigned integers are LEB128 varints, signed ones
-//! zigzag varints, `u8`/`i8`/`bool` one byte, floats little-endian, sequences a varint length
-//! then the elements, enums a varint variant index then the fields.
+//! Compact binary wire encoding for chip parameters, metrics, and budgets, without serde: the
+//! device decodes with [`Reader`] and encodes into caller slices with [`SliceWriter`]. Postcard
+//! varint/zigzag helpers remain for compact [`super::ParamUpdate`] messages, while fixed-width
+//! little-endian helpers power deterministic framed snapshots, patches, and stage-metrics reports.
 
+#[cfg(feature = "chip-params")]
 use super::scalar::Scalar;
+#[cfg(feature = "chip-params")]
 use crate::scalar_kind::ScalarKind;
+
+/// Wire format version for framed chip metrics, budgets, and parameter snapshots/patches.
+pub const WIRE_VERSION: u8 = 1;
+/// Frame tag for [`super::StageMetrics`] reports.
+pub const TAG_STAGE_METRICS: u8 = 0x01;
+/// Frame tag for [`super::PipelineBudget`] reports.
+pub const TAG_PIPELINE_BUDGET: u8 = 0x02;
+/// Frame tag for framed [`super::Tunable`] parameter snapshots.
+pub const TAG_PARAM_SNAPSHOT: u8 = 0x03;
+/// Frame tag for framed [`super::Tunable`] parameter patches.
+pub const TAG_PARAM_PATCH: u8 = 0x04;
 
 /// Malformed or truncated input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,7 +87,20 @@ impl<'a> Reader<'a> {
         Ok((v >> 1) as i64 ^ -((v & 1) as i64))
     }
 
+    pub fn u16_le(&mut self) -> Result<u16, WireError> {
+        Ok(u16::from_le_bytes(self.bytes()?))
+    }
+
+    pub fn u32_le(&mut self) -> Result<u32, WireError> {
+        Ok(u32::from_le_bytes(self.bytes()?))
+    }
+
+    pub fn u64_le(&mut self) -> Result<u64, WireError> {
+        Ok(u64::from_le_bytes(self.bytes()?))
+    }
+
     /// A [`Scalar`]: its [`ScalarKind`] tag, then the value.
+    #[cfg(feature = "chip-params")]
     pub fn scalar(&mut self) -> Result<Scalar, WireError> {
         let kind = ScalarKind::from_u8(self.u8()?).ok_or(WireError)?;
         let int = |r: &mut Self| r.zigzag();
@@ -89,6 +114,25 @@ impl<'a> Reader<'a> {
             ScalarKind::U16 => Scalar::U16(self.u16()?),
             ScalarKind::U32 => Scalar::U32(self.u32()?),
             ScalarKind::U64 => Scalar::U64(self.varint()?),
+            ScalarKind::F32 => Scalar::F32(f32::from_le_bytes(self.bytes()?)),
+            ScalarKind::F64 => Scalar::F64(f64::from_le_bytes(self.bytes()?)),
+        })
+    }
+
+    /// A [`Scalar`] in fixed-width little-endian form: its [`ScalarKind`] tag, then 1/2/4/8 LE bytes.
+    #[cfg(feature = "chip-params")]
+    pub fn scalar_le(&mut self) -> Result<Scalar, WireError> {
+        let kind = ScalarKind::from_u8(self.u8()?).ok_or(WireError)?;
+        Ok(match kind {
+            ScalarKind::Bool => Scalar::Bool(self.bool()?),
+            ScalarKind::I8 => Scalar::I8(self.u8()? as i8),
+            ScalarKind::U8 => Scalar::U8(self.u8()?),
+            ScalarKind::I16 => Scalar::I16(i16::from_le_bytes(self.bytes()?)),
+            ScalarKind::I32 => Scalar::I32(i32::from_le_bytes(self.bytes()?)),
+            ScalarKind::I64 => Scalar::I64(i64::from_le_bytes(self.bytes()?)),
+            ScalarKind::U16 => Scalar::U16(self.u16_le()?),
+            ScalarKind::U32 => Scalar::U32(self.u32_le()?),
+            ScalarKind::U64 => Scalar::U64(self.u64_le()?),
             ScalarKind::F32 => Scalar::F32(f32::from_le_bytes(self.bytes()?)),
             ScalarKind::F64 => Scalar::F64(f64::from_le_bytes(self.bytes()?)),
         })
@@ -124,6 +168,19 @@ pub trait Write {
         self.varint(((value << 1) ^ (value >> 63)) as u64);
     }
 
+    fn u16_le(&mut self, value: u16) {
+        self.put(&value.to_le_bytes());
+    }
+
+    fn u32_le(&mut self, value: u32) {
+        self.put(&value.to_le_bytes());
+    }
+
+    fn u64_le(&mut self, value: u64) {
+        self.put(&value.to_le_bytes());
+    }
+
+    #[cfg(feature = "chip-params")]
     fn scalar(&mut self, value: Scalar) {
         self.put(&[value.kind() as u8]);
         match value {
@@ -136,6 +193,24 @@ pub trait Write {
             Scalar::U16(v) => self.varint(v.into()),
             Scalar::U32(v) => self.varint(v.into()),
             Scalar::U64(v) => self.varint(v),
+            Scalar::F32(v) => self.put(&v.to_le_bytes()),
+            Scalar::F64(v) => self.put(&v.to_le_bytes()),
+        }
+    }
+
+    #[cfg(feature = "chip-params")]
+    fn scalar_le(&mut self, value: Scalar) {
+        self.put(&[value.kind() as u8]);
+        match value {
+            Scalar::Bool(v) => self.put(&[v.into()]),
+            Scalar::I8(v) => self.put(&v.to_le_bytes()),
+            Scalar::U8(v) => self.put(&[v]),
+            Scalar::I16(v) => self.put(&v.to_le_bytes()),
+            Scalar::I32(v) => self.put(&v.to_le_bytes()),
+            Scalar::I64(v) => self.put(&v.to_le_bytes()),
+            Scalar::U16(v) => self.u16_le(v),
+            Scalar::U32(v) => self.u32_le(v),
+            Scalar::U64(v) => self.u64_le(v),
             Scalar::F32(v) => self.put(&v.to_le_bytes()),
             Scalar::F64(v) => self.put(&v.to_le_bytes()),
         }

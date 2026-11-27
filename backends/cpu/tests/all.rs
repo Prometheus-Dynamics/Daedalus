@@ -13,6 +13,9 @@ mod blob_library;
 #[path = "blob_receive.rs"]
 mod blob_receive;
 #[cfg(feature = "chip")]
+#[path = "chip_metrics.rs"]
+mod chip_metrics;
+#[cfg(feature = "chip")]
 #[path = "chip_queue.rs"]
 mod chip_queue;
 #[cfg(feature = "chip-params")]

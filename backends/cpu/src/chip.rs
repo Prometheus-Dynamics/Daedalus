@@ -2,11 +2,11 @@
 
 mod clock;
 mod errors;
+mod metrics;
 #[cfg(feature = "chip-params")]
 mod param;
 #[cfg(feature = "chip-params")]
 mod scalar;
-#[cfg(feature = "chip-params")]
 pub mod wire;
 
 use daedalus_abi::{FixedError, StepCx};
@@ -16,6 +16,11 @@ pub use crate::scalar_kind::ScalarKind;
 pub use clock::Clock;
 pub use daedalus_runner::{FixedQueue as Queue, Overflow, QueueFull};
 pub use errors::ChipError;
+pub use metrics::{BudgetStatus, PipelineBudget, STAGE_STAT_WIRE_LEN, StageMetrics, StageStat};
+#[cfg(feature = "alloc")]
+pub use metrics::{
+    PipelineBudgetReport, StageMetricsReport, decode_pipeline_budget, decode_stage_metrics,
+};
 #[cfg(feature = "chip-params")]
 pub use param::{ParamError, ParamSpec, ParamTable, ParamUpdate, Tunable, checked};
 #[cfg(feature = "chip-params")]
