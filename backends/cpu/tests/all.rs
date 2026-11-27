@@ -40,6 +40,9 @@ mod chip_metrics;
 #[path = "chip_power.rs"]
 mod chip_power;
 #[cfg(feature = "chip")]
+#[path = "chip_profiler.rs"]
+mod chip_profiler;
+#[cfg(feature = "chip")]
 #[path = "chip_queue.rs"]
 mod chip_queue;
 #[cfg(feature = "chip-params")]

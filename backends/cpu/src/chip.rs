@@ -16,6 +16,7 @@ mod nv_blob;
 #[cfg(feature = "chip-params")]
 mod param;
 mod power;
+mod profiler;
 mod rolling_hist;
 mod sample_ring;
 #[cfg(feature = "chip-params")]
@@ -66,6 +67,7 @@ pub use param::{
     ParamUpdate, Tunable, checked, encode_param_frame,
 };
 pub use power::{EnergyMeter, PowerMetrics};
+pub use profiler::{PipelineProfiler, StageBreakdownEntry};
 pub use rolling_hist::RollingLatencyHist;
 pub use sample_ring::{SampleRing, SampleRingIter, SampleValue, SparklineRing};
 #[cfg(feature = "chip-params")]
