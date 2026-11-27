@@ -83,3 +83,8 @@ path = "tests/source.rs"
 [[test]]
 name = "source_fresh"
 path = "tests/source_fresh.rs"
+
+[[example]]
+name = "fleet_web_live"
+path = "examples/fleet_web_live.rs"
+required-features = ["std", "chip-params"]

@@ -315,6 +315,48 @@ fn fleet_web_server_load_capture_dir_populates_sparklines_anomalies_and_exports_
     assert!(rep.contains("BOARD-B"));
     assert!(!rep.contains("min_us"));
 
+    // /api/diff & /api/diff.md return 404 before a baseline is installed.
+    let diff_uninit = http_get(addr, "GET /api/diff HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    assert!(diff_uninit.starts_with("HTTP/1.1 404 Not Found\r\n"));
+    let diff_md_uninit = http_get(addr, "GET /api/diff.md HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    assert!(diff_md_uninit.starts_with("HTTP/1.1 404 Not Found\r\n"));
+
+    // Install a baseline fleet -> /api/diff (JSON) and /api/diff.md (Markdown) serve live deltas.
+    let mut base_fleet = FleetTelemetry::new();
+    base_fleet.ingest(
+        "BOARD-A",
+        10_000,
+        ChipWireFrame::DeviceStats(DeviceStats {
+            fps_x10: 500,
+            avg_us: 16_000,
+            p50_us: 15_800,
+            p90_us: 16_800,
+            p99_us: 17_600,
+            max_us: 18_200,
+            ..DeviceStats::EMPTY
+        }),
+    );
+    server.set_baseline(base_fleet);
+
+    let diff_json = http_get(addr, "GET /api/diff HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    assert!(diff_json.starts_with("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"));
+    assert!(diff_json.contains("\"device_id\":\"BOARD-A\",\"status\":\"IMPROVED\""));
+    assert!(diff_json.contains("\"fps_x10\":{\"baseline\":500,\"candidate\":601,\"delta\":101}"));
+    assert!(diff_json.contains("\"device_id\":\"BOARD-B\",\"status\":\"ADDED\""));
+    assert!(!diff_json.contains("\"min\""));
+    assert!(!diff_json.contains("min_us"));
+
+    let diff_md = http_get(addr, "GET /api/diff.md HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    assert!(
+        diff_md.starts_with("HTTP/1.1 200 OK\r\nContent-Type: text/markdown; charset=utf-8\r\n")
+    );
+    assert!(diff_md.contains("| BOARD-A | IMPROVED | 60.1 (+10.1) |"));
+    assert!(diff_md.contains("| BOARD-B | ADDED |"));
+    assert!(!diff_md.contains("MINms"));
+
+    let diff_bad_method = http_get(addr, "POST /api/diff HTTP/1.1\r\n\r\n");
+    assert!(diff_bad_method.starts_with("HTTP/1.1 405 Method Not Allowed\r\n"));
+
     // Fail-closed rejection of path traversal.
     assert!(matches!(
         server.load_capture_dir(dir.0.join("../escape")),

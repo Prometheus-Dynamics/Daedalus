@@ -103,6 +103,7 @@ impl FleetWebServerConfig {
 
 pub(crate) struct SharedState {
     pub(crate) fleet: FleetTelemetry,
+    pub(crate) baseline: Option<FleetTelemetry>,
     pub(crate) log_entries: VecDeque<FleetLogEntry>,
     pub(crate) now_ms: u64,
     pub(crate) generation: u64,
@@ -198,6 +199,7 @@ impl FleetWebServer {
         let core = Arc::new(ServerCore {
             state: Mutex::new(SharedState {
                 fleet,
+                baseline: None,
                 log_entries,
                 now_ms: initial_now,
                 generation: 1,
@@ -412,6 +414,37 @@ impl FleetWebServer {
         }
         guard.generation = guard.generation.saturating_add(1);
         self.core.cvar.notify_all();
+        Ok(ingest)
+    }
+
+    /// Sets or replaces the baseline [`FleetTelemetry`] snapshot used by `GET /api/diff` and
+    /// `GET /api/diff.md` to compute live candidate-vs-baseline per-board deltas.
+    pub fn set_baseline(&self, baseline: FleetTelemetry) {
+        let mut guard = match self.core.state.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.baseline = Some(baseline);
+    }
+
+    /// Clears any installed baseline snapshot so `GET /api/diff` and `GET /api/diff.md` return
+    /// `404 Not Found`.
+    pub fn clear_baseline(&self) {
+        let mut guard = match self.core.state.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.baseline = None;
+    }
+
+    /// Loads a multi-board capture directory fail-closed and installs its replayed
+    /// [`FleetTelemetry`] as the baseline for `GET /api/diff` and `GET /api/diff.md`.
+    pub fn load_baseline_capture_dir<P: AsRef<Path>>(
+        &self,
+        dir: P,
+    ) -> Result<FleetCaptureIngest, FleetLogError> {
+        let ingest = ingest_fleet_capture_dir_with_config(dir.as_ref(), &self.core.anomaly_config)?;
+        self.set_baseline(ingest.fleet.clone());
         Ok(ingest)
     }
 

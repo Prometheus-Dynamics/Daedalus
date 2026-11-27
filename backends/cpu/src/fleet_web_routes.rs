@@ -70,7 +70,12 @@ pub(crate) fn try_handle_host_route(
     let path = target.split('?').next().unwrap_or(target);
     let is_host_path = matches!(
         path,
-        "/api/anomalies" | "/api/export/md" | "/api/export/csv" | "/api/export/report.html"
+        "/api/anomalies"
+            | "/api/diff"
+            | "/api/diff.md"
+            | "/api/export/md"
+            | "/api/export/csv"
+            | "/api/export/report.html"
     );
     if !is_host_path {
         return None;
@@ -83,7 +88,7 @@ pub(crate) fn try_handle_host_route(
             b"method not allowed\n",
         ));
     }
-    let (content_type, body) = {
+    let (status, content_type, body) = {
         let guard = match core.state.lock() {
             Ok(g) => g,
             Err(poisoned) => poisoned.into_inner(),
@@ -93,19 +98,46 @@ pub(crate) fn try_handle_host_route(
                 let slice: Vec<FleetLogEntry> = guard.log_entries.iter().cloned().collect();
                 let report =
                     detect_anomalies_with_config(&slice, &core.anomaly_config).unwrap_or_default();
-                ("application/json", report.to_json())
+                (HttpStatus::Ok200, "application/json", report.to_json())
             }
+            "/api/diff" => match guard.baseline.as_ref() {
+                Some(base) => (
+                    HttpStatus::Ok200,
+                    "application/json",
+                    guard.fleet.diff_fleet_json(base),
+                ),
+                None => (
+                    HttpStatus::NotFound404,
+                    "application/json",
+                    alloc::string::String::from("{\"error\":\"no baseline configured\"}"),
+                ),
+            },
+            "/api/diff.md" => match guard.baseline.as_ref() {
+                Some(base) => (
+                    HttpStatus::Ok200,
+                    "text/markdown; charset=utf-8",
+                    guard.fleet.diff_fleet_markdown(base),
+                ),
+                None => (
+                    HttpStatus::NotFound404,
+                    "text/plain; charset=utf-8",
+                    alloc::string::String::from("no baseline configured\n"),
+                ),
+            },
             "/api/export/md" => (
+                HttpStatus::Ok200,
                 "text/markdown; charset=utf-8",
                 guard
                     .fleet
                     .format_markdown(guard.now_ms, core.stale_after_ms),
             ),
             "/api/export/csv" => (
+                HttpStatus::Ok200,
                 "text/csv; charset=utf-8",
                 guard.fleet.to_csv(guard.now_ms, core.stale_after_ms),
             ),
             "/api/export/report.html" => (
+                HttpStatus::Ok200,
                 "text/html; charset=utf-8",
                 guard
                     .fleet
@@ -114,10 +146,5 @@ pub(crate) fn try_handle_host_route(
             _ => unreachable!(),
         }
     };
-    Some(send_response(
-        stream,
-        HttpStatus::Ok200,
-        content_type,
-        body.as_bytes(),
-    ))
+    Some(send_response(stream, status, content_type, body.as_bytes()))
 }
