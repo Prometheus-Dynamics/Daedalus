@@ -57,6 +57,9 @@ mod chip_fleet_json;
 #[cfg(all(feature = "std", feature = "chip-params"))]
 #[path = "chip_fleet_log.rs"]
 mod chip_fleet_log;
+#[cfg(feature = "chip")]
+#[path = "chip_flow.rs"]
+mod chip_flow;
 #[cfg(all(feature = "std", feature = "chip-params"))]
 #[path = "chip_html_report.rs"]
 mod chip_html_report;

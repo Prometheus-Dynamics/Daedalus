@@ -3,7 +3,7 @@
 
 use super::chip_telemetry::ChipTelemetry;
 use super::telemetry::{
-    AUX_BOOT, AUX_CAMERA, AUX_CYCLE_PROFILE, AUX_LINK, AUX_POSE, AUX_POWER, AUX_SENSOR,
+    AUX_BOOT, AUX_CAMERA, AUX_CYCLE_PROFILE, AUX_FLOW, AUX_LINK, AUX_POSE, AUX_POWER, AUX_SENSOR,
     AUX_STAGE_TIMELINE, AUX_STREAM, AUX_SYS, AUX_VISION,
 };
 
@@ -128,6 +128,16 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         self.set_emit_aux(AUX_CYCLE_PROFILE, enable);
     }
 
+    /// Opts into tag `0x12` [`super::FlowMetrics`] scheduling.
+    pub const fn with_flow_metrics(mut self) -> Self {
+        self.emit_aux |= AUX_FLOW;
+        self
+    }
+    #[inline]
+    pub fn set_emit_flow_metrics(&mut self, enable: bool) {
+        self.set_emit_aux(AUX_FLOW, enable);
+    }
+
     /// Queues an immediate `0x07` `SystemMetrics` frame on the next `_with_sys` / `_full` poll.
     #[inline]
     pub fn request_system_metrics(&mut self) {
@@ -192,5 +202,11 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
     #[inline]
     pub fn request_cycle_profile(&mut self) {
         self.pending_aux |= AUX_CYCLE_PROFILE;
+    }
+
+    /// Queues an immediate `0x12` `FlowMetrics` frame on the next `_extras` poll.
+    #[inline]
+    pub fn request_flow_metrics(&mut self) {
+        self.pending_aux |= AUX_FLOW;
     }
 }

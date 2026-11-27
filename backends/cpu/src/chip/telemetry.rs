@@ -7,6 +7,7 @@
 use super::boot::BootMetrics;
 use super::camera::CameraMetrics;
 use super::cycle_profile::CycleProfile;
+use super::flow::FlowMetrics;
 use super::link::LinkMetrics;
 use super::metrics::BudgetStatus;
 use super::pose::PoseMetrics;
@@ -218,11 +219,12 @@ pub(crate) const AUX_VISION: u16 = 1 << 7;
 pub(crate) const AUX_STAGE_TIMELINE: u16 = 1 << 8;
 pub(crate) const AUX_POSE: u16 = 1 << 9;
 pub(crate) const AUX_CYCLE_PROFILE: u16 = 1 << 10;
+pub(crate) const AUX_FLOW: u16 = 1 << 11;
 
 /// Optional auxiliary telemetry snapshots (`0x07` [`SystemMetrics`], `0x08` [`StreamInfo`],
 /// `0x09` [`PowerMetrics`], `0x0A` [`LinkMetrics`], `0x0B` [`SensorMetrics`], `0x0C`
 /// [`BootMetrics`], `0x0D` [`CameraMetrics`], `0x0E` [`VisionMetrics`], `0x0F` [`StageTimeline`],
-/// `0x10` [`PoseMetrics`], `0x11` [`CycleProfile`]) passed to
+/// `0x10` [`PoseMetrics`], `0x11` [`CycleProfile`], `0x12` [`FlowMetrics`]) passed to
 /// [`super::ChipTelemetry::poll_next_device_frame_extras`] and
 /// [`super::ChipTelemetry::poll_next_wire_frame_extras`].
 #[derive(Clone, Copy, Debug, Default)]
@@ -238,6 +240,7 @@ pub struct TelemetryExtras<'a> {
     pub stage_timeline: Option<&'a StageTimeline>,
     pub pose: Option<&'a PoseMetrics>,
     pub cycle_profile: Option<&'a CycleProfile>,
+    pub flow: Option<&'a FlowMetrics>,
 }
 
 impl<'a> TelemetryExtras<'a> {
@@ -253,6 +256,7 @@ impl<'a> TelemetryExtras<'a> {
         stage_timeline: None,
         pose: None,
         cycle_profile: None,
+        flow: None,
     };
 
     pub const fn with_system(mut self, system: &'a SystemMetrics) -> Self {
@@ -307,6 +311,11 @@ impl<'a> TelemetryExtras<'a> {
 
     pub const fn with_cycle_profile(mut self, cycle_profile: &'a CycleProfile) -> Self {
         self.cycle_profile = Some(cycle_profile);
+        self
+    }
+
+    pub const fn with_flow(mut self, flow: &'a FlowMetrics) -> Self {
+        self.flow = Some(flow);
         self
     }
 
@@ -386,6 +395,13 @@ impl<'a> TelemetryExtras<'a> {
             && let Ok(n) = c.encode(out_buf)
         {
             *pending_aux &= !AUX_CYCLE_PROFILE;
+            return Some(n);
+        }
+        if (*pending_aux & AUX_FLOW) != 0
+            && let Some(f) = self.flow
+            && let Ok(n) = f.encode(out_buf)
+        {
+            *pending_aux &= !AUX_FLOW;
             return Some(n);
         }
         None

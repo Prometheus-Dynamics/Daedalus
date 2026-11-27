@@ -4,7 +4,7 @@ use alloc::string::String;
 use core::fmt::Write as _;
 
 use crate::chip::{
-    BootMetrics, CameraMetrics, CycleProfile, DeviceStats, FaultEvent, LinkMetrics,
+    BootMetrics, CameraMetrics, CycleProfile, DeviceStats, FaultEvent, FlowMetrics, LinkMetrics,
     PipelineBudgetReport, PoseMetrics, PowerMetrics, Scalar, SensorMetrics, StageMetricsReport,
     StageStat, StageTimeline, StreamInfo, SystemMetrics, VisionMetrics,
 };
@@ -116,6 +116,12 @@ fn write_device_json(
         ",\"cycle_profile\":",
         rec.cycle_profile.as_ref(),
         write_cycle_profile_json,
+    );
+    write_opt_obj(
+        out,
+        ",\"flow_metrics\":",
+        rec.flow_metrics.as_ref(),
+        write_flow_metrics_json,
     );
     write_opt_obj(out, ",\"budget\":", rec.budget.as_ref(), write_budget_json);
     write_opt_obj(
@@ -421,6 +427,31 @@ fn write_cycle_profile_json(out: &mut String, c: &CycleProfile) {
         );
     }
     out.push_str("]}");
+}
+
+fn write_flow_metrics_json(out: &mut String, f: &FlowMetrics) {
+    let _ = write!(
+        out,
+        "{{\"corners_found\":{},\"tracks_ok\":{},\"inliers\":{},\"inlier_permille\":{},\"blobs_found\":{},\"ego_dx_q4\":{},\"ego_dy_q4\":{},\"mad_q4\":{},\"detect_us\":{},\"track_us\":{},\"total_us\":{},\"flags\":{},\"flow_valid\":{},\"pyramid_used\":{},\"ransac_ok\":{},\"blobs_active\":{},\"low_texture\":{},\"saturated\":{}}}",
+        f.corners_found,
+        f.tracks_ok,
+        f.inliers,
+        f.inlier_permille(),
+        f.blobs_found,
+        f.ego_dx_q4,
+        f.ego_dy_q4,
+        f.mad_q4,
+        f.detect_us,
+        f.track_us,
+        f.total_us(),
+        f.flags,
+        f.is_flow_valid(),
+        f.is_pyramid_used(),
+        f.is_ransac_ok(),
+        f.is_blobs_active(),
+        f.is_low_texture(),
+        f.is_saturated()
+    );
 }
 
 fn write_opt_display<T: core::fmt::Display>(out: &mut String, val: Option<T>) {

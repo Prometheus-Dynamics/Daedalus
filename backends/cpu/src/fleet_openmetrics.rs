@@ -675,6 +675,61 @@ fn render(fleet: &FleetTelemetry, openmetrics: bool) -> String {
         }
     }
 
+    // 17. FlowMetrics families (emitted only when at least one device reports tag 0x12)
+    if devices.iter().any(|(_, r)| r.flow_metrics.is_some()) {
+        out.push_str("# HELP mcu_flow_features Feature counts (corners/tracks/inliers/blobs).\n");
+        out.push_str("# TYPE mcu_flow_features gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(f) = rec.flow_metrics {
+                for (kind, v) in [
+                    ("corners", f.corners_found),
+                    ("tracks_ok", f.tracks_ok),
+                    ("inliers", f.inliers),
+                    ("blobs", f.blobs_found),
+                ] {
+                    out.push_str("mcu_flow_features{device=\"");
+                    write_escaped_label(&mut out, id);
+                    let _ = writeln!(out, "\",kind=\"{kind}\"}} {v}");
+                }
+            }
+        }
+        out.push_str("# HELP mcu_flow_egomotion_px Estimated egomotion shift in pixels.\n");
+        out.push_str("# TYPE mcu_flow_egomotion_px gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(f) = rec.flow_metrics {
+                for (axis, tenths) in [("dx", f.ego_dx_tenths_px()), ("dy", f.ego_dy_tenths_px())] {
+                    out.push_str("mcu_flow_egomotion_px{device=\"");
+                    write_escaped_label(&mut out, id);
+                    let _ = write!(out, "\",axis=\"{axis}\"}} ");
+                    write_signed_tenths(&mut out, tenths);
+                    out.push('\n');
+                }
+            }
+        }
+        out.push_str("# HELP mcu_flow_mad_px Flow residual MAD in pixels.\n");
+        out.push_str("# TYPE mcu_flow_mad_px gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(f) = rec.flow_metrics {
+                out.push_str("mcu_flow_mad_px{device=\"");
+                write_escaped_label(&mut out, id);
+                out.push_str("\"} ");
+                write_tenths(&mut out, f.mad_tenths_px());
+                out.push('\n');
+            }
+        }
+        out.push_str("# HELP mcu_flow_duration_us Feature detect and track duration in us.\n");
+        out.push_str("# TYPE mcu_flow_duration_us gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(f) = rec.flow_metrics {
+                for (stage, us) in [("detect", f.detect_us), ("track", f.track_us)] {
+                    out.push_str("mcu_flow_duration_us{device=\"");
+                    write_escaped_label(&mut out, id);
+                    let _ = writeln!(out, "\",stage=\"{stage}\"}} {us}");
+                }
+            }
+        }
+    }
+
     if openmetrics {
         out.push_str("# EOF\n");
     }

@@ -44,6 +44,8 @@ pub const TAG_STAGE_TIMELINE: u8 = 0x0F;
 pub const TAG_POSE_METRICS: u8 = 0x10;
 /// Frame tag for [`super::CycleProfile`] hardware cycle sub-stage profile (up to 8 entries, `72` B LE).
 pub const TAG_CYCLE_PROFILE: u8 = 0x11;
+/// Frame tag for [`super::FlowMetrics`] optical-flow, corner-tracking & blob telemetry (`28` B LE).
+pub const TAG_FLOW_METRICS: u8 = 0x12;
 
 /// Malformed or truncated input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

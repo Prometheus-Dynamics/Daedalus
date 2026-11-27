@@ -162,6 +162,7 @@ fn encode_frame(frame: &ChipWireFrame, buf: &mut [u8]) -> Option<usize> {
         ChipWireFrame::StageTimeline(t) => t.encode(buf).ok(),
         ChipWireFrame::PoseMetrics(p) => p.encode(buf).ok(),
         ChipWireFrame::CycleProfile(c) => c.encode(buf).ok(),
+        ChipWireFrame::FlowMetrics(f) => f.encode(buf).ok(),
         _ => None,
     }
 }

@@ -11,6 +11,7 @@ mod drop_stats;
 mod epoch_dispatch;
 mod errors;
 mod fault_log;
+mod flow;
 mod governor;
 mod health;
 mod jitter;
@@ -60,6 +61,7 @@ pub use errors::ChipError;
 pub use fault_log::{FaultEvent, FaultLog, FaultLogIter};
 #[cfg(feature = "alloc")]
 pub use fault_log::{FaultLogReport, decode_fault_log};
+pub use flow::FlowMetrics;
 pub use governor::{GovernorConfig, GovernorDecision, GovernorState, ThermalGovernor};
 pub use health::{DeadlinePacer, HealthMonitor};
 pub use jitter::JitterTracker;
