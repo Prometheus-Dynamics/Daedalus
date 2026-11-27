@@ -61,7 +61,7 @@ impl LineAcc {
             "fps" => set_u32(
                 &mut self.stats.fps_x10,
                 &mut self.has_stats,
-                parse_u32_scaled(val, 10),
+                parse_fps_x10(val),
             ),
             "avg" | "avg_ms" => set_u32(
                 &mut self.stats.avg_us,
@@ -460,6 +460,7 @@ impl LineAcc {
             frames.push(ChipWireFrame::StreamInfo(self.stream));
         }
         if self.has_stats {
+            normalize_device_stats_monotonic(&mut self.stats);
             frames.push(ChipWireFrame::DeviceStats(self.stats));
         }
         if self.has_sys {
@@ -503,7 +504,7 @@ pub fn parse_telemetry_line(raw_line: &str) -> Vec<ChipWireFrame> {
         }
         if tok.eq_ignore_ascii_case("fps") {
             if let Some(prev) = prev_token
-                && let Some(fps_x10) = parse_u32_scaled(prev, 10)
+                && let Some(fps_x10) = parse_fps_x10(prev)
             {
                 acc.stats.fps_x10 = fps_x10;
                 acc.has_stats = true;
@@ -511,17 +512,37 @@ pub fn parse_telemetry_line(raw_line: &str) -> Vec<ChipWireFrame> {
             prev_token = Some(tok);
             continue;
         }
-        if !tok.contains('=')
-            && !tok.contains(':')
-            && let Some((w, h)) = parse_resolution(tok)
-        {
-            acc.width_hint = w;
-            acc.height_hint = h;
-            acc.stream.width = w;
-            acc.stream.height = h;
-            acc.has_stream = true;
-            prev_token = Some(tok);
-            continue;
+        if !tok.contains('=') && !tok.contains(':') {
+            if let Some((res_tok, rate_tok)) = tok.split_once('@')
+                && let Some((w, h)) = parse_resolution(res_tok)
+            {
+                acc.width_hint = w;
+                acc.height_hint = h;
+                acc.stream.width = w;
+                acc.stream.height = h;
+                acc.has_stream = true;
+                if let Some(fps_x10) = parse_fps_x10(rate_tok) {
+                    acc.stats.fps_x10 = fps_x10;
+                    acc.has_stats = true;
+                }
+                prev_token = Some(tok);
+                continue;
+            }
+            if let Some((w, h)) = parse_resolution(tok) {
+                acc.width_hint = w;
+                acc.height_hint = h;
+                acc.stream.width = w;
+                acc.stream.height = h;
+                acc.has_stream = true;
+                prev_token = Some(tok);
+                continue;
+            }
+            if let Some(fps_x10) = parse_suffixed_fps_x10(tok) {
+                acc.stats.fps_x10 = fps_x10;
+                acc.has_stats = true;
+                prev_token = Some(tok);
+                continue;
+            }
         }
         if let Some((key_raw, val_raw)) = split_kv(tok) {
             let key = key_raw.to_ascii_lowercase();
@@ -531,6 +552,52 @@ pub fn parse_telemetry_line(raw_line: &str) -> Vec<ChipWireFrame> {
         prev_token = Some(tok);
     }
     acc.finish()
+}
+
+/// Enforces monotonic latency quantiles (`max_us >= p99_us >= p90_us >= p50_us` and
+/// `max_us >= avg_us`) whenever latency fields are populated, without disturbing unpopulated
+/// zero-latency heartbeats.
+pub(crate) fn normalize_device_stats_monotonic(stats: &mut DeviceStats) {
+    if stats.p90_us > 0 || stats.p50_us > 0 {
+        stats.p90_us = stats.p90_us.max(stats.p50_us);
+    }
+    if stats.p99_us > 0 || stats.p90_us > 0 {
+        stats.p99_us = stats.p99_us.max(stats.p90_us);
+    }
+    let floor = stats
+        .avg_us
+        .max(stats.p50_us)
+        .max(stats.p90_us)
+        .max(stats.p99_us);
+    if floor > 0 {
+        stats.max_us = stats.max_us.max(floor);
+    }
+}
+
+fn parse_fps_x10(tok: &str) -> Option<u32> {
+    let clean = tok.trim().trim_start_matches('@');
+    let num = strip_ascii_suffix_ignore_case(clean, "fps")
+        .or_else(|| strip_ascii_suffix_ignore_case(clean, "hz"))
+        .unwrap_or(clean);
+    parse_u32_scaled(num, 10)
+}
+
+fn parse_suffixed_fps_x10(tok: &str) -> Option<u32> {
+    let clean = tok.trim().trim_start_matches('@');
+    let num = strip_ascii_suffix_ignore_case(clean, "fps")?;
+    parse_u32_scaled(num, 10)
+}
+
+fn strip_ascii_suffix_ignore_case<'a>(s: &'a str, suffix: &str) -> Option<&'a str> {
+    if s.len() <= suffix.len() {
+        return None;
+    }
+    let split = s.len() - suffix.len();
+    if s.is_char_boundary(split) && s[split..].eq_ignore_ascii_case(suffix) {
+        Some(&s[..split])
+    } else {
+        None
+    }
 }
 
 #[inline]

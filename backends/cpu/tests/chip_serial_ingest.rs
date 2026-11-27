@@ -156,3 +156,96 @@ fn ingest_serial_jsonl_closes_capture_to_anomalies_timeline_and_fleet_bench_json
     assert!(fleet_html.contains("STAGE BREAKDOWN"));
     assert!(fleet_html.contains("TOT 14.4ms"));
 }
+
+#[test]
+fn serial_parser_supports_space_adjacent_and_kv_fps_and_enforces_monotonic_quantiles() {
+    // 1. Space-separated "<N> FPS" (real-hardware bench log format), adjacent "<N>FPS",
+    //    kv "fps=<N>", and "<W>x<H>@<N>FPS" all decode cleanly and ignore "min".
+    let space_fps = parse_telemetry_line(
+        "HB 640x480 45.2 FPS min=12.0ms avg=21.5ms p50=21.0ms p90=23.2ms p99=26.4ms max=31.4ms",
+    );
+    assert!(space_fps.iter().any(|f| matches!(
+        f,
+        ChipWireFrame::DeviceStats(d)
+            if d.fps_x10 == 452
+                && d.avg_us == 21_500
+                && d.p50_us == 21_000
+                && d.p90_us == 23_200
+                && d.p99_us == 26_400
+                && d.max_us == 31_400
+    )));
+
+    let adj_fps = parse_telemetry_line("BENCH 640x480 45.2FPS avg=21.0ms p50=20.5ms p99=24.0ms");
+    assert!(adj_fps.iter().any(|f| matches!(
+        f,
+        ChipWireFrame::DeviceStats(d)
+            if d.fps_x10 == 452
+                && d.p50_us == 20_500
+                && d.p90_us == 20_500
+                && d.p99_us == 24_000
+                && d.max_us == 24_000
+    )));
+
+    let kv_fps = parse_telemetry_line("HB fps=48.7FPS avg_us=19000");
+    assert!(kv_fps.iter().any(|f| matches!(
+        f,
+        ChipWireFrame::DeviceStats(d) if d.fps_x10 == 487 && d.avg_us == 19_000 && d.max_us == 19_000
+    )));
+
+    let at_fps = parse_telemetry_line("STREAM 320x240@120.5FPS avg=8.0ms");
+    assert!(at_fps.iter().any(|f| matches!(
+        f,
+        ChipWireFrame::StreamInfo(s) if s.width == 320 && s.height == 240
+    )));
+    assert!(at_fps.iter().any(|f| matches!(
+        f,
+        ChipWireFrame::DeviceStats(d) if d.fps_x10 == 1_205 && d.avg_us == 8_000 && d.max_us == 8_000
+    )));
+
+    // 2. Single-window noisy/quantized quantiles are normalized so MAX >= P99 >= P90 >= P50.
+    let noisy = parse_telemetry_line(
+        "HB 45.2 FPS min=5.0ms avg=22.0ms p50=21.0ms p90=20.2ms p99=25.5ms max=23.0ms",
+    );
+    assert!(noisy.iter().any(|f| matches!(
+        f,
+        ChipWireFrame::DeviceStats(d)
+            if d.p50_us == 21_000
+                && d.p90_us == 21_000
+                && d.p99_us == 25_500
+                && d.max_us == 25_500
+                && d.max_us >= d.p99_us
+                && d.p99_us >= d.p90_us
+                && d.p90_us >= d.p50_us
+    )));
+
+    // 3. Multi-window aggregation preserves monotonic global MAX >= P99 >= P90 >= P50 across
+    //    both FleetTelemetry and FleetBenchTable (and resets cleanly on device reboot).
+    let mut fleet = FleetTelemetry::new();
+    let jsonl = concat!(
+        "{\"ts_ms\":1000,\"seq\":1,\"port\":\"/dev/ttyACM0\",\"serial\":\"BENCH-01\",\"line\":\"HB 640x480 45.2 FPS up=10s min=10.0ms avg=21.5ms p50=21.0ms p90=23.2ms p99=26.4ms max=31.4ms\"}\n",
+        "{\"ts_ms\":2000,\"seq\":2,\"port\":\"/dev/ttyACM0\",\"serial\":\"BENCH-01\",\"line\":\"HB 640x480 46.8FPS up=11s min=9.5ms avg=20.2ms p50=19.8ms p90=21.1ms p99=23.0ms max=24.5ms\"}\n",
+        "{\"ts_ms\":3000,\"seq\":3,\"port\":\"/dev/ttyACM0\",\"serial\":\"BENCH-01\",\"line\":\"HB 640x480 fps=47.0 up=12s avg=19.5ms p50=19.2ms p90=18.9ms p99=22.0ms max=21.0ms\"}\n"
+    );
+    FleetLog::ingest_serial_jsonl(Cursor::new(jsonl.as_bytes()), Some(&mut fleet)).unwrap();
+
+    let ds = fleet.device("BENCH-01").unwrap().device_stats.unwrap();
+    assert_eq!(ds.fps_x10, 470);
+    assert_eq!(ds.p50_us, 19_200);
+    assert_eq!(ds.p90_us, 19_200); // promoted to >= p50
+    assert_eq!(ds.p99_us, 22_000);
+    assert_eq!(ds.max_us, 31_400); // global high-water max preserved across windows!
+    assert!(ds.max_us >= ds.p99_us && ds.p99_us >= ds.p90_us && ds.p90_us >= ds.p50_us);
+
+    let bench = FleetBenchTable::from_fleet_telemetry(&fleet);
+    let row = bench.rows().next().unwrap();
+    assert_eq!(row.fps_x10, 470);
+    assert_eq!(row.max_us, 31_400);
+    assert!(row.max_us >= row.p99_us && row.p99_us >= row.p90_us && row.p90_us >= row.p50_us);
+
+    // Reboot (uptime_s decreases from 12s -> 1s) resets global max_us to the new boot's max.
+    let reboot_jsonl = "{\"ts_ms\":4000,\"seq\":4,\"port\":\"/dev/ttyACM0\",\"serial\":\"BENCH-01\",\"line\":\"HB 640x480 50.0 FPS up=1s avg=18.0ms p50=17.5ms p90=18.5ms p99=19.5ms max=20.0ms\"}\n";
+    FleetLog::ingest_serial_jsonl(Cursor::new(reboot_jsonl.as_bytes()), Some(&mut fleet)).unwrap();
+    let ds_reboot = fleet.device("BENCH-01").unwrap().device_stats.unwrap();
+    assert_eq!(ds_reboot.fps_x10, 500);
+    assert_eq!(ds_reboot.max_us, 20_000);
+}

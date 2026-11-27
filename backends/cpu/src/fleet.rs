@@ -172,7 +172,19 @@ impl FleetTelemetry {
         match frame {
             ChipWireFrame::StageMetrics(report) => rec.stage_metrics = Some(report),
             ChipWireFrame::PipelineBudget(report) => rec.budget = Some(report),
-            ChipWireFrame::DeviceStats(stats) => {
+            ChipWireFrame::DeviceStats(mut stats) => {
+                crate::fleet_serial_parse::normalize_device_stats_monotonic(&mut stats);
+                if let Some(prev) = rec.device_stats {
+                    let rebooted =
+                        (prev.uptime_s > 0 && stats.uptime_s > 0 && stats.uptime_s < prev.uptime_s)
+                            || (prev.frame_count > 0
+                                && stats.frame_count > 0
+                                && stats.frame_count < prev.frame_count);
+                    if !rebooted {
+                        stats.max_us = stats.max_us.max(prev.max_us);
+                    }
+                }
+                crate::fleet_serial_parse::normalize_device_stats_monotonic(&mut stats);
                 rec.device_stats = Some(stats);
                 if rec.history.len() >= TELEMETRY_HISTORY_CAP {
                     rec.history.pop_front();

@@ -300,3 +300,50 @@ fn fleet_web_server_serves_html_json_openmetrics_live_sse_and_shuts_down_cleanly
     server.shutdown();
     drop(reader);
 }
+
+#[test]
+fn fleet_web_server_serial_ingest_handles_space_and_adjacent_fps_with_monotonic_global_max() {
+    let server = FleetWebServer::start_loopback(0, FleetTelemetry::new(), 10_000, None)
+        .expect("start loopback server");
+    let addr = server.local_addr();
+
+    // Window 1: space-separated "45.2 FPS" format with high peak max=31.4ms (and min= ignored).
+    let w1 = r#"{"ts_ms":1000,"seq":1,"port":"/dev/ttyACM0","serial":"HW-01","line":"HB 640x480 45.2 FPS min=10.0ms avg=21.5ms p50=21.0ms p90=23.2ms p99=26.4ms max=31.4ms"}"#;
+    assert!(server.ingest_jsonl_line("", w1).expect("ingest w1") >= 2);
+
+    // Window 2: adjacent "46.8FPS" format with lower window max=22.0ms and inverted p90 < p50.
+    let w2 = "HB 640x480 46.8FPS min=9.0ms avg=20.0ms p50=19.8ms p90=19.2ms p99=21.5ms max=22.0ms";
+    assert!(
+        server
+            .ingest_jsonl_line_at("HW-01", 2_000, w2)
+            .expect("ingest w2")
+            >= 2
+    );
+
+    // Window 3: kv "fps=48.0" with no max token -> global max=31400 preserved & monotonic.
+    let w3 = "HB 640x480 fps=48.0 avg=19.0ms p50=18.5ms p90=19.4ms p99=20.8ms";
+    assert!(
+        server
+            .ingest_jsonl_line_at("HW-01", 3_000, w3)
+            .expect("ingest w3")
+            >= 2
+    );
+
+    let status = http_get(addr, "GET /api/status HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    assert!(status.starts_with("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"));
+    assert!(status.contains("\"id\":\"HW-01\""));
+    assert!(status.contains("\"fps\":48.0"));
+    assert!(status.contains(
+        "\"latency_us\":{\"avg\":19000,\"p50\":18500,\"p90\":19400,\"p99\":20800,\"max\":31400}"
+    ));
+    assert!(status.contains("\"history\":{\"fps\":[45.2,46.8,48.0]"));
+    assert!(!status.contains("\"min\""));
+    assert!(!status.contains("min_us"));
+
+    let om = http_get(addr, "GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    assert!(om.contains("mcu_fps{device=\"HW-01\"} 48.0\n"));
+    assert!(om.contains("mcu_latency_us{device=\"HW-01\",stat=\"max\"} 31400\n"));
+    assert!(!om.contains("stat=\"min\""));
+
+    server.shutdown();
+}

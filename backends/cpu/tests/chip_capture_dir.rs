@@ -175,7 +175,7 @@ fn ingest_fleet_capture_dir_merges_multi_board_capture_into_log_fleet_anomalies_
     assert!(bench_json.contains("SER-B"));
     assert!(bench_json.contains("SER-C"));
     assert!(bench_json.contains(
-        "\"latency_us\":{\"avg\":14100,\"p50\":13900,\"p90\":15000,\"p99\":15600,\"max\":16000}"
+        "\"latency_us\":{\"avg\":14100,\"p50\":13900,\"p90\":15000,\"p99\":15600,\"max\":16200}"
     ));
     assert!(!bench_json.contains("min_us"));
     assert!(!bench_json.contains("\"min\""));
@@ -220,7 +220,7 @@ fn ingest_fleet_capture_dir_merges_multi_board_capture_into_log_fleet_anomalies_
     assert_eq!(tl_disk.len(), report1.fleet_timeline_html.bytes);
 
     assert!(bench_disk.contains(
-        "\"latency_us\":{\"avg\":14100,\"p50\":13900,\"p90\":15000,\"p99\":15600,\"max\":16000}"
+        "\"latency_us\":{\"avg\":14100,\"p50\":13900,\"p90\":15000,\"p99\":15600,\"max\":16200}"
     ));
     assert!(!bench_disk.contains("min_us"));
     assert!(!bench_disk.contains("\"min\""));

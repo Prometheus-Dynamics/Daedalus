@@ -113,8 +113,20 @@ impl BenchRow {
             self.p50_us = stats.p50_us;
             self.p90_us = stats.p90_us;
             self.p99_us = stats.p99_us;
-            if stats.max_us > self.max_us {
-                self.max_us = stats.max_us;
+            if self.p90_us > 0 || self.p50_us > 0 {
+                self.p90_us = self.p90_us.max(self.p50_us);
+            }
+            if self.p99_us > 0 || self.p90_us > 0 {
+                self.p99_us = self.p99_us.max(self.p90_us);
+            }
+            let floor = self
+                .avg_us
+                .max(self.p50_us)
+                .max(self.p90_us)
+                .max(self.p99_us)
+                .max(stats.max_us);
+            if floor > self.max_us {
+                self.max_us = floor;
             }
             if let Some(t) = stats.temp_c_x10() {
                 self.peak_chip_temp_c_x10 = Some(match self.peak_chip_temp_c_x10 {
