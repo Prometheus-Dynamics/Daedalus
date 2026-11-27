@@ -61,6 +61,9 @@ mod chip_fault_load;
 #[path = "chip_fleet_alerts.rs"]
 mod chip_fleet_alerts;
 #[cfg(all(feature = "std", feature = "chip-params"))]
+#[path = "chip_fleet_diff.rs"]
+mod chip_fleet_diff;
+#[cfg(all(feature = "std", feature = "chip-params"))]
 #[path = "chip_fleet_json.rs"]
 mod chip_fleet_json;
 #[cfg(all(feature = "std", feature = "chip-params"))]

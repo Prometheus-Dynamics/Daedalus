@@ -29,6 +29,8 @@ mod fleet_csv;
 #[cfg(all(feature = "std", feature = "chip-params"))]
 mod fleet_dashboard;
 #[cfg(all(feature = "std", feature = "chip-params"))]
+mod fleet_diff;
+#[cfg(all(feature = "std", feature = "chip-params"))]
 mod fleet_html;
 #[cfg(all(feature = "std", feature = "chip-params"))]
 mod fleet_json;
@@ -50,6 +52,8 @@ mod fleet_timeline_html;
 mod fleet_web;
 #[cfg(all(feature = "std", feature = "chip-params"))]
 mod fleet_web_bundle;
+#[cfg(all(feature = "std", feature = "chip-params"))]
+mod fleet_web_routes;
 #[cfg(all(feature = "std", feature = "chip-params"))]
 mod fleet_web_server;
 #[cfg(all(feature = "std", feature = "chip-params"))]

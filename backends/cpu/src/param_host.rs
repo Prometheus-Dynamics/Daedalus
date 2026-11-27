@@ -44,6 +44,7 @@ pub use crate::fleet_capture_dir::{
     PROOF_FLEET_TIMELINE_HTML, ProofArtifactFile, ProofArtifactsReport, ingest_fleet_capture_dir,
     ingest_fleet_capture_dir_with_config, parse_fleet_capture_summary,
 };
+pub use crate::fleet_diff::{FleetDiff, FleetDiffRow, FleetDiffStatus, MetricDelta};
 pub use crate::fleet_log::{
     DeviceLogSummary, FleetLogEntry, FleetLogError, FleetLogSummary, FleetLogWriter,
     filter_by_device, format_log_line, parse_log_line, read_fleet_log, replay_fleet_log,

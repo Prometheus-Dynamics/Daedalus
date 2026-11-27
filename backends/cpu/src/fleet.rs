@@ -516,6 +516,24 @@ impl FleetTelemetry {
         crate::fleet_bench::FleetBenchTable::from_fleet(self)
     }
 
+    /// Computes a deterministic per-board diff comparing `self` (candidate) against `baseline`
+    /// across FPS, `AVG / P50 / P90 / P99 / MAX` latency (omitting `min`), heap, and tag hits.
+    pub fn diff_fleet(&self, baseline: &FleetTelemetry) -> crate::fleet_diff::FleetDiff {
+        crate::fleet_diff::FleetDiff::compare(baseline, self)
+    }
+
+    /// Renders a deterministic Markdown per-board diff comparing `self` (candidate) against
+    /// `baseline` (strictly omitting `min`).
+    pub fn diff_fleet_markdown(&self, baseline: &FleetTelemetry) -> String {
+        self.diff_fleet(baseline).to_markdown()
+    }
+
+    /// Renders deterministic RFC 8259 JSON per-board deltas comparing `self` (candidate) against
+    /// `baseline` (strictly omitting `min`).
+    pub fn diff_fleet_json(&self, baseline: &FleetTelemetry) -> String {
+        self.diff_fleet(baseline).to_json()
+    }
+
     /// Renders deterministic OpenMetrics 1.0 text exposition output (sorted by `device_id`,
     /// terminated with `# EOF\n`, zero external crates).
     pub fn format_openmetrics(&self) -> String {

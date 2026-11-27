@@ -12,6 +12,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
@@ -24,14 +25,16 @@ use crate::chip::web_frame::{
 };
 use crate::fleet::FleetTelemetry;
 use crate::fleet_alerts::AlertThresholds;
-use crate::fleet_anomalies::{AnomalyConfig, detect_anomalies_with_config};
+use crate::fleet_anomalies::AnomalyConfig;
+use crate::fleet_capture_dir::{FleetCaptureIngest, ingest_fleet_capture_dir_with_config};
 use crate::fleet_log::{FleetLogEntry, FleetLogError};
 use crate::fleet_serial::{encode_frame, parse_serial_jsonl_line, parse_telemetry_line};
 use crate::fleet_web::render_live_web_app_html;
+use crate::fleet_web_routes::{push_log_entry, seed_log_entries, try_handle_host_route};
 
 const MAX_CONCURRENT_CLIENTS: usize = 32;
 const MAX_REQUEST_BYTES: usize = 4_096;
-const MAX_LIVE_LOG_ENTRIES: usize = 2_048;
+pub(crate) const MAX_LIVE_LOG_ENTRIES: usize = 2_048;
 
 /// Thread-safe callback invoked when [`FleetWebServer`] receives `POST /api/param?id=<u16>&val=<i32>`.
 ///
@@ -98,21 +101,21 @@ impl FleetWebServerConfig {
     }
 }
 
-struct SharedState {
-    fleet: FleetTelemetry,
-    log_entries: VecDeque<FleetLogEntry>,
-    now_ms: u64,
-    generation: u64,
-    shutdown: bool,
+pub(crate) struct SharedState {
+    pub(crate) fleet: FleetTelemetry,
+    pub(crate) log_entries: VecDeque<FleetLogEntry>,
+    pub(crate) now_ms: u64,
+    pub(crate) generation: u64,
+    pub(crate) shutdown: bool,
 }
 
-struct ServerCore {
-    state: Mutex<SharedState>,
+pub(crate) struct ServerCore {
+    pub(crate) state: Mutex<SharedState>,
     cvar: Condvar,
     started_at: Instant,
-    stale_after_ms: u64,
+    pub(crate) stale_after_ms: u64,
     thresholds: Option<AlertThresholds>,
-    anomaly_config: AnomalyConfig,
+    pub(crate) anomaly_config: AnomalyConfig,
     keepalive_ms: u64,
     index_html: Vec<u8>,
     active_clients: AtomicUsize,
@@ -378,6 +381,40 @@ impl FleetWebServer {
         Ok(count)
     }
 
+    /// Loads a multi-board serial capture directory (`fleet-capture-summary.json` + per-serial
+    /// `*.jsonl` files) fail-closed into the live server, replaying every chronological frame into
+    /// [`FleetTelemetry`] (populating per-board sparkline history rings) and the bounded live
+    /// `FleetLog` ring for `/api/anomalies` and `/api/export/*`, then pushes an immediate SSE
+    /// update to all connected clients.
+    pub fn load_capture_dir<P: AsRef<Path>>(
+        &self,
+        dir: P,
+    ) -> Result<FleetCaptureIngest, FleetLogError> {
+        let ingest = ingest_fleet_capture_dir_with_config(dir.as_ref(), &self.core.anomaly_config)?;
+        let mut guard = match self.core.state.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        for entry in &ingest.entries {
+            if guard
+                .fleet
+                .ingest_bytes(&entry.device_id, entry.now_ms, &entry.payload)
+                .is_ok()
+            {
+                push_log_entry(
+                    &mut guard.log_entries,
+                    entry.now_ms,
+                    &entry.device_id,
+                    entry.payload.clone(),
+                );
+                guard.now_ms = guard.now_ms.max(entry.now_ms);
+            }
+        }
+        guard.generation = guard.generation.saturating_add(1);
+        self.core.cvar.notify_all();
+        Ok(ingest)
+    }
+
     /// Installs or replaces the live `POST /api/param?id=<u16>&val=<i32>` handler at runtime.
     pub fn set_param_handler<F>(&self, handler: F)
     where
@@ -605,110 +642,7 @@ fn handle_set_param(stream: &mut TcpStream, core: &ServerCore, cmd: ParamCommand
     }
 }
 
-fn push_log_entry(
-    entries: &mut VecDeque<FleetLogEntry>,
-    now_ms: u64,
-    device_id: &str,
-    payload: Vec<u8>,
-) {
-    if entries.len() >= MAX_LIVE_LOG_ENTRIES {
-        entries.pop_front();
-    }
-    entries.push_back(FleetLogEntry {
-        now_ms,
-        device_id: device_id.to_owned(),
-        payload,
-    });
-}
-
-fn seed_log_entries(fleet: &FleetTelemetry) -> VecDeque<FleetLogEntry> {
-    let mut entries = VecDeque::new();
-    let mut buf = [0u8; 128];
-    for (id, rec) in fleet.devices() {
-        let ts = rec.last_seen_ms;
-        if let Some(s) = rec.device_stats
-            && let Ok(n) = s.encode(&mut buf)
-        {
-            push_log_entry(&mut entries, ts, id, buf[..n].to_vec());
-        }
-        if let Some(s) = rec.system_metrics
-            && let Ok(n) = s.encode(&mut buf)
-        {
-            push_log_entry(&mut entries, ts, id, buf[..n].to_vec());
-        }
-        if let Some(c) = rec.camera_metrics
-            && let Ok(n) = c.encode(&mut buf)
-        {
-            push_log_entry(&mut entries, ts, id, buf[..n].to_vec());
-        }
-        if let Some(b) = rec.boot_metrics
-            && let Ok(n) = b.encode(&mut buf)
-        {
-            push_log_entry(&mut entries, ts, id, buf[..n].to_vec());
-        }
-    }
-    entries
-}
-
-fn try_handle_host_route(stream: &mut TcpStream, core: &ServerCore, req: &[u8]) -> Option<()> {
-    let line_end = req.windows(2).position(|w| w == b"\r\n")?;
-    let line = core::str::from_utf8(&req[..line_end]).ok()?;
-    let mut parts = line.split(' ');
-    let method = parts.next()?;
-    let target = parts.next()?;
-    let path = target.split('?').next().unwrap_or(target);
-    let is_host_path = matches!(
-        path,
-        "/api/anomalies" | "/api/export/md" | "/api/export/csv" | "/api/export/report.html"
-    );
-    if !is_host_path {
-        return None;
-    }
-    if method != "GET" {
-        let _ = send_response(
-            stream,
-            HttpStatus::MethodNotAllowed405,
-            "text/plain; charset=utf-8",
-            b"method not allowed\n",
-        );
-        return Some(());
-    }
-    let (content_type, body) = {
-        let guard = match core.state.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        match path {
-            "/api/anomalies" => {
-                let slice: Vec<FleetLogEntry> = guard.log_entries.iter().cloned().collect();
-                let report =
-                    detect_anomalies_with_config(&slice, &core.anomaly_config).unwrap_or_default();
-                ("application/json", report.to_json())
-            }
-            "/api/export/md" => (
-                "text/markdown; charset=utf-8",
-                guard
-                    .fleet
-                    .format_markdown(guard.now_ms, core.stale_after_ms),
-            ),
-            "/api/export/csv" => (
-                "text/csv; charset=utf-8",
-                guard.fleet.to_csv(guard.now_ms, core.stale_after_ms),
-            ),
-            "/api/export/report.html" => (
-                "text/html; charset=utf-8",
-                guard
-                    .fleet
-                    .render_html_report(guard.now_ms, core.stale_after_ms),
-            ),
-            _ => unreachable!(),
-        }
-    };
-    let _ = send_response(stream, HttpStatus::Ok200, content_type, body.as_bytes());
-    Some(())
-}
-
-fn send_response(
+pub(crate) fn send_response(
     stream: &mut TcpStream,
     status: HttpStatus,
     content_type: &str,
