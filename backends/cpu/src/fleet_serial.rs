@@ -160,6 +160,7 @@ fn encode_frame(frame: &ChipWireFrame, buf: &mut [u8]) -> Option<usize> {
         ChipWireFrame::CameraMetrics(c) => c.encode(buf).ok(),
         ChipWireFrame::VisionMetrics(v) => v.encode(buf).ok(),
         ChipWireFrame::StageTimeline(t) => t.encode(buf).ok(),
+        ChipWireFrame::PoseMetrics(p) => p.encode(buf).ok(),
         _ => None,
     }
 }

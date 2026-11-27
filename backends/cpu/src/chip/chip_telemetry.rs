@@ -18,8 +18,8 @@ use super::stats::{CpuLoadMeter, DeviceStats, FpsMeter, LatencyHist};
 use super::str_buf::StrBuf;
 use super::system_metrics::{StreamInfo, SystemMetrics};
 use super::telemetry::{
-    AUX_BOOT, AUX_CAMERA, AUX_LINK, AUX_POWER, AUX_SENSOR, AUX_STAGE_TIMELINE, AUX_STREAM, AUX_SYS,
-    AUX_VISION, TelemetryConfig, TelemetryScheduler,
+    AUX_BOOT, AUX_CAMERA, AUX_LINK, AUX_POSE, AUX_POWER, AUX_SENSOR, AUX_STAGE_TIMELINE,
+    AUX_STREAM, AUX_SYS, AUX_VISION, TelemetryConfig, TelemetryScheduler,
 };
 pub use super::telemetry::{DeviceContext, TelemetryExtras};
 
@@ -252,6 +252,16 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         self.set_emit_aux(AUX_STAGE_TIMELINE, enable);
     }
 
+    /// Opts into tag `0x10` [`super::PoseMetrics`] scheduling.
+    pub const fn with_pose_metrics(mut self) -> Self {
+        self.emit_aux |= AUX_POSE;
+        self
+    }
+    #[inline]
+    pub fn set_emit_pose_metrics(&mut self, enable: bool) {
+        self.set_emit_aux(AUX_POSE, enable);
+    }
+
     /// Records one pipeline stage duration in microseconds (`0..STAGES`).
     #[inline]
     pub fn record_stage(&mut self, stage: usize, duration_us: u32) -> bool {
@@ -393,6 +403,12 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
     #[inline]
     pub fn request_stage_timeline(&mut self) {
         self.pending_aux |= AUX_STAGE_TIMELINE;
+    }
+
+    /// Queues an immediate `0x10` `PoseMetrics` frame on the next `_extras` poll.
+    #[inline]
+    pub fn request_pose_metrics(&mut self) {
+        self.pending_aux |= AUX_POSE;
     }
 
     /// Queues an immediate `0x02` `PipelineBudget` frame on the next poll.

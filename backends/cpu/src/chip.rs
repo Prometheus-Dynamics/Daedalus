@@ -19,6 +19,7 @@ mod metrics;
 mod nv_blob;
 #[cfg(feature = "chip-params")]
 mod param;
+mod pose;
 mod power;
 mod profiler;
 mod rolling_hist;
@@ -81,6 +82,7 @@ pub use param::{
     PARAM_ENTRY_MAX_LEN, PARAM_FRAME_HEADER_LEN, ParamError, ParamFrameKind, ParamSpec, ParamTable,
     ParamUpdate, Tunable, checked, encode_param_frame,
 };
+pub use pose::PoseMetrics;
 pub use power::{EnergyMeter, PowerMetrics};
 pub use profiler::{PipelineProfiler, StageBreakdownEntry};
 pub use rolling_hist::RollingLatencyHist;

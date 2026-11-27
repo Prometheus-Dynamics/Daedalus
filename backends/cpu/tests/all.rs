@@ -70,6 +70,9 @@ mod chip_metrics;
 #[path = "chip_openmetrics.rs"]
 mod chip_openmetrics;
 #[cfg(feature = "chip")]
+#[path = "chip_pose.rs"]
+mod chip_pose;
+#[cfg(feature = "chip")]
 #[path = "chip_power.rs"]
 mod chip_power;
 #[cfg(feature = "chip")]

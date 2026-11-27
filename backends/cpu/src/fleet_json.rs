@@ -5,8 +5,8 @@ use core::fmt::Write as _;
 
 use crate::chip::{
     BootMetrics, CameraMetrics, DeviceStats, FaultEvent, LinkMetrics, PipelineBudgetReport,
-    PowerMetrics, Scalar, SensorMetrics, StageMetricsReport, StageStat, StageTimeline, StreamInfo,
-    SystemMetrics, VisionMetrics,
+    PoseMetrics, PowerMetrics, Scalar, SensorMetrics, StageMetricsReport, StageStat, StageTimeline,
+    StreamInfo, SystemMetrics, VisionMetrics,
 };
 use crate::fleet::{DeviceRecord, FleetTelemetry};
 
@@ -104,6 +104,12 @@ fn write_device_json(
         ",\"stage_timeline\":",
         rec.stage_timeline.as_ref(),
         write_stage_timeline_json,
+    );
+    write_opt_obj(
+        out,
+        ",\"pose_metrics\":",
+        rec.pose_metrics.as_ref(),
+        write_pose_metrics_json,
     );
     write_opt_obj(out, ",\"budget\":", rec.budget.as_ref(), write_budget_json);
     write_opt_obj(
@@ -353,6 +359,31 @@ fn write_stage_timeline_json(out: &mut String, t: &StageTimeline) {
         );
     }
     out.push_str("]}");
+}
+
+fn write_pose_metrics_json(out: &mut String, p: &PoseMetrics) {
+    let _ = write!(
+        out,
+        "{{\"tag_id\":{},\"tag_count\":{},\"flags\":{},\"status\":\"{}\",\"locked\":{},\"multi_tag\":{},\"filtered\":{},\"stale\":{},\"low_confidence\":{},\"tx_mm\":{},\"ty_mm\":{},\"tz_mm\":{},\"range_mm\":{},\"roll_cdeg\":{},\"pitch_cdeg\":{},\"yaw_cdeg\":{},\"reproj_err_x100\":{},\"solve_us\":{}}}",
+        p.tag_id,
+        p.tag_count,
+        p.flags,
+        p.status_str(),
+        p.is_locked(),
+        p.is_multi_tag(),
+        p.is_filtered(),
+        p.is_stale(),
+        p.is_low_confidence(),
+        p.tx_mm,
+        p.ty_mm,
+        p.tz_mm,
+        p.range_mm(),
+        p.roll_cdeg,
+        p.pitch_cdeg,
+        p.yaw_cdeg,
+        p.reproj_err_x100,
+        p.solve_us
+    );
 }
 
 fn write_opt_display<T: core::fmt::Display>(out: &mut String, val: Option<T>) {

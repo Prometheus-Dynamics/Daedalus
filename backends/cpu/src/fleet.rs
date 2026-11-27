@@ -9,8 +9,8 @@ use core::fmt::Write as _;
 
 use crate::chip::{
     BootMetrics, CameraMetrics, DeviceStats, FaultEvent, LinkMetrics, ParamError,
-    PipelineBudgetReport, PowerMetrics, Scalar, SensorMetrics, StageMetricsReport, StageTimeline,
-    StrBuf, StreamInfo, SystemMetrics, VisionMetrics, ratio_to_permille,
+    PipelineBudgetReport, PoseMetrics, PowerMetrics, Scalar, SensorMetrics, StageMetricsReport,
+    StageTimeline, StrBuf, StreamInfo, SystemMetrics, VisionMetrics, ratio_to_permille,
 };
 use crate::fleet_alerts::AlertThresholds;
 pub use crate::fleet_alerts::BoardCountSummary;
@@ -32,6 +32,7 @@ pub struct DeviceRecord {
     pub camera_metrics: Option<CameraMetrics>,
     pub vision_metrics: Option<VisionMetrics>,
     pub stage_timeline: Option<StageTimeline>,
+    pub pose_metrics: Option<PoseMetrics>,
     pub budget: Option<PipelineBudgetReport>,
     pub stage_metrics: Option<StageMetricsReport>,
     pub params: BTreeMap<u16, Scalar>,
@@ -56,6 +57,7 @@ impl DeviceRecord {
             camera_metrics: None,
             vision_metrics: None,
             stage_timeline: None,
+            pose_metrics: None,
             budget: None,
             stage_metrics: None,
             params: BTreeMap::new(),
@@ -143,6 +145,7 @@ impl FleetTelemetry {
             ChipWireFrame::CameraMetrics(cam) => rec.camera_metrics = Some(cam),
             ChipWireFrame::VisionMetrics(vis) => rec.vision_metrics = Some(vis),
             ChipWireFrame::StageTimeline(tl) => rec.stage_timeline = Some(tl),
+            ChipWireFrame::PoseMetrics(pose) => rec.pose_metrics = Some(pose),
             ChipWireFrame::ParamSnapshot(entries) => {
                 rec.params.clear();
                 for u in entries {
@@ -190,8 +193,8 @@ impl FleetTelemetry {
             .collect()
     }
 
-    fn table_rows(&self, now_ms: u64, stale_after_ms: u64) -> Vec<[String; 25]> {
-        let mut rows: Vec<[String; 25]> = Vec::with_capacity(self.devices.len());
+    fn table_rows(&self, now_ms: u64, stale_after_ms: u64) -> Vec<[String; 26]> {
+        let mut rows: Vec<[String; 26]> = Vec::with_capacity(self.devices.len());
         for (id, rec) in &self.devices {
             let status = if rec.is_stale(now_ms, stale_after_ms) {
                 "STALE"
@@ -295,6 +298,14 @@ impl FleetTelemetry {
                 }
                 _ => "-".to_string(),
             };
+            let pose = match rec.pose_metrics {
+                Some(p) => {
+                    let mut hud = StrBuf::<96>::new();
+                    let _ = p.format_hud(&mut hud);
+                    hud.as_str().to_string()
+                }
+                None => "-".to_string(),
+            };
             let temp_c = match rec
                 .system_metrics
                 .and_then(|s| s.chip_temp_c_x10())
@@ -330,6 +341,7 @@ impl FleetTelemetry {
                 cam,
                 vis,
                 stg,
+                pose,
                 temp_c,
                 heap_k,
                 overruns,
@@ -477,13 +489,13 @@ fn fmt_ms_tenths(us: u32) -> String {
     fmt_tenths(us.saturating_add(50) / 100)
 }
 
-const TABLE_HEADERS: [&str; 25] = [
+const TABLE_HEADERS: [&str; 26] = [
     "DEVICE", "STATUS", "STREAM", "FPS", "AVGms", "P50ms", "P90ms", "P99ms", "MAXms", "CPU%",
-    "SRAM_K", "PSRAM_K", "PWR_mW", "LINK_KB", "SENS", "BOOT", "CAM", "VIS", "STG", "TEMP_C",
-    "HEAP_K", "OVERRUNS", "FAULTS", "PARAMS", "AGE_ms",
+    "SRAM_K", "PSRAM_K", "PWR_mW", "LINK_KB", "SENS", "BOOT", "CAM", "VIS", "STG", "POSE",
+    "TEMP_C", "HEAP_K", "OVERRUNS", "FAULTS", "PARAMS", "AGE_ms",
 ];
 
-fn write_row(out: &mut String, cells: &[&str; 25], widths: &[usize; 25]) {
+fn write_row(out: &mut String, cells: &[&str; 26], widths: &[usize; 26]) {
     for (idx, (&cell, &width)) in cells.iter().zip(widths.iter()).enumerate() {
         if idx > 0 {
             out.push_str("  ");

@@ -562,6 +562,67 @@ fn render(fleet: &FleetTelemetry, openmetrics: bool) -> String {
         }
     }
 
+    // 15. PoseMetrics families (emitted only when at least one device reports tag 0x10)
+    if devices.iter().any(|(_, r)| r.pose_metrics.is_some()) {
+        out.push_str("# HELP mcu_pose_tag_count Visible marker/tag count in current pose.\n");
+        out.push_str("# TYPE mcu_pose_tag_count gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(p) = rec.pose_metrics {
+                out.push_str("mcu_pose_tag_count{device=\"");
+                write_escaped_label(&mut out, id);
+                let _ = writeln!(out, "\",tag_id=\"{}\"}} {}", p.tag_id, p.tag_count);
+            }
+        }
+        out.push_str("# HELP mcu_pose_translation_mm Camera-frame 6-DOF translation in mm.\n");
+        out.push_str("# TYPE mcu_pose_translation_mm gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(p) = rec.pose_metrics {
+                for (axis, v) in [("x", p.tx_mm), ("y", p.ty_mm), ("z", p.tz_mm)] {
+                    out.push_str("mcu_pose_translation_mm{device=\"");
+                    write_escaped_label(&mut out, id);
+                    let _ = writeln!(out, "\",axis=\"{axis}\"}} {v}");
+                }
+            }
+        }
+        out.push_str("# HELP mcu_pose_orientation_deg 6-DOF Euler orientation in degrees.\n");
+        out.push_str("# TYPE mcu_pose_orientation_deg gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(p) = rec.pose_metrics {
+                for (axis, v) in [
+                    ("roll", p.roll_cdeg),
+                    ("pitch", p.pitch_cdeg),
+                    ("yaw", p.yaw_cdeg),
+                ] {
+                    out.push_str("mcu_pose_orientation_deg{device=\"");
+                    write_escaped_label(&mut out, id);
+                    let _ = write!(out, "\",axis=\"{axis}\"}} ");
+                    write_signed_hundredths(&mut out, i32::from(v));
+                    out.push('\n');
+                }
+            }
+        }
+        out.push_str("# HELP mcu_pose_reproj_err_px Mean pose reprojection error in pixels.\n");
+        out.push_str("# TYPE mcu_pose_reproj_err_px gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(p) = rec.pose_metrics {
+                out.push_str("mcu_pose_reproj_err_px{device=\"");
+                write_escaped_label(&mut out, id);
+                out.push_str("\"} ");
+                write_hundredths(&mut out, u32::from(p.reproj_err_x100));
+                out.push('\n');
+            }
+        }
+        out.push_str("# HELP mcu_pose_solve_us Pose solver execution duration in microseconds.\n");
+        out.push_str("# TYPE mcu_pose_solve_us gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(p) = rec.pose_metrics {
+                out.push_str("mcu_pose_solve_us{device=\"");
+                write_escaped_label(&mut out, id);
+                let _ = writeln!(out, "\"}} {}", p.solve_us);
+            }
+        }
+    }
+
     if openmetrics {
         out.push_str("# EOF\n");
     }

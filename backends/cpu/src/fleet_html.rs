@@ -478,6 +478,17 @@ fn write_aux_sections(out: &mut String, rec: &DeviceRecord) {
         }
         out.push_str("</div></div>");
     }
+
+    if let Some(p) = rec.pose_metrics {
+        let mut hud = StrBuf::<96>::new();
+        let _ = p.format_hud(&mut hud);
+        out.push_str("<div class=\"aux\"><b>POSE</b>");
+        write_html_escaped(out, hud.as_str());
+        if p.is_locked() {
+            let _ = write!(out, " [{} {}mm]", p.status_str(), p.range_mm());
+        }
+        out.push_str("</div>");
+    }
 }
 
 fn write_bar_row(out: &mut String, label: &str, permille: u16, class: &str, value: &str) {

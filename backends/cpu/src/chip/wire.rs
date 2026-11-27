@@ -40,6 +40,8 @@ pub const TAG_CAMERA_METRICS: u8 = 0x0D;
 pub const TAG_VISION_METRICS: u8 = 0x0E;
 /// Frame tag for [`super::StageTimeline`] per-frame named stage breakdown (up to 6 stages, 36 B LE).
 pub const TAG_STAGE_TIMELINE: u8 = 0x0F;
+/// Frame tag for [`super::PoseMetrics`] 6-DOF marker/target pose telemetry (`32` B LE).
+pub const TAG_POSE_METRICS: u8 = 0x10;
 
 /// Malformed or truncated input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

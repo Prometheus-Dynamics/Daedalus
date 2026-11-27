@@ -65,6 +65,7 @@ pub(crate) fn render_terminal_dashboard(
         write_camera_line(&mut out, rec, use_color);
         write_vision_line(&mut out, rec, use_color);
         write_stage_timeline_line(&mut out, rec, use_color);
+        write_pose_line(&mut out, rec, use_color);
     }
     out
 }
@@ -366,6 +367,28 @@ fn write_stage_timeline_line(out: &mut String, rec: &DeviceRecord, use_color: bo
     out.push_str("  ");
     push_ansi(out, use_color, CYAN);
     out.push_str("STG");
+    push_ansi(out, use_color, RESET);
+    out.push_str("  ");
+    out.push_str(hud.as_str());
+    out.push('\n');
+}
+
+fn write_pose_line(out: &mut String, rec: &DeviceRecord, use_color: bool) {
+    let Some(p) = rec.pose_metrics else {
+        return;
+    };
+    let mut hud = crate::chip::StrBuf::<96>::new();
+    let _ = p.format_hud(&mut hud);
+    let color = if p.is_stale() || p.is_low_confidence() {
+        YELLOW
+    } else if p.is_locked() {
+        GREEN
+    } else {
+        DIM
+    };
+    out.push_str("  ");
+    push_ansi(out, use_color, color);
+    out.push_str("POSE");
     push_ansi(out, use_color, RESET);
     out.push_str("  ");
     out.push_str(hud.as_str());
