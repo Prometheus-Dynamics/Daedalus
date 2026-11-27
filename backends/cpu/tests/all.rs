@@ -133,6 +133,9 @@ mod chip_vision;
 #[path = "chip_web_frame.rs"]
 mod chip_web_frame;
 #[cfg(all(feature = "std", feature = "chip-params"))]
+#[path = "chip_web_server.rs"]
+mod chip_web_server;
+#[cfg(all(feature = "std", feature = "chip-params"))]
 #[path = "chip_web_sse.rs"]
 mod chip_web_sse;
 #[cfg(feature = "chip-params")]

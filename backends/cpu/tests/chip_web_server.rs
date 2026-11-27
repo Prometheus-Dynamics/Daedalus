@@ -1,0 +1,153 @@
+//! End-to-end loopback integration test for zero-dependency `FleetWebServer` over `127.0.0.1:0`
+//! (`GET /`, `GET /api/status`, `GET /metrics`, live pushed `GET /events` SSE, error codes, and
+//! clean shutdown).
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::time::Duration;
+
+use daedalus_cpu::chip::DeviceStats;
+use daedalus_cpu::param_host::{ChipWireFrame, FleetTelemetry, FleetWebServer};
+
+fn http_get(addr: SocketAddr, req: &str) -> String {
+    let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).expect("connect");
+    s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    s.write_all(req.as_bytes()).expect("write req");
+    s.flush().unwrap();
+    let mut resp = String::new();
+    s.read_to_string(&mut resp).expect("read resp");
+    resp
+}
+
+fn read_sse_event<R: BufRead>(reader: &mut R) -> String {
+    let mut frame = String::new();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let n = reader.read_line(&mut line).expect("read sse line");
+        assert!(n > 0, "unexpected EOF before SSE event boundary");
+        frame.push_str(&line);
+        if line == "\n" || line == "\r\n" {
+            return frame;
+        }
+    }
+}
+
+#[test]
+fn fleet_web_server_serves_html_json_openmetrics_live_sse_and_shuts_down_cleanly() {
+    let mut fleet = FleetTelemetry::new();
+    let stats_a = DeviceStats {
+        fps_x10: 600,
+        avg_us: 14_100,
+        p50_us: 13_900,
+        p90_us: 15_000,
+        p99_us: 15_600,
+        max_us: 16_000,
+        heap_used_bytes: 180 * 1024,
+        heap_free_bytes: 332 * 1024,
+        uptime_s: 42,
+        frame_count: 2_520,
+        drop_count: 0,
+        temp_c_x10: 415,
+        cpu_mhz: 360,
+        active_cores: 2,
+    };
+    fleet.ingest("board-a", 1_000, ChipWireFrame::DeviceStats(stats_a));
+
+    let server = FleetWebServer::start_loopback(0, fleet, 5_000, None).expect("start server");
+    let addr = server.local_addr();
+    assert!(addr.ip().is_loopback());
+    assert!(addr.port() > 0);
+    assert!(server.url().starts_with("http://127.0.0.1:"));
+
+    // 1. GET / -> compact <16 KiB live SSE web app.
+    let index = http_get(addr, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    assert!(index.starts_with("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"));
+    let (_, index_body) = index.split_once("\r\n\r\n").expect("split index");
+    assert!(index_body.len() < 16_384);
+    assert!(index_body.contains("new EventSource(EP)"));
+    assert!(index_body.contains("fleet_status"));
+    assert!(!index_body.contains("min_us"));
+
+    // 2. GET /api/status -> live JSON strictly omitting min.
+    let status = http_get(addr, "GET /api/status HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    assert!(status.starts_with("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"));
+    assert!(status.contains("\"id\":\"board-a\""));
+    assert!(status.contains(
+        "\"latency_us\":{\"avg\":14100,\"p50\":13900,\"p90\":15000,\"p99\":15600,\"max\":16000}"
+    ));
+    assert!(!status.contains("min_us"));
+    assert!(!status.contains("\"min\""));
+
+    // 3. GET /metrics -> OpenMetrics 1.0 exposition.
+    let metrics = http_get(addr, "GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    assert!(metrics.starts_with(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/openmetrics-text; version=1.0.0; charset=utf-8\r\n"
+    ));
+    assert!(metrics.contains("mcu_fps{device=\"board-a\"} 60.0\n"));
+    assert!(metrics.ends_with("# EOF\n"));
+
+    // 4. GET /events -> persistent SSE stream receiving initial frame + live pushed update.
+    let mut sse_stream =
+        TcpStream::connect_timeout(&addr, Duration::from_secs(2)).expect("connect sse");
+    sse_stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    sse_stream
+        .write_all(b"GET /events HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .expect("write sse req");
+    sse_stream.flush().unwrap();
+
+    let mut reader = BufReader::new(sse_stream);
+    let mut hdrs = String::new();
+    let mut hline = String::new();
+    loop {
+        hline.clear();
+        reader.read_line(&mut hline).expect("read sse hdr");
+        hdrs.push_str(&hline);
+        if hline == "\r\n" || hline == "\n" {
+            break;
+        }
+    }
+    assert!(hdrs.starts_with("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"));
+
+    // Initial SSE event (id: 1).
+    let ev1 = read_sse_event(&mut reader);
+    assert!(ev1.contains("id: 1\n"));
+    assert!(ev1.contains("event: fleet_status\n"));
+    assert!(ev1.contains("\"id\":\"board-a\""));
+    assert!(!ev1.contains("\"id\":\"board-b\""));
+
+    // Push a second board live -> SSE client receives id: 2 immediately.
+    let stats_b = DeviceStats {
+        fps_x10: 300,
+        avg_us: 31_000,
+        ..stats_a
+    };
+    let mut raw_b = [0u8; DeviceStats::WIRE_LEN];
+    let n_b = stats_b.encode(&mut raw_b).unwrap();
+    let gen2 = server
+        .ingest_bytes("board-b", 1_500, &raw_b[..n_b])
+        .expect("ingest live frame");
+    assert_eq!(gen2, 2);
+    assert_eq!(server.event_generation(), 2);
+
+    let ev2 = read_sse_event(&mut reader);
+    assert!(ev2.contains("id: 2\n"));
+    assert!(ev2.contains("event: fleet_status\n"));
+    assert!(ev2.contains("\"id\":\"board-a\""));
+    assert!(ev2.contains("\"id\":\"board-b\""));
+    assert!(ev2.contains("\"fps\":30.0"));
+
+    // 5. Error paths: 404, 405, 400 (path traversal).
+    let not_found = http_get(addr, "GET /nope HTTP/1.1\r\n\r\n");
+    assert!(not_found.starts_with("HTTP/1.1 404 Not Found\r\n"));
+    let method_err = http_get(addr, "POST /api/status HTTP/1.1\r\n\r\n");
+    assert!(method_err.starts_with("HTTP/1.1 405 Method Not Allowed\r\n"));
+    let bad_req = http_get(addr, "GET /assets/../secret HTTP/1.1\r\n\r\n");
+    assert!(bad_req.starts_with("HTTP/1.1 400 Bad Request\r\n"));
+
+    // 6. Clean shutdown even while SSE client is still connected!
+    server.shutdown();
+    drop(reader);
+}
