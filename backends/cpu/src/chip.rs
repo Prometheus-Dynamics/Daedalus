@@ -18,6 +18,7 @@ mod scalar;
 mod slot_ring;
 mod stats;
 mod str_buf;
+mod system_metrics;
 mod telemetry;
 mod triple_slot;
 pub mod wire;
@@ -65,6 +66,7 @@ pub use stats::{
     ratio_to_permille,
 };
 pub use str_buf::StrBuf;
+pub use system_metrics::CoreLoadTracker;
 pub use telemetry::{TelemetryConfig, TelemetryDue, TelemetryScheduler};
 pub use triple_slot::{TripleReader, TripleSlot, TripleWriter};
 
