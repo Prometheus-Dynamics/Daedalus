@@ -13,9 +13,10 @@ use alloc::vec::Vec;
 use core::fmt::Write as _;
 use std::io::BufRead;
 
-use crate::chip::{PerfTier, StreamInfo};
+use crate::chip::{CameraMetrics, PerfTier, StreamInfo, VisionMetrics, period_us_to_fps_x10};
 use crate::fleet::{DeviceRecord, FleetTelemetry};
 pub use crate::fleet_bench_diff::{BenchDiff, BenchDiffRow, BenchDiffStatus, TierChange};
+pub use crate::fleet_bench_report::{TierBadge, TierRungResult, evaluate_row_badge};
 use crate::fleet_log::{FleetLogError, parse_log_line};
 use crate::param_host::ChipWireFrame;
 
@@ -65,6 +66,8 @@ pub struct BenchRow {
     pub psram_used_kb: u32,
     pub psram_total_kb: u32,
     pub psram_headroom_kb: u32,
+    pub vision_metrics: Option<VisionMetrics>,
+    pub camera_metrics: Option<CameraMetrics>,
 }
 
 impl BenchRow {
@@ -92,7 +95,14 @@ impl BenchRow {
             psram_used_kb: 0,
             psram_total_kb: 0,
             psram_headroom_kb: 0,
+            vision_metrics: None,
+            camera_metrics: None,
         }
+    }
+
+    /// Evaluates this row's Stretch-Ladder PASS/FAIL badge against `tiers`.
+    pub fn stretch_ladder_badge(&self, tiers: &[PerfTier]) -> TierBadge {
+        evaluate_row_badge(self, tiers)
     }
 
     fn merge(&mut self, rec: &DeviceRecord, tiers: &[PerfTier]) {
@@ -111,6 +121,30 @@ impl BenchRow {
                     Some(prev) => prev.max(t),
                     None => t,
                 });
+            }
+        }
+        if let Some(vis) = rec.vision_metrics {
+            self.vision_metrics = Some(vis);
+            if rec.device_stats.is_none() && self.avg_us == 0 {
+                let active = vis.active_us();
+                if active > 0 {
+                    self.avg_us = active;
+                    self.p50_us = active;
+                    self.p90_us = active;
+                    self.p99_us = active;
+                    if active > self.max_us {
+                        self.max_us = active;
+                    }
+                    if self.fps_x10 == 0 {
+                        self.fps_x10 = period_us_to_fps_x10(active);
+                    }
+                }
+            }
+        }
+        if let Some(cam) = rec.camera_metrics {
+            self.camera_metrics = Some(cam);
+            if rec.device_stats.is_none() && self.fps_x10 == 0 && cam.sensor_fps_x10 > 0 {
+                self.fps_x10 = u32::from(cam.sensor_fps_x10);
             }
         }
         if let Some(sys) = rec.system_metrics {
@@ -187,6 +221,11 @@ impl FleetBenchTable {
         self.rows.values()
     }
 
+    /// Returns the configured Stretch-Ladder [`PerfTier`] rungs.
+    pub fn tiers(&self) -> &[PerfTier] {
+        &self.tiers
+    }
+
     pub(crate) fn rows_map(&self) -> &BTreeMap<BenchKey, BenchRow> {
         &self.rows
     }
@@ -209,11 +248,17 @@ impl FleetBenchTable {
         self.rows.get(&key)
     }
 
-    /// Merges one [`DeviceRecord`] snapshot into its `(device_id, width, height, fourcc)` cell.
+    /// Merges one [`DeviceRecord`] snapshot into its `(device_id, width, height, fourcc)` cell,
+    /// resolving resolution from `StreamInfo` -> `VisionMetrics` -> `CameraMetrics`.
     pub fn ingest_device(&mut self, rec: &DeviceRecord) {
-        let (width, height, fourcc) = match rec.stream_info {
-            Some(info) => (info.width, info.height, format_fourcc(&info)),
-            None => (0, 0, String::new()),
+        let (width, height, fourcc) = if let Some(info) = rec.stream_info {
+            (info.width, info.height, format_fourcc(&info))
+        } else if let Some(vis) = rec.vision_metrics.filter(|v| v.width > 0 && v.height > 0) {
+            (vis.width, vis.height, "VIS".to_string())
+        } else if let Some(cam) = rec.camera_metrics.filter(|c| c.width > 0 && c.height > 0) {
+            (cam.width, cam.height, "CAM".to_string())
+        } else {
+            (0, 0, String::new())
         };
         let key = BenchKey {
             device_id: rec.device_id.clone(),
@@ -231,6 +276,19 @@ impl FleetBenchTable {
     /// Builds a Stretch-Ladder matrix from the latest state of every device in `fleet`.
     pub fn from_fleet(fleet: &FleetTelemetry) -> Self {
         Self::from_fleet_with_tiers(fleet, &STRETCH_LADDER)
+    }
+
+    /// Bridges live [`FleetTelemetry`] (`DeviceStats` + `VisionMetrics` + `CameraMetrics` +
+    /// `SystemMetrics` + `StreamInfo`) directly into a [`FleetBenchTable`] evaluated against
+    /// [`STRETCH_LADDER`].
+    pub fn from_fleet_telemetry(fleet: &FleetTelemetry) -> Self {
+        Self::from_fleet_telemetry_with_tiers(fleet, &STRETCH_LADDER)
+    }
+
+    /// Bridges live [`FleetTelemetry`] directly into a [`FleetBenchTable`] evaluated against a
+    /// custom [`PerfTier`] ladder.
+    pub fn from_fleet_telemetry_with_tiers(fleet: &FleetTelemetry, tiers: &[PerfTier]) -> Self {
+        Self::from_fleet_with_tiers(fleet, tiers)
     }
 
     /// Builds a matrix from `fleet` evaluated against a custom [`PerfTier`] ladder.
@@ -278,14 +336,24 @@ impl FleetBenchTable {
                 ChipWireFrame::DeviceStats(_)
                     | ChipWireFrame::SystemMetrics(_)
                     | ChipWireFrame::StreamInfo(_)
+                    | ChipWireFrame::CameraMetrics(_)
+                    | ChipWireFrame::VisionMetrics(_)
             );
             if should_snapshot
                 && let Some(rec) = fleet.device(&entry.device_id)
-                && (rec.device_stats.is_some() || rec.system_metrics.is_some())
+                && (rec.device_stats.is_some()
+                    || rec.system_metrics.is_some()
+                    || rec.vision_metrics.is_some()
+                    || rec.camera_metrics.is_some())
             {
-                // Avoid emitting a synthetic (0x0) row if a board sends stats before its first
-                // StreamInfo arrives in the same log; if StreamInfo is present, record the cell.
-                if rec.stream_info.is_some() {
+                let has_res = rec.stream_info.is_some()
+                    || rec
+                        .vision_metrics
+                        .is_some_and(|v| v.width > 0 && v.height > 0)
+                    || rec
+                        .camera_metrics
+                        .is_some_and(|c| c.width > 0 && c.height > 0);
+                if has_res {
                     table.ingest_device(rec);
                 }
             }
@@ -439,6 +507,26 @@ impl FleetBenchTable {
     /// height, fourcc)`, CRLF line endings, proper quoting/escaping, strictly omitting `min`).
     pub fn to_csv(&self) -> String {
         crate::fleet_csv::bench_to_csv(self)
+    }
+
+    /// Evaluates per-board Stretch-Ladder PASS/FAIL badges across every row in deterministic
+    /// order.
+    pub fn stretch_ladder_badges(&self) -> Vec<TierBadge> {
+        crate::fleet_bench_report::stretch_ladder_badges(self)
+    }
+
+    /// Renders a deterministic GitHub-Flavored Markdown table highlighting each board's
+    /// Stretch-Ladder PASS/FAIL badge alongside FPS, `AVG / P50 / P90 / P99 / MAX` latency
+    /// (strictly omitting `min`), vision, and camera telemetry.
+    pub fn format_badges_markdown(&self) -> String {
+        crate::fleet_bench_report::format_badges_markdown(self)
+    }
+
+    /// Serializes a deterministic fleet-bench-compatible RFC 8259 JSON report (zero external
+    /// crates) strictly exposing `AVG / P50 / P90 / P99 / MAX` latency (never `min`),
+    /// Stretch-Ladder PASS/FAIL badges, and live vision/camera/system metrics.
+    pub fn to_fleet_bench_json(&self) -> String {
+        crate::fleet_bench_report::to_fleet_bench_json(self)
     }
 
     /// Renders a deterministic RFC 8259 JSON Stretch-Ladder snapshot (zero external crates).

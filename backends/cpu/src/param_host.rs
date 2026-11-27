@@ -29,7 +29,7 @@ pub use crate::fleet_anomalies::{
 };
 pub use crate::fleet_bench::{
     BenchDiff, BenchDiffRow, BenchDiffStatus, BenchKey, BenchRow, FleetBenchTable, STRETCH_LADDER,
-    TierChange,
+    TierBadge, TierChange, TierRungResult, evaluate_row_badge,
 };
 pub use crate::fleet_log::{
     DeviceLogSummary, FleetLogEntry, FleetLogError, FleetLogSummary, FleetLogWriter,
