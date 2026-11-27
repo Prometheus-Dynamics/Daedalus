@@ -1,0 +1,369 @@
+//! Deterministic RFC 8259 JSON snapshot tests for `FleetTelemetry::to_json` (zero external
+//! JSON crates).
+
+use std::collections::BTreeMap;
+
+use daedalus_cpu::chip::{
+    ChipTelemetry, DeviceContext, DeviceStats, FaultEvent, ParamSpec, ParamTable, Scalar,
+    ScalarKind, StageMetrics,
+};
+use daedalus_cpu::param_host::{ChipWireFrame, FleetTelemetry};
+
+#[derive(Debug, PartialEq)]
+enum JsonVal {
+    Null,
+    Bool(bool),
+    Num(String),
+    Str(String),
+    Arr(Vec<JsonVal>),
+    Obj(BTreeMap<String, JsonVal>),
+}
+
+impl JsonVal {
+    fn as_obj(&self) -> &BTreeMap<String, JsonVal> {
+        let Self::Obj(m) = self else {
+            panic!("expected JSON object, got {self:?}");
+        };
+        m
+    }
+    fn as_arr(&self) -> &[JsonVal] {
+        let Self::Arr(a) = self else {
+            panic!("expected JSON array, got {self:?}");
+        };
+        a
+    }
+    fn as_str(&self) -> &str {
+        let Self::Str(s) = self else {
+            panic!("expected JSON string, got {self:?}");
+        };
+        s
+    }
+    fn as_num(&self) -> &str {
+        let Self::Num(n) = self else {
+            panic!("expected JSON number, got {self:?}");
+        };
+        n
+    }
+}
+
+struct Parser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Parser<'a> {
+    fn new(src: &'a str) -> Self {
+        Self {
+            bytes: src.as_bytes(),
+            pos: 0,
+        }
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn bump(&mut self) -> Option<u8> {
+        let b = self.peek()?;
+        self.pos += 1;
+        Some(b)
+    }
+
+    fn skip_ws(&mut self) {
+        while matches!(self.peek(), Some(b' ' | b'\n' | b'\r' | b'\t')) {
+            self.pos += 1;
+        }
+    }
+
+    fn expect(&mut self, byte: u8) -> Result<(), String> {
+        self.skip_ws();
+        match self.bump() {
+            Some(b) if b == byte => Ok(()),
+            other => Err(format!(
+                "expected {:?} at {}, got {other:?}",
+                byte as char, self.pos
+            )),
+        }
+    }
+
+    fn parse_str(&mut self) -> Result<String, String> {
+        self.expect(b'"')?;
+        let mut out = String::new();
+        while let Some(b) = self.bump() {
+            match b {
+                b'"' => return Ok(out),
+                b'\\' => {
+                    let esc = self.bump().ok_or("truncated escape")?;
+                    match esc {
+                        b'"' => out.push('"'),
+                        b'\\' => out.push('\\'),
+                        b'/' => out.push('/'),
+                        b'b' => out.push('\u{08}'),
+                        b'f' => out.push('\u{0c}'),
+                        b'n' => out.push('\n'),
+                        b'r' => out.push('\r'),
+                        b't' => out.push('\t'),
+                        b'u' => {
+                            let hex = self
+                                .bytes
+                                .get(self.pos..self.pos + 4)
+                                .ok_or("truncated \\uXXXX")?;
+                            self.pos += 4;
+                            let code = u32::from_str_radix(
+                                core::str::from_utf8(hex).map_err(|_| "bad utf8")?,
+                                16,
+                            )
+                            .map_err(|_| "bad hex")?;
+                            out.push(char::from_u32(code).ok_or("bad scalar")?);
+                        }
+                        _ => return Err(format!("invalid escape \\{}", esc as char)),
+                    }
+                }
+                c if c < 0x20 => return Err(format!("unescaped control byte 0x{c:02x}")),
+                c => out.push(c as char),
+            }
+        }
+        Err("unterminated string".to_string())
+    }
+
+    fn parse_val(&mut self) -> Result<JsonVal, String> {
+        self.skip_ws();
+        match self.peek() {
+            Some(b'{') => {
+                self.pos += 1;
+                let mut map = BTreeMap::new();
+                self.skip_ws();
+                if self.peek() == Some(b'}') {
+                    self.pos += 1;
+                    return Ok(JsonVal::Obj(map));
+                }
+                loop {
+                    let key = self.parse_str()?;
+                    self.expect(b':')?;
+                    let val = self.parse_val()?;
+                    assert!(
+                        map.insert(key.clone(), val).is_none(),
+                        "duplicate JSON key {key}"
+                    );
+                    self.skip_ws();
+                    match self.bump() {
+                        Some(b',') => continue,
+                        Some(b'}') => return Ok(JsonVal::Obj(map)),
+                        other => return Err(format!("expected ',' or '}}', got {other:?}")),
+                    }
+                }
+            }
+            Some(b'[') => {
+                self.pos += 1;
+                let mut arr = Vec::new();
+                self.skip_ws();
+                if self.peek() == Some(b']') {
+                    self.pos += 1;
+                    return Ok(JsonVal::Arr(arr));
+                }
+                loop {
+                    arr.push(self.parse_val()?);
+                    self.skip_ws();
+                    match self.bump() {
+                        Some(b',') => continue,
+                        Some(b']') => return Ok(JsonVal::Arr(arr)),
+                        other => return Err(format!("expected ',' or ']', got {other:?}")),
+                    }
+                }
+            }
+            Some(b'"') => Ok(JsonVal::Str(self.parse_str()?)),
+            Some(b't') => {
+                if self.bytes.get(self.pos..self.pos + 4) == Some(b"true") {
+                    self.pos += 4;
+                    Ok(JsonVal::Bool(true))
+                } else {
+                    Err("bad literal".to_string())
+                }
+            }
+            Some(b'f') => {
+                if self.bytes.get(self.pos..self.pos + 5) == Some(b"false") {
+                    self.pos += 5;
+                    Ok(JsonVal::Bool(false))
+                } else {
+                    Err("bad literal".to_string())
+                }
+            }
+            Some(b'n') => {
+                if self.bytes.get(self.pos..self.pos + 4) == Some(b"null") {
+                    self.pos += 4;
+                    Ok(JsonVal::Null)
+                } else {
+                    Err("bad literal".to_string())
+                }
+            }
+            Some(b'-' | b'0'..=b'9') => {
+                let start = self.pos;
+                while matches!(
+                    self.peek(),
+                    Some(b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9')
+                ) {
+                    self.pos += 1;
+                }
+                let s = core::str::from_utf8(&self.bytes[start..self.pos])
+                    .map_err(|_| "bad utf8")?
+                    .to_string();
+                Ok(JsonVal::Num(s))
+            }
+            other => Err(format!("unexpected byte {other:?} at {}", self.pos)),
+        }
+    }
+}
+
+fn parse_json(src: &str) -> JsonVal {
+    let mut p = Parser::new(src);
+    let val = p.parse_val().unwrap_or_else(|e| panic!("{e} in:\n{src}"));
+    p.skip_ws();
+    assert_eq!(p.pos, src.len(), "trailing bytes in JSON:\n{src}");
+    val
+}
+
+#[test]
+fn fleet_to_json_is_valid_rfc8259_round_trips_all_fields_and_is_order_independent() {
+    const SPECS: [ParamSpec; 4] = [
+        ParamSpec::full(ScalarKind::U8),
+        ParamSpec::full(ScalarKind::Bool),
+        ParamSpec::full(ScalarKind::F32),
+        ParamSpec::full(ScalarKind::I16),
+    ];
+
+    // Empty fleet snapshot.
+    let empty = FleetTelemetry::new().to_json(0, 1_000);
+    assert_eq!(
+        empty,
+        "{\"now_ms\":0,\"stale_after_ms\":1000,\"devices\":[]}"
+    );
+    let parsed_empty = parse_json(&empty);
+    assert!(parsed_empty.as_obj()["devices"].as_arr().is_empty());
+
+    // Build two devices: one with full telemetry + escaped device_id, one with TEMP_NA + stage_metrics + NaN scalar.
+    let mut tel = ChipTelemetry::<2, 4>::with_cadence(33_333, 1, 0);
+    let mut params = ParamTable::new(
+        &SPECS,
+        [
+            Scalar::U8(42),
+            Scalar::Bool(true),
+            Scalar::F32(0.5),
+            Scalar::I16(-12),
+        ],
+    );
+    let ctx = DeviceContext {
+        heap_used_bytes: 65_536,
+        heap_free_bytes: 131_072,
+        uptime_s: 90,
+        temp_c_x10: 415,
+        cpu_mhz: 240,
+        active_cores: 2,
+    };
+    tel.record_stage(0, 8_000);
+    tel.record_stage(1, 13_400);
+    tel.record_frame(21_400, 33_333);
+    tel.record_fault(12_345, 2, FaultEvent::SEVERITY_ERROR, 0x0042, 0xBEEF);
+
+    let mut frames_a = Vec::new();
+    let mut tx = [0u8; 160];
+    while let Some(len) = tel.poll_next_wire_frame(&ctx, Some(&mut params), &mut tx) {
+        frames_a.push(tx[..len].to_vec());
+    }
+
+    let mut stage_m = StageMetrics::<2>::new();
+    stage_m.record(0, 500);
+    stage_m.record(1, 1_500);
+    let mut stage_buf = [0u8; StageMetrics::<2>::WIRE_LEN];
+    let stage_len = stage_m.encode(&mut stage_buf).unwrap();
+
+    let stats_na = DeviceStats {
+        fps_x10: 600,
+        temp_c_x10: DeviceStats::TEMP_NA,
+        active_cores: 1,
+        ..DeviceStats::EMPTY
+    };
+    let mut stats_buf = [0u8; DeviceStats::WIRE_LEN];
+    let stats_len = stats_na.encode(&mut stats_buf).unwrap();
+
+    let weird_id = "cam-\"01\"\\lab\n\t\x07";
+    let mut fleet_ab = FleetTelemetry::new();
+    for raw in &frames_a {
+        fleet_ab.ingest_bytes(weird_id, 5_500, raw).unwrap();
+    }
+    fleet_ab
+        .ingest_bytes("z-sensor", 1_000, &stage_buf[..stage_len])
+        .unwrap();
+    fleet_ab
+        .ingest_bytes("z-sensor", 1_000, &stats_buf[..stats_len])
+        .unwrap();
+    fleet_ab.ingest(
+        "z-sensor",
+        1_000,
+        ChipWireFrame::ParamPatch(vec![daedalus_cpu::chip::ParamUpdate {
+            id: 0,
+            value: Scalar::F32(f32::NAN),
+        }]),
+    );
+
+    // Opposite ingestion order must yield byte-for-byte identical JSON!
+    let mut fleet_ba = FleetTelemetry::new();
+    fleet_ba
+        .ingest_bytes("z-sensor", 1_000, &stage_buf[..stage_len])
+        .unwrap();
+    fleet_ba
+        .ingest_bytes("z-sensor", 1_000, &stats_buf[..stats_len])
+        .unwrap();
+    fleet_ba.ingest(
+        "z-sensor",
+        1_000,
+        ChipWireFrame::ParamPatch(vec![daedalus_cpu::chip::ParamUpdate {
+            id: 0,
+            value: Scalar::F32(f32::NAN),
+        }]),
+    );
+    for raw in &frames_a {
+        fleet_ba.ingest_bytes(weird_id, 5_500, raw).unwrap();
+    }
+
+    let json = fleet_ab.to_json(6_000, 2_000);
+    assert_eq!(json, fleet_ab.to_json(6_000, 2_000));
+    assert_eq!(json, fleet_ba.to_json(6_000, 2_000));
+
+    let root = parse_json(&json);
+    let root_obj = root.as_obj();
+    assert_eq!(root_obj["now_ms"].as_num(), "6000");
+    assert_eq!(root_obj["stale_after_ms"].as_num(), "2000");
+
+    let devices = root_obj["devices"].as_arr();
+    assert_eq!(devices.len(), 2);
+
+    // Device 0: weird_id (sorted before "z-sensor"), OK, CPU 642 permille, 1 fault, 4 params.
+    let d0 = devices[0].as_obj();
+    assert_eq!(d0["device_id"].as_str(), weird_id);
+    assert_eq!(d0["status"].as_str(), "OK");
+    assert_eq!(d0["stale"], JsonVal::Bool(false));
+    assert_eq!(d0["age_ms"].as_num(), "500");
+    assert_eq!(d0["cpu_load_permille"].as_num(), "642");
+    assert_eq!(d0["device_stats"].as_obj()["fps_x10"].as_num(), "300");
+    assert_eq!(d0["device_stats"].as_obj()["temp_c_x10"].as_num(), "415");
+    assert_eq!(d0["budget"].as_obj()["target_us"].as_num(), "33333");
+    assert_eq!(d0["budget"].as_obj()["stages"].as_arr().len(), 2);
+    assert_eq!(d0["stage_metrics"], JsonVal::Null);
+    assert_eq!(d0["fault_total"].as_num(), "1");
+    assert_eq!(d0["faults"].as_arr()[0].as_obj()["code"].as_num(), "66");
+    assert_eq!(d0["params"].as_obj()["0"].as_num(), "42");
+    assert_eq!(d0["params"].as_obj()["1"], JsonVal::Bool(true));
+    assert_eq!(d0["params"].as_obj()["2"].as_num(), "0.5");
+    assert_eq!(d0["params"].as_obj()["3"].as_num(), "-12");
+
+    // Device 1: z-sensor, STALE, TEMP_NA -> null, non-finite NaN -> null, stage_metrics present.
+    let d1 = devices[1].as_obj();
+    assert_eq!(d1["device_id"].as_str(), "z-sensor");
+    assert_eq!(d1["status"].as_str(), "STALE");
+    assert_eq!(d1["stale"], JsonVal::Bool(true));
+    assert_eq!(d1["cpu_load_permille"], JsonVal::Null);
+    assert_eq!(d1["device_stats"].as_obj()["temp_c_x10"], JsonVal::Null);
+    assert_eq!(d1["budget"], JsonVal::Null);
+    assert_eq!(d1["stage_metrics"].as_obj()["stages"].as_arr().len(), 2);
+    assert_eq!(d1["params"].as_obj()["0"], JsonVal::Null);
+}

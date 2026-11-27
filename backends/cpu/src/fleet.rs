@@ -9,7 +9,7 @@ use core::fmt::Write as _;
 
 use crate::chip::{
     DeviceStats, FaultEvent, ParamError, PipelineBudgetReport, Scalar, StageMetricsReport,
-    ratio_to_permille,
+    StageStat, ratio_to_permille,
 };
 use crate::param_host::{ChipWireFrame, decode_chip_frame};
 
@@ -241,6 +241,221 @@ impl FleetTelemetry {
         }
         out
     }
+
+    /// Serializes a deterministic RFC 8259 JSON snapshot of the entire fleet (`now_ms`,
+    /// `stale_after_ms`, and `devices` sorted lexicographically by `device_id`) without external
+    /// serialization crates.
+    pub fn to_json(&self, now_ms: u64, stale_after_ms: u64) -> String {
+        let mut out = String::new();
+        let _ = write!(
+            out,
+            "{{\"now_ms\":{now_ms},\"stale_after_ms\":{stale_after_ms},\"devices\":["
+        );
+        for (idx, (id, rec)) in self.devices.iter().enumerate() {
+            if idx > 0 {
+                out.push(',');
+            }
+            write_device_json(&mut out, id, rec, now_ms, stale_after_ms);
+        }
+        out.push_str("]}");
+        out
+    }
+}
+
+fn write_device_json(
+    out: &mut String,
+    id: &str,
+    rec: &DeviceRecord,
+    now_ms: u64,
+    stale_after_ms: u64,
+) {
+    let stale = rec.is_stale(now_ms, stale_after_ms);
+    let status = if stale { "STALE" } else { "OK" };
+    out.push_str("{\"device_id\":");
+    write_json_str(out, id);
+    let _ = write!(
+        out,
+        ",\"status\":\"{status}\",\"stale\":{stale},\"last_seen_ms\":{},\"age_ms\":{},\"frames_received\":{},\"cpu_load_permille\":",
+        rec.last_seen_ms,
+        rec.age_ms(now_ms),
+        rec.frames_received
+    );
+    match rec.cpu_load_permille() {
+        Some(pm) => {
+            let _ = write!(out, "{pm}");
+        }
+        None => out.push_str("null"),
+    }
+    out.push_str(",\"device_stats\":");
+    match &rec.device_stats {
+        Some(s) => write_device_stats_json(out, s),
+        None => out.push_str("null"),
+    }
+    out.push_str(",\"budget\":");
+    match &rec.budget {
+        Some(b) => write_budget_json(out, b),
+        None => out.push_str("null"),
+    }
+    out.push_str(",\"stage_metrics\":");
+    match &rec.stage_metrics {
+        Some(m) => write_stage_metrics_json(out, m),
+        None => out.push_str("null"),
+    }
+    let _ = write!(
+        out,
+        ",\"fault_total\":{},\"fault_dropped\":{},\"faults\":[",
+        rec.fault_total, rec.fault_dropped
+    );
+    for (idx, ev) in rec.faults.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        write_fault_json(out, ev);
+    }
+    out.push_str("],\"params\":{");
+    for (idx, (param_id, val)) in rec.params.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        let _ = write!(out, "\"{param_id}\":");
+        write_scalar_json(out, *val);
+    }
+    out.push_str("}}");
+}
+
+fn write_device_stats_json(out: &mut String, s: &DeviceStats) {
+    let _ = write!(
+        out,
+        "{{\"fps_x10\":{},\"p50_us\":{},\"p95_us\":{},\"p99_us\":{},\"heap_used_bytes\":{},\"heap_free_bytes\":{},\"uptime_s\":{},\"frame_count\":{},\"drop_count\":{},\"temp_c_x10\":",
+        s.fps_x10,
+        s.p50_us,
+        s.p95_us,
+        s.p99_us,
+        s.heap_used_bytes,
+        s.heap_free_bytes,
+        s.uptime_s,
+        s.frame_count,
+        s.drop_count
+    );
+    match s.temp_c_x10() {
+        Some(t) => {
+            let _ = write!(out, "{t}");
+        }
+        None => out.push_str("null"),
+    }
+    let _ = write!(
+        out,
+        ",\"cpu_mhz\":{},\"active_cores\":{}}}",
+        s.cpu_mhz, s.active_cores
+    );
+}
+
+fn write_stage_stat_json(out: &mut String, s: &StageStat) {
+    let _ = write!(
+        out,
+        "{{\"last_us\":{},\"min_us\":{},\"max_us\":{},\"ema_us\":{},\"count\":{}}}",
+        s.last_us, s.min_us, s.max_us, s.ema_us, s.count
+    );
+}
+
+fn write_budget_json(out: &mut String, b: &PipelineBudgetReport) {
+    let _ = write!(
+        out,
+        "{{\"ema_shift\":{},\"target_us\":{},\"overruns\":{},\"max_overrun_us\":{},\"frame\":",
+        b.ema_shift, b.target_us, b.overruns, b.max_overrun_us
+    );
+    write_stage_stat_json(out, &b.frame);
+    out.push_str(",\"stages\":[");
+    for (idx, st) in b.stages.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        write_stage_stat_json(out, st);
+    }
+    out.push_str("]}");
+}
+
+fn write_stage_metrics_json(out: &mut String, m: &StageMetricsReport) {
+    let _ = write!(out, "{{\"ema_shift\":{},\"stages\":[", m.ema_shift);
+    for (idx, st) in m.stages.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        write_stage_stat_json(out, st);
+    }
+    out.push_str("]}");
+}
+
+fn write_fault_json(out: &mut String, ev: &FaultEvent) {
+    let _ = write!(
+        out,
+        "{{\"seq\":{},\"timestamp_us\":{},\"subsystem\":{},\"severity\":{},\"code\":{},\"detail\":{}}}",
+        ev.seq, ev.timestamp_us, ev.subsystem, ev.severity, ev.code, ev.detail
+    );
+}
+
+fn write_scalar_json(out: &mut String, value: Scalar) {
+    match value {
+        Scalar::Bool(v) => out.push_str(if v { "true" } else { "false" }),
+        Scalar::I8(v) => {
+            let _ = write!(out, "{v}");
+        }
+        Scalar::I16(v) => {
+            let _ = write!(out, "{v}");
+        }
+        Scalar::I32(v) => {
+            let _ = write!(out, "{v}");
+        }
+        Scalar::I64(v) => {
+            let _ = write!(out, "{v}");
+        }
+        Scalar::U8(v) => {
+            let _ = write!(out, "{v}");
+        }
+        Scalar::U16(v) => {
+            let _ = write!(out, "{v}");
+        }
+        Scalar::U32(v) => {
+            let _ = write!(out, "{v}");
+        }
+        Scalar::U64(v) => {
+            let _ = write!(out, "{v}");
+        }
+        Scalar::F32(v) => {
+            if v.is_finite() {
+                let _ = write!(out, "{v}");
+            } else {
+                out.push_str("null");
+            }
+        }
+        Scalar::F64(v) => {
+            if v.is_finite() {
+                let _ = write!(out, "{v}");
+            } else {
+                out.push_str("null");
+            }
+        }
+    }
+}
+
+fn write_json_str(out: &mut String, text: &str) {
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0c}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
 }
 
 fn fmt_tenths(value_x10: u32) -> String {

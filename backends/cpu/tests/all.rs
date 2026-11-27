@@ -18,6 +18,9 @@ mod chip_epoch_dispatch;
 #[cfg(feature = "chip")]
 #[path = "chip_fault_load.rs"]
 mod chip_fault_load;
+#[cfg(all(feature = "std", feature = "chip-params"))]
+#[path = "chip_fleet_json.rs"]
+mod chip_fleet_json;
 #[cfg(feature = "chip")]
 #[path = "chip_metrics.rs"]
 mod chip_metrics;
