@@ -18,6 +18,10 @@ pub use crate::chip::{
     decode_pipeline_budget, decode_stage_metrics,
 };
 pub use crate::fleet::{DeviceRecord, FleetTelemetry};
+pub use crate::fleet_alerts::{
+    AlertRule, AlertSeverity, AlertThresholds, AlertViolation, DeviceHealth, FleetAlertEvaluator,
+    FleetHealthReport,
+};
 pub use crate::fleet_bench::{
     BenchDiff, BenchDiffRow, BenchDiffStatus, BenchKey, BenchRow, FleetBenchTable, STRETCH_LADDER,
     TierChange,
