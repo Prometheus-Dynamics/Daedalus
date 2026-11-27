@@ -21,6 +21,9 @@ mod chip_queue;
 #[cfg(feature = "chip-params")]
 #[path = "chip_scalar.rs"]
 mod chip_scalar;
+#[cfg(feature = "chip")]
+#[path = "chip_slot_ring.rs"]
+mod chip_slot_ring;
 #[cfg(feature = "chip-params")]
 #[path = "chip_wire.rs"]
 mod chip_wire;

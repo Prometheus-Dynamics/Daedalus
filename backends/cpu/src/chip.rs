@@ -7,6 +7,7 @@ mod metrics;
 mod param;
 #[cfg(feature = "chip-params")]
 mod scalar;
+mod slot_ring;
 pub mod wire;
 
 use daedalus_abi::{FixedError, StepCx};
@@ -28,6 +29,7 @@ pub use param::{
 };
 #[cfg(feature = "chip-params")]
 pub use scalar::{Scalar, ScalarType};
+pub use slot_ring::SlotRing;
 
 /// Pushes to edge `edge`.
 #[inline]
