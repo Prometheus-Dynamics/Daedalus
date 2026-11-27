@@ -30,6 +30,7 @@ mod pose;
 mod power;
 mod profiler;
 mod rolling_hist;
+mod safety;
 mod sample_ring;
 #[cfg(feature = "chip-params")]
 mod scalar;
@@ -103,6 +104,7 @@ pub use pose::PoseMetrics;
 pub use power::{EnergyMeter, PowerMetrics};
 pub use profiler::{PipelineProfiler, StageBreakdownEntry};
 pub use rolling_hist::RollingLatencyHist;
+pub use safety::SafetyWatchdogMetrics;
 pub use sample_ring::{SampleRing, SampleRingIter, SampleValue, SparklineRing};
 #[cfg(feature = "chip-params")]
 pub use scalar::{Scalar, ScalarType};

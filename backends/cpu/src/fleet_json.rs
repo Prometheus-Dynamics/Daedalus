@@ -6,9 +6,9 @@ use core::fmt::Write as _;
 use crate::chip::{
     BootMetrics, Camera3aMetrics, CameraMetrics, ColorBlobMetrics, CycleProfile, DeviceStats,
     DisplayMetrics, FaultEvent, FlowMetrics, LinkMetrics, MultiTagPoseMetrics,
-    PipelineBudgetReport, PoseMetrics, PowerMetrics, Scalar, SensorMetrics, StageMetricsReport,
-    StageStat, StageTimeline, StereoMetrics, StreamInfo, SystemMetrics, VisionMetrics,
-    VisualOdometryMetrics,
+    PipelineBudgetReport, PoseMetrics, PowerMetrics, SafetyWatchdogMetrics, Scalar, SensorMetrics,
+    StageMetricsReport, StageStat, StageTimeline, StereoMetrics, StreamInfo, SystemMetrics,
+    VisionMetrics, VisualOdometryMetrics,
 };
 use crate::fleet::{DeviceRecord, FleetTelemetry};
 
@@ -160,6 +160,12 @@ fn write_device_json(
         ",\"multi_tag_pose_metrics\":",
         rec.multi_tag_pose_metrics.as_ref(),
         write_multi_tag_pose_metrics_json,
+    );
+    write_opt_obj(
+        out,
+        ",\"safety_watchdog_metrics\":",
+        rec.safety_watchdog_metrics.as_ref(),
+        write_safety_watchdog_metrics_json,
     );
     write_opt_obj(out, ",\"budget\":", rec.budget.as_ref(), write_budget_json);
     write_opt_obj(
@@ -623,6 +629,27 @@ fn write_multi_tag_pose_metrics_json(out: &mut String, m: &MultiTagPoseMetrics) 
         m.is_high_reproj(),
         m.is_outlier_rejected(),
         m.is_stale()
+    );
+}
+
+fn write_safety_watchdog_metrics_json(out: &mut String, s: &SafetyWatchdogMetrics) {
+    let _ = write!(
+        out,
+        "{{\"watchdog_state\":{},\"state\":\"{}\",\"nearest_sector_idx\":{},\"flags\":{},\"nearest_obstacle_mm\":{},\"clear_streak\":{},\"pose_age_us\":{},\"radar_age_us\":{},\"estop_count\":{},\"pose_fresh\":{},\"radar_fresh\":{},\"estop_active\":{},\"manual_override\":{},\"obstacle_warn\":{}}}",
+        s.watchdog_state,
+        s.state_str(),
+        s.nearest_sector_idx,
+        s.flags,
+        s.nearest_obstacle_mm,
+        s.clear_streak,
+        s.pose_age_us,
+        s.radar_age_us,
+        s.estop_count,
+        s.is_pose_fresh(),
+        s.is_radar_fresh(),
+        s.is_estop_active(),
+        s.is_manual_override(),
+        s.is_obstacle_warn()
     );
 }
 

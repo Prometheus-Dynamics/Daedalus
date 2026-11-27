@@ -557,4 +557,67 @@ pub(crate) fn render_ext_families(
             }
         }
     }
+
+    // 24. SafetyWatchdogMetrics families (emitted only when at least one device reports tag 0x19)
+    if devices
+        .iter()
+        .any(|(_, r)| r.safety_watchdog_metrics.is_some())
+    {
+        out.push_str(
+            "# HELP mcu_safety_watchdog_state Safety watchdog state code (0=Armed..4=Recovering).\n",
+        );
+        out.push_str("# TYPE mcu_safety_watchdog_state gauge\n");
+        for &(id, rec) in devices {
+            if let Some(sf) = rec.safety_watchdog_metrics {
+                out.push_str("mcu_safety_watchdog_state{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", sf.watchdog_state);
+            }
+        }
+        out.push_str("# HELP mcu_safety_nearest_obstacle_mm Nearest detected obstacle in mm.\n");
+        out.push_str("# TYPE mcu_safety_nearest_obstacle_mm gauge\n");
+        for &(id, rec) in devices {
+            if let Some(sf) = rec.safety_watchdog_metrics {
+                out.push_str("mcu_safety_nearest_obstacle_mm{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", sf.nearest_obstacle_mm);
+            }
+        }
+        out.push_str("# HELP mcu_safety_pose_age_us Age of latest pose estimate in us.\n");
+        out.push_str("# TYPE mcu_safety_pose_age_us gauge\n");
+        for &(id, rec) in devices {
+            if let Some(sf) = rec.safety_watchdog_metrics {
+                out.push_str("mcu_safety_pose_age_us{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", sf.pose_age_us);
+            }
+        }
+        out.push_str("# HELP mcu_safety_radar_age_us Age of latest obstacle radar frame in us.\n");
+        out.push_str("# TYPE mcu_safety_radar_age_us gauge\n");
+        for &(id, rec) in devices {
+            if let Some(sf) = rec.safety_watchdog_metrics {
+                out.push_str("mcu_safety_radar_age_us{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", sf.radar_age_us);
+            }
+        }
+        out.push_str("# HELP mcu_safety_clear_streak Consecutive clear frames during recovery.\n");
+        out.push_str("# TYPE mcu_safety_clear_streak gauge\n");
+        for &(id, rec) in devices {
+            if let Some(sf) = rec.safety_watchdog_metrics {
+                out.push_str("mcu_safety_clear_streak{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", sf.clear_streak);
+            }
+        }
+        out.push_str("# HELP mcu_safety_estops Cumulative safety emergency-stop assertions.\n");
+        out.push_str("# TYPE mcu_safety_estops counter\n");
+        for &(id, rec) in devices {
+            if let Some(sf) = rec.safety_watchdog_metrics {
+                out.push_str("mcu_safety_estops_total{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", sf.estop_count);
+            }
+        }
+    }
 }

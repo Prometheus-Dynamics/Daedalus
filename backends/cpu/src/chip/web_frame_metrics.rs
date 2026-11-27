@@ -6,6 +6,7 @@ use super::camera_3a::Camera3aMetrics;
 use super::color_blob::ColorBlobMetrics;
 use super::display::DisplayMetrics;
 use super::multi_tag_pose::MultiTagPoseMetrics;
+use super::safety::SafetyWatchdogMetrics;
 use super::stats::DeviceStats;
 use super::stereo::StereoMetrics;
 use super::system_metrics::SystemMetrics;
@@ -37,6 +38,7 @@ pub fn write_openmetrics_no_std(
             vo: None,
             camera_3a: None,
             multi_tag_pose: None,
+            safety: None,
         },
     )
 }
@@ -224,6 +226,22 @@ pub fn write_openmetrics_with_metrics_no_std(
         w.i32(m.field_y_mm)?;
         w.bytes(b"\nmcu_multitag_field_mm{axis=\"z\"} ")?;
         w.i32(m.field_z_mm)?;
+        w.byte(b'\n')?;
+    }
+
+    if let Some(sf) = metrics.safety {
+        w.bytes(b"# TYPE mcu_safety_watchdog_state gauge\nmcu_safety_watchdog_state ")?;
+        w.u32(u32::from(sf.watchdog_state))?;
+        w.bytes(b"\n# TYPE mcu_safety_nearest_obstacle_mm gauge\nmcu_safety_nearest_obstacle_mm ")?;
+        w.u32(u32::from(sf.nearest_obstacle_mm))?;
+        w.bytes(b"\n# TYPE mcu_safety_pose_age_us gauge\nmcu_safety_pose_age_us ")?;
+        w.u32(sf.pose_age_us)?;
+        w.bytes(b"\n# TYPE mcu_safety_radar_age_us gauge\nmcu_safety_radar_age_us ")?;
+        w.u32(sf.radar_age_us)?;
+        w.bytes(b"\n# TYPE mcu_safety_clear_streak gauge\nmcu_safety_clear_streak ")?;
+        w.u32(u32::from(sf.clear_streak))?;
+        w.bytes(b"\n# TYPE mcu_safety_estops counter\nmcu_safety_estops_total ")?;
+        w.u32(sf.estop_count)?;
         w.byte(b'\n')?;
     }
 
@@ -474,5 +492,32 @@ pub(super) fn write_multi_tag_pose_json(
     w.u32(u32::from(m.iterations))?;
     w.bytes(b",\"flags\":")?;
     w.u32(u32::from(m.flags))?;
+    w.byte(b'}')
+}
+
+pub(super) fn write_safety_json(
+    w: &mut ByteWriter<'_>,
+    s: &SafetyWatchdogMetrics,
+) -> Result<(), WebFrameError> {
+    w.bytes(b"{\"watchdog_state\":")?;
+    w.u32(u32::from(s.watchdog_state))?;
+    w.bytes(b",\"state\":\"")?;
+    w.bytes(s.state_str().as_bytes())?;
+    w.bytes(b"\",\"nearest_sector_idx\":")?;
+    w.u32(u32::from(s.nearest_sector_idx))?;
+    w.bytes(b",\"flags\":")?;
+    w.u32(u32::from(s.flags))?;
+    w.bytes(b",\"nearest_obstacle_mm\":")?;
+    w.u32(u32::from(s.nearest_obstacle_mm))?;
+    w.bytes(b",\"clear_streak\":")?;
+    w.u32(u32::from(s.clear_streak))?;
+    w.bytes(b",\"pose_age_us\":")?;
+    w.u32(s.pose_age_us)?;
+    w.bytes(b",\"radar_age_us\":")?;
+    w.u32(s.radar_age_us)?;
+    w.bytes(b",\"estop_count\":")?;
+    w.u32(s.estop_count)?;
+    w.bytes(b",\"estop_active\":")?;
+    w.bool_lit(s.is_estop_active())?;
     w.byte(b'}')
 }

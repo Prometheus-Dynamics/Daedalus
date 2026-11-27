@@ -16,6 +16,7 @@ use super::metrics::BudgetStatus;
 use super::multi_tag_pose::MultiTagPoseMetrics;
 use super::pose::PoseMetrics;
 use super::power::PowerMetrics;
+use super::safety::SafetyWatchdogMetrics;
 use super::sensor::SensorMetrics;
 use super::stage_timeline::StageTimeline;
 use super::stats::DeviceStats;
@@ -232,13 +233,15 @@ pub(crate) const AUX_COLOR_BLOB: u32 = 1 << 14;
 pub(crate) const AUX_VO: u32 = 1 << 15;
 pub(crate) const AUX_CAMERA_3A: u32 = 1 << 16;
 pub(crate) const AUX_MULTI_TAG_POSE: u32 = 1 << 17;
+pub(crate) const AUX_SAFETY: u32 = 1 << 18;
 
 /// Optional auxiliary telemetry snapshots (`0x07` [`SystemMetrics`], `0x08` [`StreamInfo`],
 /// `0x09` [`PowerMetrics`], `0x0A` [`LinkMetrics`], `0x0B` [`SensorMetrics`], `0x0C`
 /// [`BootMetrics`], `0x0D` [`CameraMetrics`], `0x0E` [`VisionMetrics`], `0x0F` [`StageTimeline`],
 /// `0x10` [`PoseMetrics`], `0x11` [`CycleProfile`], `0x12` [`FlowMetrics`], `0x13`
 /// [`DisplayMetrics`], `0x14` [`StereoMetrics`], `0x15` [`ColorBlobMetrics`], `0x16`
-/// [`VisualOdometryMetrics`], `0x17` [`Camera3aMetrics`], `0x18` [`MultiTagPoseMetrics`]) passed to
+/// [`VisualOdometryMetrics`], `0x17` [`Camera3aMetrics`], `0x18` [`MultiTagPoseMetrics`], `0x19`
+/// [`SafetyWatchdogMetrics`]) passed to
 /// [`super::ChipTelemetry::poll_next_device_frame_extras`] and
 /// [`super::ChipTelemetry::poll_next_wire_frame_extras`].
 #[derive(Clone, Copy, Debug, Default)]
@@ -261,6 +264,7 @@ pub struct TelemetryExtras<'a> {
     pub vo: Option<&'a VisualOdometryMetrics>,
     pub camera_3a: Option<&'a Camera3aMetrics>,
     pub multi_tag_pose: Option<&'a MultiTagPoseMetrics>,
+    pub safety: Option<&'a SafetyWatchdogMetrics>,
 }
 
 impl<'a> TelemetryExtras<'a> {
@@ -283,6 +287,7 @@ impl<'a> TelemetryExtras<'a> {
         vo: None,
         camera_3a: None,
         multi_tag_pose: None,
+        safety: None,
     };
 
     pub const fn with_system(mut self, system: &'a SystemMetrics) -> Self {
@@ -372,6 +377,11 @@ impl<'a> TelemetryExtras<'a> {
 
     pub const fn with_multi_tag_pose(mut self, multi_tag_pose: &'a MultiTagPoseMetrics) -> Self {
         self.multi_tag_pose = Some(multi_tag_pose);
+        self
+    }
+
+    pub const fn with_safety(mut self, safety: &'a SafetyWatchdogMetrics) -> Self {
+        self.safety = Some(safety);
         self
     }
 
@@ -500,6 +510,13 @@ impl<'a> TelemetryExtras<'a> {
             && let Ok(n) = m.encode(out_buf)
         {
             *pending_aux &= !AUX_MULTI_TAG_POSE;
+            return Some(n);
+        }
+        if (*pending_aux & AUX_SAFETY) != 0
+            && let Some(s) = self.safety
+            && let Ok(n) = s.encode(out_buf)
+        {
+            *pending_aux &= !AUX_SAFETY;
             return Some(n);
         }
         None

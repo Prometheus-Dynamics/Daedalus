@@ -10,9 +10,9 @@ use core::fmt::Write as _;
 use crate::chip::{
     BootMetrics, Camera3aMetrics, CameraMetrics, ColorBlobMetrics, CycleProfile, DeviceStats,
     DisplayMetrics, FaultEvent, FlowMetrics, LinkMetrics, MultiTagPoseMetrics, ParamError,
-    PipelineBudgetReport, PoseMetrics, PowerMetrics, Scalar, SensorMetrics, StageMetricsReport,
-    StageTimeline, StereoMetrics, StrBuf, StreamInfo, SystemMetrics, VisionMetrics,
-    VisualOdometryMetrics, ratio_to_permille,
+    PipelineBudgetReport, PoseMetrics, PowerMetrics, SafetyWatchdogMetrics, Scalar, SensorMetrics,
+    StageMetricsReport, StageTimeline, StereoMetrics, StrBuf, StreamInfo, SystemMetrics,
+    VisionMetrics, VisualOdometryMetrics, ratio_to_permille,
 };
 use crate::fleet_alerts::AlertThresholds;
 pub use crate::fleet_alerts::BoardCountSummary;
@@ -57,6 +57,7 @@ pub struct DeviceRecord {
     pub vo_metrics: Option<VisualOdometryMetrics>,
     pub camera_3a_metrics: Option<Camera3aMetrics>,
     pub multi_tag_pose_metrics: Option<MultiTagPoseMetrics>,
+    pub safety_watchdog_metrics: Option<SafetyWatchdogMetrics>,
     pub budget: Option<PipelineBudgetReport>,
     pub stage_metrics: Option<StageMetricsReport>,
     pub params: BTreeMap<u16, Scalar>,
@@ -91,6 +92,7 @@ impl DeviceRecord {
             vo_metrics: None,
             camera_3a_metrics: None,
             multi_tag_pose_metrics: None,
+            safety_watchdog_metrics: None,
             budget: None,
             stage_metrics: None,
             params: BTreeMap::new(),
@@ -198,6 +200,7 @@ impl FleetTelemetry {
             ChipWireFrame::VisualOdometryMetrics(vo) => rec.vo_metrics = Some(vo),
             ChipWireFrame::Camera3aMetrics(c3a) => rec.camera_3a_metrics = Some(c3a),
             ChipWireFrame::MultiTagPoseMetrics(mp) => rec.multi_tag_pose_metrics = Some(mp),
+            ChipWireFrame::SafetyWatchdogMetrics(sf) => rec.safety_watchdog_metrics = Some(sf),
             ChipWireFrame::ParamSnapshot(entries) => {
                 rec.params.clear();
                 for u in entries {
@@ -245,8 +248,8 @@ impl FleetTelemetry {
             .collect()
     }
 
-    fn table_rows(&self, now_ms: u64, stale_after_ms: u64) -> Vec<[String; 34]> {
-        let mut rows: Vec<[String; 34]> = Vec::with_capacity(self.devices.len());
+    fn table_rows(&self, now_ms: u64, stale_after_ms: u64) -> Vec<[String; 35]> {
+        let mut rows: Vec<[String; 35]> = Vec::with_capacity(self.devices.len());
         for (id, rec) in &self.devices {
             let status = if rec.is_stale(now_ms, stale_after_ms) {
                 "STALE"
@@ -422,6 +425,14 @@ impl FleetTelemetry {
                 }
                 None => "-".to_string(),
             };
+            let safe = match rec.safety_watchdog_metrics {
+                Some(sf) => {
+                    let mut hud = StrBuf::<64>::new();
+                    let _ = sf.format_hud(&mut hud);
+                    hud.as_str().to_string()
+                }
+                None => "-".to_string(),
+            };
             let temp_c = match rec
                 .system_metrics
                 .and_then(|s| s.chip_temp_c_x10())
@@ -466,6 +477,7 @@ impl FleetTelemetry {
                 vo,
                 c3a,
                 mpose,
+                safe,
                 temp_c,
                 heap_k,
                 overruns,
@@ -708,14 +720,14 @@ fn fmt_ms_tenths(us: u32) -> String {
     fmt_tenths(us.saturating_add(50) / 100)
 }
 
-const TABLE_HEADERS: [&str; 34] = [
+const TABLE_HEADERS: [&str; 35] = [
     "DEVICE", "STATUS", "STREAM", "FPS", "AVGms", "P50ms", "P90ms", "P99ms", "MAXms", "CPU%",
     "SRAM_K", "PSRAM_K", "PWR_mW", "LINK_KB", "SENS", "BOOT", "CAM", "VIS", "STG", "POSE", "CYC",
-    "FLOW", "DISP", "STEREO", "BLOB", "VO", "3A", "MPOSE", "TEMP_C", "HEAP_K", "OVERRUNS",
+    "FLOW", "DISP", "STEREO", "BLOB", "VO", "3A", "MPOSE", "SAFE", "TEMP_C", "HEAP_K", "OVERRUNS",
     "FAULTS", "PARAMS", "AGE_ms",
 ];
 
-fn write_row(out: &mut String, cells: &[&str; 34], widths: &[usize; 34]) {
+fn write_row(out: &mut String, cells: &[&str; 35], widths: &[usize; 35]) {
     for (idx, (&cell, &width)) in cells.iter().zip(widths.iter()).enumerate() {
         if idx > 0 {
             out.push_str("  ");

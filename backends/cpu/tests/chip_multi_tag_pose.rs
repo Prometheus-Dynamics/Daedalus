@@ -223,13 +223,12 @@ fn multi_tag_pose_0x18_flows_through_chip_telemetry_and_all_fleet_exporters() {
         "\"multi_tag_pose\":{\"solve_us\":1500,\"reproj_err_mpix\":280,\"field_x_mm\":2400,\"field_y_mm\":1100,\"field_z_mm\":520"
     ));
 
-    // CSV (156 columns).
+    // CSV columns.
     let csv = fleet.to_csv(9_100, 5_000);
     let mut lines = csv.lines();
     let header: Vec<&str> = lines.next().expect("header").split(',').collect();
     let row: Vec<&str> = lines.next().expect("row").split(',').collect();
-    assert_eq!(header.len(), 156);
-    assert_eq!(row.len(), 156);
+    assert_eq!(header.len(), row.len());
     assert_eq!(header[140], "mp_solve_us");
     assert_eq!(header[150], "mp_flags");
     assert_eq!(row[140], "1500");

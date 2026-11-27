@@ -153,7 +153,7 @@ fn fleet_and_bench_to_csv_follow_rfc4180_quoting_sorting_and_omit_min() {
     let f_rows = parse_rfc4180(&fleet_csv);
     assert_eq!(f_rows.len(), 3); // header + 2 devices
     let col_count = f_rows[0].len();
-    assert_eq!(col_count, 156);
+    assert_eq!(col_count, 164);
     assert!(f_rows.iter().all(|r| r.len() == col_count));
     // Strictly AVG/P50/P90/P99/MAX, no min.
     assert_eq!(
@@ -191,7 +191,8 @@ fn fleet_and_bench_to_csv_follow_rfc4180_quoting_sorting_and_omit_min() {
     assert_eq!(f_rows[1][121], ""); // no vo_metrics
     assert_eq!(f_rows[1][129], ""); // no camera_3a_metrics
     assert_eq!(f_rows[1][140], ""); // no multi_tag_pose_metrics
-    assert_eq!(f_rows[1][151], "42.5");
+    assert_eq!(f_rows[1][151], ""); // no safety_watchdog_metrics
+    assert_eq!(f_rows[1][159], "42.5");
 
     // Row 2: board-z is STALE (age 3999 > 2000), absent auxiliary columns are empty strings.
     assert_eq!(f_rows[2][0], "board-z");
@@ -199,7 +200,7 @@ fn fleet_and_bench_to_csv_follow_rfc4180_quoting_sorting_and_omit_min() {
     assert_eq!(f_rows[2][7], "125.0");
     assert_eq!(f_rows[2][14], ""); // no system_metrics
     assert_eq!(f_rows[2][18], ""); // no power_metrics
-    assert_eq!(f_rows[2][151], "-4.5");
+    assert_eq!(f_rows[2][159], "-4.5");
 
     // 2. FleetBenchTable::to_csv
     let bench = FleetBenchTable::from_fleet(&fleet);

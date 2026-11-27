@@ -169,6 +169,7 @@ pub(crate) fn encode_frame(frame: &ChipWireFrame, buf: &mut [u8]) -> Option<usiz
         ChipWireFrame::VisualOdometryMetrics(v) => v.encode(buf).ok(),
         ChipWireFrame::Camera3aMetrics(c) => c.encode(buf).ok(),
         ChipWireFrame::MultiTagPoseMetrics(m) => m.encode(buf).ok(),
+        ChipWireFrame::SafetyWatchdogMetrics(s) => s.encode(buf).ok(),
         _ => None,
     }
 }

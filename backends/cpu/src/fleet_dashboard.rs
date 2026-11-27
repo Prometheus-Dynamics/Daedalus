@@ -74,6 +74,7 @@ pub(crate) fn render_terminal_dashboard(
         write_vo_line(&mut out, rec, use_color);
         write_camera_3a_line(&mut out, rec, use_color);
         write_multi_tag_pose_line(&mut out, rec, use_color);
+        write_safety_line(&mut out, rec, use_color);
     }
     out
 }
@@ -573,6 +574,32 @@ fn write_multi_tag_pose_line(out: &mut String, rec: &DeviceRecord, use_color: bo
     out.push_str("MPOSE");
     push_ansi(out, use_color, RESET);
     out.push(' ');
+    out.push_str(hud.as_str());
+    out.push('\n');
+}
+
+fn write_safety_line(out: &mut String, rec: &DeviceRecord, use_color: bool) {
+    let Some(sf) = rec.safety_watchdog_metrics else {
+        return;
+    };
+    let mut hud = crate::chip::StrBuf::<96>::new();
+    let _ = sf.format_hud(&mut hud);
+    let color = if sf.is_estop_active() {
+        RED
+    } else if sf.is_obstacle_warn()
+        || sf.watchdog_state == crate::chip::SafetyWatchdogMetrics::STATE_RECOVERING
+    {
+        YELLOW
+    } else if sf.watchdog_state == crate::chip::SafetyWatchdogMetrics::STATE_OK {
+        GREEN
+    } else {
+        CYAN
+    };
+    out.push_str("  ");
+    push_ansi(out, use_color, color);
+    out.push_str("SAFE");
+    push_ansi(out, use_color, RESET);
+    out.push_str("  ");
     out.push_str(hud.as_str());
     out.push('\n');
 }

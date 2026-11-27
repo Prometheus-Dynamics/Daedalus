@@ -105,6 +105,9 @@ mod chip_profiler;
 #[cfg(feature = "chip")]
 #[path = "chip_queue.rs"]
 mod chip_queue;
+#[cfg(feature = "chip")]
+#[path = "chip_safety.rs"]
+mod chip_safety;
 #[cfg(feature = "chip-params")]
 #[path = "chip_scalar.rs"]
 mod chip_scalar;

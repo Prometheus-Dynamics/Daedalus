@@ -12,6 +12,7 @@ use super::camera_3a::Camera3aMetrics;
 use super::color_blob::ColorBlobMetrics;
 use super::display::DisplayMetrics;
 use super::multi_tag_pose::MultiTagPoseMetrics;
+use super::safety::SafetyWatchdogMetrics;
 use super::stats::DeviceStats;
 use super::stereo::StereoMetrics;
 use super::system_metrics::SystemMetrics;
@@ -277,6 +278,7 @@ pub struct StatusMetrics<'a> {
     pub vo: Option<&'a VisualOdometryMetrics>,
     pub camera_3a: Option<&'a Camera3aMetrics>,
     pub multi_tag_pose: Option<&'a MultiTagPoseMetrics>,
+    pub safety: Option<&'a SafetyWatchdogMetrics>,
 }
 
 impl<'a> StatusMetrics<'a> {
@@ -290,6 +292,7 @@ impl<'a> StatusMetrics<'a> {
         vo: None,
         camera_3a: None,
         multi_tag_pose: None,
+        safety: None,
     };
 
     pub const fn with_system(mut self, system: &'a SystemMetrics) -> Self {
@@ -336,6 +339,11 @@ impl<'a> StatusMetrics<'a> {
         self.multi_tag_pose = Some(multi_tag_pose);
         self
     }
+
+    pub const fn with_safety(mut self, safety: &'a SafetyWatchdogMetrics) -> Self {
+        self.safety = Some(safety);
+        self
+    }
 }
 
 /// Writes a compact single-line RFC 8259 JSON board-status snapshot directly into `out` with zero
@@ -364,6 +372,7 @@ pub fn write_status_json_no_std(
             vo: None,
             camera_3a: None,
             multi_tag_pose: None,
+            safety: None,
         },
     )
 }
@@ -448,6 +457,10 @@ pub fn write_status_json_with_metrics_no_std(
     if let Some(mp) = metrics.multi_tag_pose {
         w.bytes(b",\"multi_tag_pose\":")?;
         super::web_frame_metrics::write_multi_tag_pose_json(&mut w, mp)?;
+    }
+    if let Some(sf) = metrics.safety {
+        w.bytes(b",\"safety\":")?;
+        super::web_frame_metrics::write_safety_json(&mut w, sf)?;
     }
     w.byte(b'}')?;
     Ok(w.len())

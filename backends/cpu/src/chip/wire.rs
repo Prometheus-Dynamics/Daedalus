@@ -58,6 +58,8 @@ pub const TAG_VO_METRICS: u8 = 0x16;
 pub const TAG_CAMERA_3A_METRICS: u8 = 0x17;
 /// Frame tag for [`super::MultiTagPoseMetrics`] multi-tag 6-DOF field-frame pose (`32` B LE).
 pub const TAG_MULTI_TAG_POSE: u8 = 0x18;
+/// Frame tag for [`super::SafetyWatchdogMetrics`] safety stop watchdog & obstacle radar (`24` B LE).
+pub const TAG_SAFETY_WATCHDOG: u8 = 0x19;
 
 /// Malformed or truncated input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
