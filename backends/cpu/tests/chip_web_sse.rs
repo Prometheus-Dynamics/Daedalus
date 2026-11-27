@@ -1,12 +1,18 @@
 //! Tests for real-time web UI JSON (`FleetTelemetry::to_web_status_json`) and Server-Sent Events
 //! (`FleetTelemetry::to_sse_frame` / `to_sse_frame_named`).
 
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use daedalus_cpu::chip::{
     DeviceStats, FlowMetrics, PoseMetrics, StageId, StageTimeline, StreamInfo, SystemMetrics,
 };
 use daedalus_cpu::param_host::{
-    AlertThresholds, ChipWireFrame, DEFAULT_SSE_EVENT, DEFAULT_SSE_RETRY_MS, FleetTelemetry,
-    MAX_LIVE_WEB_APP_BYTES, render_live_web_app_html,
+    AlertThresholds, ChipWireFrame, DEFAULT_SSE_EVENT, DEFAULT_SSE_RETRY_MS, FleetLogError,
+    FleetTelemetry, MAX_LIVE_WEB_APP_BYTES, MAX_WEB_BUNDLE_BYTES, WEB_BUNDLE_APP_CSS,
+    WEB_BUNDLE_APP_JS, WEB_BUNDLE_INDEX_HTML, render_live_web_app_html,
 };
 
 #[test]
@@ -231,4 +237,129 @@ fn render_live_web_app_html_is_under_16kib_zero_cdn_sse_wired_xss_safe_and_omits
     // Empty endpoint falls back safely to "/events".
     let fallback = render_live_web_app_html("");
     assert!(fallback.contains("EP=\"/events\""));
+}
+
+struct BundleDirGuard(PathBuf);
+impl BundleDirGuard {
+    fn new(tag: &str) -> Self {
+        static CTR: AtomicU64 = AtomicU64::new(0);
+        let p = std::env::temp_dir().join(format!(
+            "daedalus_web_bundle_{}_{}_{}",
+            tag,
+            std::process::id(),
+            CTR.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(&p).unwrap();
+        Self(p)
+    }
+}
+impl Drop for BundleDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn write_web_bundle_assets_exports_under_16kib_valid_js_and_rejects_symlinks_and_traversal() {
+    let root = BundleDirGuard::new("assets");
+    let out_dir = root.0.join("bundle");
+
+    let rep1 = FleetTelemetry::write_web_bundle_assets(&out_dir).expect("write web bundle");
+    assert_eq!(rep1.out_dir, out_dir);
+    assert_eq!(rep1.index_html.path, out_dir.join(WEB_BUNDLE_INDEX_HTML));
+    assert_eq!(rep1.app_css.path, out_dir.join(WEB_BUNDLE_APP_CSS));
+    assert_eq!(rep1.app_js.path, out_dir.join(WEB_BUNDLE_APP_JS));
+    assert!(
+        rep1.total_bytes() < MAX_WEB_BUNDLE_BYTES,
+        "web bundle exceeded 16 KiB budget: {} bytes",
+        rep1.total_bytes()
+    );
+
+    let html = fs::read_to_string(&rep1.index_html.path).unwrap();
+    let css = fs::read_to_string(&rep1.app_css.path).unwrap();
+    let js = fs::read_to_string(&rep1.app_js.path).unwrap();
+    assert_eq!(html.len(), rep1.index_html.bytes);
+    assert_eq!(css.len(), rep1.app_css.bytes);
+    assert_eq!(js.len(), rep1.app_js.bytes);
+
+    assert!(html.contains("href=\"/assets/app.css\""));
+    assert!(html.contains("src=\"/assets/app.js\""));
+    assert!(html.contains("data-sse=\"/events\""));
+    assert!(html.contains("data-status=\"/api/status\""));
+    assert!(js.contains("new EventSource(sseEp)"));
+    assert!(js.contains("fetch(stEp)"));
+    assert!(js.contains("['AVG',l.avg"));
+    assert!(js.contains("['MAX',l.max"));
+
+    // Zero CDNs, zero min, zero innerHTML across all three files.
+    for blob in [&html, &css, &js] {
+        assert!(!blob.contains("http://"));
+        assert!(!blob.contains("https://"));
+        assert!(!blob.contains("min_us"));
+        assert!(!blob.contains("'MIN'"));
+        assert!(!blob.contains("innerHTML"));
+    }
+
+    // Syntax-check app.js with node --check when node is available on host.
+    if let Ok(status) = Command::new("node")
+        .arg("--check")
+        .arg(&rep1.app_js.path)
+        .status()
+    {
+        assert!(status.success(), "node --check failed on exported app.js");
+    }
+
+    // Byte-for-byte deterministic across repeated invocations.
+    let rep2 = FleetTelemetry::write_web_bundle_assets(&out_dir).expect("re-write web bundle");
+    assert_eq!(rep1, rep2);
+
+    // Custom endpoints are HTML-attribute escaped.
+    let custom_dir = root.0.join("custom");
+    let crep = FleetTelemetry::write_web_bundle_assets_with_endpoints(
+        &custom_dir,
+        "/ev?a=1&b=\"x\"",
+        "/st/<bad>",
+    )
+    .expect("custom endpoints");
+    let chtml = fs::read_to_string(&crep.index_html.path).unwrap();
+    assert!(chtml.contains("data-sse=\"/ev?a=1&amp;b=&quot;x&quot;\""));
+    assert!(chtml.contains("data-status=\"/st/&lt;bad&gt;\""));
+
+    // Fail-closed rejection of traversal, regular file out_dir, and symlinks.
+    assert!(matches!(
+        FleetTelemetry::write_web_bundle_assets(root.0.join("a/../escape")),
+        Err(FleetLogError::Io(_))
+    ));
+    let reg = root.0.join("plain_file");
+    fs::write(&reg, "x").unwrap();
+    assert!(matches!(
+        FleetTelemetry::write_web_bundle_assets(&reg),
+        Err(FleetLogError::Io(_))
+    ));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        let sym_dir = root.0.join("sym_dir");
+        symlink(&out_dir, &sym_dir).unwrap();
+        assert!(matches!(
+            FleetTelemetry::write_web_bundle_assets(&sym_dir),
+            Err(FleetLogError::Io(_))
+        ));
+        assert!(matches!(
+            FleetTelemetry::write_web_bundle_assets(sym_dir.join("child")),
+            Err(FleetLogError::Io(_))
+        ));
+
+        let poisoned = BundleDirGuard::new("poisoned");
+        let outside = root.0.join("outside.js");
+        fs::write(&outside, "keep").unwrap();
+        symlink(&outside, poisoned.0.join(WEB_BUNDLE_APP_JS)).unwrap();
+        assert!(matches!(
+            FleetTelemetry::write_web_bundle_assets(&poisoned.0),
+            Err(FleetLogError::Io(_))
+        ));
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "keep");
+    }
 }

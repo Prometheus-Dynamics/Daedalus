@@ -49,6 +49,8 @@ mod fleet_timeline_html;
 #[cfg(all(feature = "std", feature = "chip-params"))]
 mod fleet_web;
 #[cfg(all(feature = "std", feature = "chip-params"))]
+mod fleet_web_bundle;
+#[cfg(all(feature = "std", feature = "chip-params"))]
 pub mod param_host;
 #[cfg(all(feature = "alloc", feature = "chip-params"))]
 mod param_mark;

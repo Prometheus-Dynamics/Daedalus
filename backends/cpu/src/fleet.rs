@@ -550,6 +550,30 @@ impl FleetTelemetry {
     pub fn render_live_web_app_html(sse_endpoint: &str) -> String {
         crate::fleet_web::render_live_web_app_html(sse_endpoint)
     }
+
+    /// Exports a static `< 16 KiB` web-bundle directory (`index.html`, `app.css`, `app.js`) wired
+    /// to `/events` and `/api/status`, rejecting symlinks and path traversal.
+    pub fn write_web_bundle_assets<P: AsRef<std::path::Path>>(
+        out_dir: P,
+    ) -> Result<crate::fleet_web_bundle::WebBundleAssetsReport, crate::fleet_log::FleetLogError>
+    {
+        crate::fleet_web_bundle::write_web_bundle_assets(out_dir)
+    }
+
+    /// Exports a static `< 16 KiB` web-bundle directory (`index.html`, `app.css`, `app.js`) with
+    /// explicit SSE and JSON status endpoints, rejecting symlinks and path traversal.
+    pub fn write_web_bundle_assets_with_endpoints<P: AsRef<std::path::Path>>(
+        out_dir: P,
+        sse_endpoint: &str,
+        status_endpoint: &str,
+    ) -> Result<crate::fleet_web_bundle::WebBundleAssetsReport, crate::fleet_log::FleetLogError>
+    {
+        crate::fleet_web_bundle::write_web_bundle_assets_with_endpoints(
+            out_dir,
+            sse_endpoint,
+            status_endpoint,
+        )
+    }
 }
 
 fn fmt_tenths(value_x10: u32) -> String {

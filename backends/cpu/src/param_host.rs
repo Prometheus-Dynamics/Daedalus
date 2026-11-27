@@ -52,6 +52,10 @@ pub use crate::fleet_serial::{
 pub use crate::fleet_web::{
     DEFAULT_SSE_EVENT, DEFAULT_SSE_RETRY_MS, MAX_LIVE_WEB_APP_BYTES, render_live_web_app_html,
 };
+pub use crate::fleet_web_bundle::{
+    MAX_WEB_BUNDLE_BYTES, WEB_BUNDLE_APP_CSS, WEB_BUNDLE_APP_JS, WEB_BUNDLE_INDEX_HTML,
+    WebBundleAssetsReport, write_web_bundle_assets, write_web_bundle_assets_with_endpoints,
+};
 
 fn checked_update(
     names: &[&str],

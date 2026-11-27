@@ -182,7 +182,7 @@ impl FleetCaptureIngest {
     }
 }
 
-fn ensure_safe_output_dir(out_dir: &Path) -> Result<(), FleetLogError> {
+pub(crate) fn ensure_safe_output_dir(out_dir: &Path) -> Result<(), FleetLogError> {
     if out_dir.as_os_str().is_empty() {
         return Err(invalid_input("proof artifact output directory is empty"));
     }
@@ -229,7 +229,7 @@ fn ensure_safe_output_dir(out_dir: &Path) -> Result<(), FleetLogError> {
     Ok(())
 }
 
-fn write_checked_artifact(
+pub(crate) fn write_checked_artifact(
     out_dir: &Path,
     file_name: &str,
     bytes: &[u8],
