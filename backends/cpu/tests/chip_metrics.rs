@@ -3,13 +3,14 @@
 
 #![cfg(feature = "chip")]
 
+use core::cell::Cell;
 use core::mem::size_of;
 
 use daedalus_abi::counting::counted;
 use daedalus_cpu::chip::wire::{TAG_PIPELINE_BUDGET, TAG_STAGE_METRICS, WIRE_VERSION, WireError};
 use daedalus_cpu::chip::{
-    BudgetStatus, PipelineBudget, StageMetrics, StageStat, decode_pipeline_budget,
-    decode_stage_metrics,
+    BudgetStatus, PipelineBudget, PipelineRunner, StageClock, StageMetrics, StageStat,
+    decode_pipeline_budget, decode_stage_metrics,
 };
 
 #[test]
@@ -190,4 +191,75 @@ fn metrics_and_budget_binary_wire_round_trip_with_zero_device_alloc() {
     let mut small = [0u8; 16];
     assert_eq!(budget.encode(&mut small), Err(WireError));
     assert_eq!(budget.metrics().encode(&mut small), Err(WireError));
+}
+
+#[test]
+fn pipeline_runner_and_frame_timer_handle_u32_wraparound_with_zero_alloc() {
+    struct MockClock(Cell<u32>);
+    impl MockClock {
+        fn advance(&self, us: u32) {
+            self.0.set(self.0.get().wrapping_add(us));
+        }
+    }
+    impl StageClock for MockClock {
+        fn now_us(&self) -> u32 {
+            self.0.get()
+        }
+    }
+
+    // Start 500 us before u32::MAX so both stage 0 and the whole frame cross wraparound.
+    let clock = MockClock(Cell::new(u32::MAX - 500));
+    let mut runner = PipelineRunner::<4>::new(33_333);
+
+    let ((s1, s2), allocated) = counted(|| {
+        // Frame 1: crosses u32::MAX -> 0 inside stage 0, with 200 us inter-stage gap.
+        let mut frame = runner.begin_frame(&clock);
+        let a = frame.stage(|| {
+            clock.advance(4_000);
+            10u32
+        });
+        clock.advance(200); // inter-stage overhead captured by finish()
+        let b = frame.stage(|| {
+            clock.advance(6_000);
+            a + 5
+        });
+        let c = frame.stage(|| {
+            clock.advance(12_000);
+            b * 2
+        });
+        frame.stage(|| {
+            clock.advance(3_000);
+            assert_eq!(c, 30);
+        });
+        let s1 = frame.finish();
+
+        // Frame 2: stage 2 spikes so finish_sum detects overrun cleanly.
+        let mut frame2 = runner.begin_frame(&clock);
+        frame2.stage_at(0, || clock.advance(4_000));
+        frame2.stage_at(1, || clock.advance(5_000));
+        frame2.stage_at(2, || clock.advance(26_000));
+        frame2.stage_at(3, || clock.advance(3_000));
+        clock.advance(5_000); // ignored by finish_sum()
+        let s2 = frame2.finish_sum();
+
+        (s1, s2)
+    });
+
+    assert_eq!(allocated, 0);
+    // Wall-clock total = 4_000 + 200 + 6_000 + 12_000 + 3_000 = 25_200 us (within 33_333 us).
+    assert_eq!(s1.frame_us, 25_200);
+    assert!(!s1.is_overrun());
+    assert_eq!(s1.headroom_us(), 8_133);
+
+    // Sum-only total = 4_000 + 5_000 + 26_000 + 3_000 = 38_000 us (+4_667 us overrun).
+    assert_eq!(s2.frame_us, 38_000);
+    assert_eq!(s2.overrun_us, 4_667);
+    assert_eq!(runner.budget().frames(), 2);
+    assert_eq!(runner.budget().overruns(), 1);
+    assert_eq!(runner.budget().metrics().stage(0).unwrap().min_us, 4_000);
+    assert_eq!(runner.budget().metrics().stage(2).unwrap().max_us, 26_000);
+    assert_eq!(
+        runner.budget().metrics().bottleneck().map(|(i, _)| i),
+        Some(2)
+    );
 }

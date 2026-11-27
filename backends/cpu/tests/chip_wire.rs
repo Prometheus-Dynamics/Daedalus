@@ -438,3 +438,114 @@ fn framed_le_param_patch_and_snapshot_round_trip_atomically_with_zero_device_all
     let mut tiny = [0u8; 8];
     assert_eq!(device.encode_snapshot_frame(&mut tiny), Err(WireError));
 }
+
+#[cfg(feature = "std")]
+#[test]
+fn decode_chip_frame_multiplexes_all_four_wire_tags() {
+    use daedalus_cpu::chip::PipelineBudget;
+    use daedalus_cpu::param_host::{
+        ChipWireFrame, NamedChipWireFrame, decode_chip_frame, decode_chip_frame_named,
+        encode_patch_frame,
+    };
+
+    const NAMES: [&str; 2] = ["cv.mode", "cv.threshold"];
+    const SPECS: [ParamSpec; 2] = [
+        ParamSpec {
+            kind: ScalarKind::U8,
+            min: Scalar::U8(0),
+            max: Scalar::U8(3),
+        },
+        ParamSpec::full(ScalarKind::U8),
+    ];
+
+    let mut budget = PipelineBudget::<2>::new(33_333);
+    budget.record_frame(&[4_000, 12_000]);
+    let mut m_buf = [0u8; daedalus_cpu::chip::StageMetrics::<2>::WIRE_LEN];
+    let mut b_buf = [0u8; PipelineBudget::<2>::WIRE_LEN];
+    let m_len = budget.metrics().encode(&mut m_buf).unwrap();
+    let b_len = budget.encode(&mut b_buf).unwrap();
+
+    let table = ParamTable::new(&SPECS, [Scalar::U8(2), Scalar::U8(180)]);
+    let mut s_buf = [0u8; ParamTable::<2>::WIRE_FRAME_MAX_LEN];
+    let s_len = table.encode_snapshot_frame(&mut s_buf).unwrap();
+
+    let patch = encode_patch_frame(&NAMES, &SPECS, &[("cv.mode", Scalar::U8(1))]).unwrap();
+
+    // Tag 0x01: StageMetrics
+    match decode_chip_frame(&m_buf[..m_len]).unwrap() {
+        ChipWireFrame::StageMetrics(rep) => assert_eq!(rep.stages.len(), 2),
+        other => panic!("expected StageMetrics, got {other:?}"),
+    }
+    // Tag 0x02: PipelineBudget
+    match decode_chip_frame(&b_buf[..b_len]).unwrap() {
+        ChipWireFrame::PipelineBudget(rep) => {
+            assert_eq!(rep.target_us, 33_333);
+            assert_eq!(rep.frame.last_us, 16_000);
+        }
+        other => panic!("expected PipelineBudget, got {other:?}"),
+    }
+    // Tag 0x03: ParamSnapshot
+    match decode_chip_frame(&s_buf[..s_len]).unwrap() {
+        ChipWireFrame::ParamSnapshot(entries) => {
+            assert_eq!(
+                entries,
+                vec![
+                    ParamUpdate {
+                        id: 0,
+                        value: Scalar::U8(2),
+                    },
+                    ParamUpdate {
+                        id: 1,
+                        value: Scalar::U8(180),
+                    },
+                ]
+            );
+        }
+        other => panic!("expected ParamSnapshot, got {other:?}"),
+    }
+    // Tag 0x04: ParamPatch
+    match decode_chip_frame(&patch).unwrap() {
+        ChipWireFrame::ParamPatch(entries) => {
+            assert_eq!(
+                entries,
+                vec![ParamUpdate {
+                    id: 0,
+                    value: Scalar::U8(1),
+                }]
+            );
+        }
+        other => panic!("expected ParamPatch, got {other:?}"),
+    }
+
+    // Named multiplexer resolves param ids for tags 0x03 and 0x04 too.
+    assert_eq!(
+        decode_chip_frame_named(&NAMES, &s_buf[..s_len]).unwrap(),
+        NamedChipWireFrame::ParamSnapshot(vec![
+            ("cv.mode", Scalar::U8(2)),
+            ("cv.threshold", Scalar::U8(180)),
+        ])
+    );
+    assert_eq!(
+        decode_chip_frame_named(&NAMES, &patch).unwrap(),
+        NamedChipWireFrame::ParamPatch(vec![("cv.mode", Scalar::U8(1))])
+    );
+    assert!(matches!(
+        decode_chip_frame_named(&NAMES, &m_buf[..m_len]).unwrap(),
+        NamedChipWireFrame::StageMetrics(_)
+    ));
+    assert!(matches!(
+        decode_chip_frame_named(&NAMES, &b_buf[..b_len]).unwrap(),
+        NamedChipWireFrame::PipelineBudget(_)
+    ));
+
+    // Empty and unknown-tag frames fail cleanly.
+    assert_eq!(decode_chip_frame(&[]), Err(ParamError::Malformed));
+    assert_eq!(
+        decode_chip_frame(&[0x7f, 1, 0, 0]),
+        Err(ParamError::Malformed)
+    );
+    assert_eq!(
+        decode_chip_frame_named(&NAMES, &[0x00]),
+        Err(ParamError::Malformed)
+    );
+}

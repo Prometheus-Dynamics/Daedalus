@@ -4,7 +4,10 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::chip::wire::{Reader, WIRE_VERSION};
+use crate::chip::wire::{
+    Reader, TAG_PARAM_PATCH, TAG_PARAM_SNAPSHOT, TAG_PIPELINE_BUDGET, TAG_STAGE_METRICS,
+    WIRE_VERSION,
+};
 use crate::chip::{
     PARAM_ENTRY_MAX_LEN, PARAM_FRAME_HEADER_LEN, ParamError, ParamFrameKind, ParamSpec,
     ParamUpdate, Scalar, encode_param_frame,
@@ -152,4 +155,74 @@ pub fn decode_param_frame<'a>(
         entries.push((name, update.value));
     }
     Ok(ParamFrame { kind, entries })
+}
+
+/// Any versioned chip binary wire frame (`0x01..=0x04`), decoded without needing a name table.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ChipWireFrame {
+    /// Tag `0x01`: per-stage integer microsecond timing report.
+    StageMetrics(StageMetricsReport),
+    /// Tag `0x02`: per-stage timing plus frame-budget overrun report.
+    PipelineBudget(PipelineBudgetReport),
+    /// Tag `0x03`: complete parameter snapshot (`(id, Scalar)` entries).
+    ParamSnapshot(Vec<ParamUpdate>),
+    /// Tag `0x04`: parameter patch (`(id, Scalar)` entries).
+    ParamPatch(Vec<ParamUpdate>),
+}
+
+/// Any versioned chip binary wire frame (`0x01..=0x04`), with parameter ids resolved to names.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NamedChipWireFrame<'a> {
+    /// Tag `0x01`: per-stage integer microsecond timing report.
+    StageMetrics(StageMetricsReport),
+    /// Tag `0x02`: per-stage timing plus frame-budget overrun report.
+    PipelineBudget(PipelineBudgetReport),
+    /// Tag `0x03`: complete named parameter snapshot.
+    ParamSnapshot(Vec<(&'a str, Scalar)>),
+    /// Tag `0x04`: named parameter patch.
+    ParamPatch(Vec<(&'a str, Scalar)>),
+}
+
+/// Dispatches any versioned chip binary wire frame (`0x01..=0x04`) by its leading tag byte.
+pub fn decode_chip_frame(frame: &[u8]) -> Result<ChipWireFrame, ParamError> {
+    match frame.first().copied() {
+        Some(TAG_STAGE_METRICS) => Ok(ChipWireFrame::StageMetrics(decode_stage_metrics(frame)?)),
+        Some(TAG_PIPELINE_BUDGET) => Ok(ChipWireFrame::PipelineBudget(decode_pipeline_budget(
+            frame,
+        )?)),
+        Some(TAG_PARAM_SNAPSHOT) => {
+            let (_, entries) = decode_param_frame_raw(frame)?;
+            Ok(ChipWireFrame::ParamSnapshot(entries))
+        }
+        Some(TAG_PARAM_PATCH) => {
+            let (_, entries) = decode_param_frame_raw(frame)?;
+            Ok(ChipWireFrame::ParamPatch(entries))
+        }
+        _ => Err(ParamError::Malformed),
+    }
+}
+
+/// Dispatches any versioned chip binary wire frame (`0x01..=0x04`), resolving parameter ids against
+/// `names`.
+pub fn decode_chip_frame_named<'a>(
+    names: &'a [&str],
+    frame: &[u8],
+) -> Result<NamedChipWireFrame<'a>, ParamError> {
+    match frame.first().copied() {
+        Some(TAG_STAGE_METRICS) => Ok(NamedChipWireFrame::StageMetrics(decode_stage_metrics(
+            frame,
+        )?)),
+        Some(TAG_PIPELINE_BUDGET) => Ok(NamedChipWireFrame::PipelineBudget(
+            decode_pipeline_budget(frame)?,
+        )),
+        Some(TAG_PARAM_SNAPSHOT) => {
+            let decoded = decode_param_frame(names, frame)?;
+            Ok(NamedChipWireFrame::ParamSnapshot(decoded.entries))
+        }
+        Some(TAG_PARAM_PATCH) => {
+            let decoded = decode_param_frame(names, frame)?;
+            Ok(NamedChipWireFrame::ParamPatch(decoded.entries))
+        }
+        _ => Err(ParamError::Malformed),
+    }
 }

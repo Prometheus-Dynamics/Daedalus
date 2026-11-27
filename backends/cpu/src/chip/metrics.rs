@@ -458,6 +458,107 @@ impl<const N: usize> PipelineBudget<N> {
     }
 }
 
+/// Monotonic wrapping 32-bit microsecond clock for timing bare-metal pipeline stages.
+///
+/// Elapsed durations are computed with `now.wrapping_sub(start)`, so 32-bit timer wraparound
+/// (~71.5 minutes) is handled cleanly without 64-bit arithmetic.
+pub trait StageClock {
+    /// Current monotonic timestamp in microseconds (may wrap at `u32::MAX`).
+    fn now_us(&self) -> u32;
+}
+
+/// Owns a [`PipelineBudget<N>`] and drives timed `N`-stage frames against any [`StageClock`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PipelineRunner<const N: usize> {
+    budget: PipelineBudget<N>,
+}
+
+impl<const N: usize> PipelineRunner<N> {
+    /// Creates a runner for `target_us` microseconds per frame (`const fn` for `static` storage).
+    pub const fn new(target_us: u32) -> Self {
+        Self {
+            budget: PipelineBudget::new(target_us),
+        }
+    }
+
+    /// Creates a runner with a custom EMA shift (`0..=15`).
+    pub const fn with_ema_shift(target_us: u32, ema_shift: u8) -> Self {
+        Self {
+            budget: PipelineBudget::with_ema_shift(target_us, ema_shift),
+        }
+    }
+
+    pub const fn budget(&self) -> &PipelineBudget<N> {
+        &self.budget
+    }
+
+    pub fn budget_mut(&mut self) -> &mut PipelineBudget<N> {
+        &mut self.budget
+    }
+
+    pub fn reset(&mut self) {
+        self.budget.reset();
+    }
+
+    /// Starts timing one frame against `clock`.
+    #[inline]
+    pub fn begin_frame<'a, C: StageClock>(&'a mut self, clock: &'a C) -> FrameTimer<'a, C, N> {
+        FrameTimer {
+            budget: &mut self.budget,
+            clock,
+            frame_start_us: clock.now_us(),
+            next_stage: 0,
+        }
+    }
+}
+
+/// Scoped per-frame timer returned by [`PipelineRunner::begin_frame`].
+///
+/// Times sequential stages via [`Self::stage`] (or explicit indices via [`Self::stage_at`]) using
+/// wrapping `u32` subtraction, then records the total frame duration on [`Self::finish`].
+pub struct FrameTimer<'a, C: StageClock, const N: usize> {
+    budget: &'a mut PipelineBudget<N>,
+    clock: &'a C,
+    frame_start_us: u32,
+    next_stage: usize,
+}
+
+impl<C: StageClock, const N: usize> FrameTimer<'_, C, N> {
+    /// Runs `f`, records its wrapping elapsed microseconds into the next sequential stage, and
+    /// returns `f`'s output.
+    #[inline]
+    pub fn stage<R>(&mut self, f: impl FnOnce() -> R) -> R {
+        let idx = self.next_stage;
+        self.next_stage = idx.saturating_add(1);
+        self.stage_at(idx, f)
+    }
+
+    /// Runs `f`, records its wrapping elapsed microseconds into stage `stage`, and returns `f`'s
+    /// output.
+    #[inline]
+    pub fn stage_at<R>(&mut self, stage: usize, f: impl FnOnce() -> R) -> R {
+        let start = self.clock.now_us();
+        let out = f();
+        let elapsed = self.clock.now_us().wrapping_sub(start);
+        self.budget.record_stage(stage, elapsed);
+        out
+    }
+
+    /// Closes the frame using total wall-clock elapsed microseconds since `begin_frame`
+    /// (wrapping-safe, capturing any inter-stage overhead).
+    #[inline]
+    pub fn finish(self) -> BudgetStatus {
+        let total_us = self.clock.now_us().wrapping_sub(self.frame_start_us);
+        self.budget.finish_frame_with(total_us)
+    }
+
+    /// Closes the frame using only the sum of recorded stage durations.
+    #[inline]
+    pub fn finish_sum(self) -> BudgetStatus {
+        self.budget.finish_frame()
+    }
+}
+
 /// Host-side dynamically sized decode of a [`StageMetrics`] wire report.
 #[cfg(feature = "alloc")]
 #[derive(Clone, Debug, PartialEq, Eq)]

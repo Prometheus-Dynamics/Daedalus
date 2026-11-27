@@ -17,7 +17,10 @@ pub use crate::scalar_kind::ScalarKind;
 pub use clock::Clock;
 pub use daedalus_runner::{FixedQueue as Queue, Overflow, QueueFull};
 pub use errors::ChipError;
-pub use metrics::{BudgetStatus, PipelineBudget, STAGE_STAT_WIRE_LEN, StageMetrics, StageStat};
+pub use metrics::{
+    BudgetStatus, FrameTimer, PipelineBudget, PipelineRunner, STAGE_STAT_WIRE_LEN, StageClock,
+    StageMetrics, StageStat,
+};
 #[cfg(feature = "alloc")]
 pub use metrics::{
     PipelineBudgetReport, StageMetricsReport, decode_pipeline_budget, decode_stage_metrics,
