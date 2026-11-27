@@ -1,0 +1,181 @@
+//! Tests for real-time web UI JSON (`FleetTelemetry::to_web_status_json`) and Server-Sent Events
+//! (`FleetTelemetry::to_sse_frame` / `to_sse_frame_named`).
+
+use daedalus_cpu::chip::{
+    DeviceStats, FlowMetrics, PoseMetrics, StageId, StageTimeline, StreamInfo, SystemMetrics,
+};
+use daedalus_cpu::param_host::{
+    AlertThresholds, ChipWireFrame, DEFAULT_SSE_EVENT, DEFAULT_SSE_RETRY_MS, FleetTelemetry,
+};
+
+#[test]
+fn fleet_to_web_status_json_and_sse_frame_include_live_metrics_pose_stages_flow_and_alert_badges() {
+    let mut fleet = FleetTelemetry::new();
+
+    // Board 1: healthy online board with full stats, system, stream, stage timeline, pose, flow.
+    let stats_a = DeviceStats {
+        fps_x10: 600,
+        avg_us: 14_100,
+        p50_us: 13_900,
+        p90_us: 15_000,
+        p99_us: 15_600,
+        max_us: 16_000,
+        heap_used_bytes: 180 * 1024,
+        heap_free_bytes: 332 * 1024,
+        uptime_s: 120,
+        frame_count: 7_200,
+        drop_count: 0,
+        temp_c_x10: 415,
+        cpu_mhz: 360,
+        active_cores: 2,
+    };
+    let sys_a = SystemMetrics {
+        core_permille: [450, 400, 0, 0],
+        core_count: 2,
+        sram_used_kb: 180,
+        sram_total_kb: 512,
+        psram_used_kb: 1024,
+        psram_total_kb: 8192,
+        chip_temp_c_x10: 415,
+        sensor_temp_c_x10: DeviceStats::TEMP_NA,
+    };
+    let stream_a = StreamInfo {
+        width: 640,
+        height: 480,
+        fourcc: *b"RGB5",
+        detected_count: 2,
+        ..StreamInfo::EMPTY
+    };
+    let stages_a = StageTimeline::EMPTY
+        .with_stage(StageId::Csi, 1_200)
+        .with_stage(StageId::Isp, 2_400)
+        .with_stage(StageId::Detect, 8_600)
+        .with_stage(StageId::Overlay, 800);
+    let pose_a = PoseMetrics {
+        tag_id: 7,
+        tag_count: 2,
+        flags: PoseMetrics::FLAG_LOCKED | PoseMetrics::FLAG_MULTI_TAG,
+        tx_mm: -120,
+        ty_mm: 45,
+        tz_mm: 1_420,
+        roll_cdeg: -250,
+        pitch_cdeg: 510,
+        yaw_cdeg: 17_950,
+        reproj_err_x100: 18,
+        solve_us: 850,
+    };
+    let flow_a = FlowMetrics {
+        corners_found: 96,
+        tracks_ok: 80,
+        inliers: 76,
+        blobs_found: 2,
+        ego_dx_q4: -16,
+        ego_dy_q4: 8,
+        mad_q4: 6,
+        detect_us: 400,
+        track_us: 600,
+        flags: FlowMetrics::FLAG_FLOW_VALID | FlowMetrics::FLAG_RANSAC_OK,
+    };
+
+    fleet.ingest("cam-a", 5_000, ChipWireFrame::DeviceStats(stats_a));
+    fleet.ingest("cam-a", 5_000, ChipWireFrame::SystemMetrics(sys_a));
+    fleet.ingest("cam-a", 5_000, ChipWireFrame::StreamInfo(stream_a));
+    fleet.ingest("cam-a", 5_000, ChipWireFrame::StageTimeline(stages_a));
+    fleet.ingest("cam-a", 5_000, ChipWireFrame::PoseMetrics(pose_a));
+    fleet.ingest("cam-a", 5_000, ChipWireFrame::FlowMetrics(flow_a));
+
+    // Board 2: hot & slow board triggering CRIT + WARN alert badges, with special chars in ID.
+    let stats_b = DeviceStats {
+        fps_x10: 150,
+        avg_us: 62_000,
+        p50_us: 60_000,
+        p90_us: 70_000,
+        p99_us: 85_000,
+        max_us: 92_000,
+        heap_used_bytes: 210 * 1024,
+        heap_free_bytes: 100 * 1024,
+        uptime_s: 30,
+        frame_count: 450,
+        drop_count: 10,
+        temp_c_x10: 845,
+        cpu_mhz: 240,
+        active_cores: 1,
+    };
+    fleet.ingest("cam-\"b\"\n", 4_900, ChipWireFrame::DeviceStats(stats_b));
+
+    let thresholds = AlertThresholds {
+        warn_chip_temp_c_x10: Some(700),
+        max_chip_temp_c_x10: Some(800),
+        warn_min_fps_x10: Some(300),
+        min_fps_x10: Some(200),
+        warn_p99_us: Some(40_000),
+        max_p99_us: Some(80_000),
+        ..AlertThresholds::default()
+    };
+
+    // 1. Compact single-line web status JSON.
+    let json = fleet.to_web_status_json(5_100, 2_000, Some(&thresholds));
+    assert!(!json.contains('\n'), "web JSON must be single-line for SSE");
+    assert!(!json.contains('\r'));
+    assert!(json.contains("\"schema_version\":1,\"now_ms\":5100,\"stale_after_ms\":2000"));
+    assert!(json.contains(
+        "\"summary\":{\"total\":2,\"online\":2,\"stale\":0,\"healthy\":1,\"warn\":0,\"crit\":1}"
+    ));
+
+    // Strictly AVG/P50/P90/P99/MAX, never min.
+    assert!(json.contains(
+        "\"latency_us\":{\"avg\":14100,\"p50\":13900,\"p90\":15000,\"p99\":15600,\"max\":16000}"
+    ));
+    assert!(!json.contains("min_us"));
+    assert!(!json.contains("\"min\""));
+
+    // Live board-a sections.
+    assert!(json.contains("\"fps\":60.0"));
+    assert!(json.contains("\"cpu_pct\":42.5"));
+    assert!(json.contains("\"temp_c\":41.5"));
+    assert!(json.contains("\"sram_kb\":{\"used\":180,\"total\":512}"));
+    assert!(json.contains("\"psram_kb\":{\"used\":1024,\"total\":8192}"));
+    assert!(json.contains("\"stream\":{\"width\":640,\"height\":480,\"fourcc\":\"RGB5\"}"));
+    assert!(
+        json.contains("\"stages\":{\"total_us\":13000,\"items\":[{\"name\":\"csi\",\"us\":1200")
+    );
+    assert!(json.contains(
+        "\"pose\":{\"tag_id\":7,\"tag_count\":2,\"status\":\"MULTI\",\"locked\":true,\"tx_mm\":-120"
+    ));
+    assert!(json.contains("\"flow\":{\"corners\":96,\"tracks_ok\":80,\"inliers\":76,\"blobs\":2"));
+
+    // Board-b JSON escaping & alert badges.
+    assert!(json.contains("\"id\":\"cam-\\\"b\\\"\\n\""));
+    assert!(json.contains("\"level\":\"CRIT\""));
+    assert!(json.contains("\"rule\":\"chip_temp\""));
+    assert!(json.contains("\"rule\":\"min_fps\""));
+    assert!(json.contains("\"rule\":\"max_p99\""));
+
+    // 2. Default SSE frame formatting (RFC 8895 / WHATWG).
+    let sse = fleet.to_sse_frame(42, 5_100, 2_000, Some(&thresholds));
+    assert!(sse.ends_with("\n\n"));
+    let lines: Vec<&str> = sse.strip_suffix("\n\n").unwrap().split('\n').collect();
+    assert_eq!(lines.len(), 4);
+    assert_eq!(lines[0], "id: 42");
+    assert_eq!(lines[1], format!("event: {DEFAULT_SSE_EVENT}"));
+    assert_eq!(lines[2], format!("retry: {DEFAULT_SSE_RETRY_MS}"));
+    assert_eq!(lines[3], format!("data: {json}"));
+
+    // 3. Custom SSE frame sanitizes CR/LF event injection & handles None thresholds (stale=CRIT).
+    let sse_custom =
+        fleet.to_sse_frame_named("live\r\nInjected: bad", 99, None, 10_000, 2_000, None);
+    assert!(sse_custom.ends_with("\n\n"));
+    let clines: Vec<&str> = sse_custom
+        .strip_suffix("\n\n")
+        .unwrap()
+        .split('\n')
+        .collect();
+    assert_eq!(clines.len(), 3); // no retry line
+    assert_eq!(clines[0], "id: 99");
+    assert_eq!(clines[1], "event: liveInjected: bad");
+    assert!(clines[2].starts_with("data: {"));
+    assert!(clines[2].contains("\"rule\":\"stale_device\""));
+    assert!(clines[2].contains(
+        "\"summary\":{\"total\":2,\"online\":0,\"stale\":2,\"healthy\":0,\"warn\":0,\"crit\":2}"
+    ));
+}

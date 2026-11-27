@@ -485,6 +485,52 @@ impl FleetTelemetry {
     pub fn to_json(&self, now_ms: u64, stale_after_ms: u64) -> String {
         crate::fleet_json::fleet_to_json(self, now_ms, stale_after_ms)
     }
+
+    /// Serializes a compact single-line live web-UI status JSON payload (FPS,
+    /// `AVG / P50 / P90 / P99 / MAX` latency strictly omitting `min`, CPU%, temp, SRAM/PSRAM,
+    /// stage breakdown, 6-DOF pose, optical flow, and alert badges).
+    pub fn to_web_status_json(
+        &self,
+        now_ms: u64,
+        stale_after_ms: u64,
+        thresholds: Option<&AlertThresholds>,
+    ) -> String {
+        crate::fleet_web::to_web_status_json(self, now_ms, stale_after_ms, thresholds)
+    }
+
+    /// Serializes a Server-Sent Events (SSE) frame (`id:`, `event: fleet_status`, `retry: 1000`,
+    /// `data: <web status JSON>\n\n`) ready to stream directly to web dashboards.
+    pub fn to_sse_frame(
+        &self,
+        event_id: u64,
+        now_ms: u64,
+        stale_after_ms: u64,
+        thresholds: Option<&AlertThresholds>,
+    ) -> String {
+        crate::fleet_web::to_sse_frame(self, event_id, now_ms, stale_after_ms, thresholds)
+    }
+
+    /// Serializes an SSE frame with a custom event name (CR/LF-sanitized) and optional `retry:`
+    /// interval in milliseconds.
+    pub fn to_sse_frame_named(
+        &self,
+        event: &str,
+        event_id: u64,
+        retry_ms: Option<u32>,
+        now_ms: u64,
+        stale_after_ms: u64,
+        thresholds: Option<&AlertThresholds>,
+    ) -> String {
+        crate::fleet_web::to_sse_frame_named(
+            self,
+            event,
+            event_id,
+            retry_ms,
+            now_ms,
+            stale_after_ms,
+            thresholds,
+        )
+    }
 }
 
 fn fmt_tenths(value_x10: u32) -> String {

@@ -126,6 +126,9 @@ mod chip_triple_slot;
 #[cfg(feature = "chip")]
 #[path = "chip_vision.rs"]
 mod chip_vision;
+#[cfg(all(feature = "std", feature = "chip-params"))]
+#[path = "chip_web_sse.rs"]
+mod chip_web_sse;
 #[cfg(feature = "chip-params")]
 #[path = "chip_wire.rs"]
 mod chip_wire;

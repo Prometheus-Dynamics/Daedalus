@@ -403,7 +403,7 @@ impl FleetAlertEvaluator {
         self.evaluate_log_entries(&entries, now_ms)
     }
 
-    fn evaluate_device(&self, rec: &DeviceRecord, now_ms: u64) -> DeviceHealth {
+    pub(crate) fn evaluate_device(&self, rec: &DeviceRecord, now_ms: u64) -> DeviceHealth {
         let mut violations = Vec::new();
         let t = &self.thresholds;
 
