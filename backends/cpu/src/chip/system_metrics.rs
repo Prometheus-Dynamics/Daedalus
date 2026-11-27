@@ -1,8 +1,9 @@
 //! Per-core zero-float CPU utilization tracking ([`CoreLoadTracker`]) and fixed-width system
 //! telemetry ([`SystemMetrics`], wire tag `0x07`) for bare-metal multi-core MCU dashboards.
 
-use super::stats::CpuLoadMeter;
+use super::stats::{CpuLoadMeter, DeviceStats};
 use super::str_buf::StrBuf;
+use super::wire::{Reader, SliceWriter, TAG_SYSTEM_METRICS, WIRE_VERSION, WireError, Write};
 
 /// Zero-alloc, zero-float per-core CPU utilization tracker wrapping `[CpuLoadMeter; CORES]`
 /// (`12 * CORES` bytes RAM; `const fn` constructible for `static` storage).
@@ -164,5 +165,222 @@ impl<const CORES: usize> CoreLoadTracker<CORES> {
         for meter in &mut self.cores {
             meter.reset();
         }
+    }
+}
+
+/// Fixed-width zero-float system telemetry snapshot (`32` bytes little-endian, tag `0x07`,
+/// `WIRE_VERSION = 1`) reporting per-core CPU load, SRAM/PSRAM memory usage, and chip/sensor
+/// temperatures alongside (without modifying) tag `0x05` [`DeviceStats`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct SystemMetrics {
+    /// Number of valid entries in [`Self::core_permille`] (`0..=4`).
+    pub core_count: u8,
+    /// Per-core smoothed CPU utilization in permille (`0..=1000`; `784` = `78.4%`).
+    pub core_permille: [u16; 4],
+    /// Used internal SRAM in KiB.
+    pub sram_used_kb: u32,
+    /// Total internal SRAM in KiB (`0` when unknown).
+    pub sram_total_kb: u32,
+    /// Used external PSRAM in KiB (`0` on chips without PSRAM).
+    pub psram_used_kb: u32,
+    /// Total external PSRAM in KiB (`0` on chips without PSRAM).
+    pub psram_total_kb: u32,
+    /// MCU die temperature in tenths of degrees Celsius ([`Self::TEMP_NA`] = unavailable).
+    pub chip_temp_c_x10: i16,
+    /// External/imaging sensor temperature in tenths of degrees Celsius ([`Self::TEMP_NA`] = N/A).
+    pub sensor_temp_c_x10: i16,
+}
+
+impl Default for SystemMetrics {
+    fn default() -> Self {
+        Self::EMPTY
+    }
+}
+
+impl SystemMetrics {
+    /// Sentinel value for temperature fields when no sensor reading is available.
+    pub const TEMP_NA: i16 = DeviceStats::TEMP_NA;
+    /// Maximum number of cores encoded in one [`SystemMetrics`] frame.
+    pub const MAX_CORES: usize = 4;
+    /// Exact deterministic little-endian wire size in bytes (`4`-byte header + `28`-byte body).
+    pub const WIRE_LEN: usize = 32;
+
+    /// Zeroed metrics with both temperatures set to [`Self::TEMP_NA`].
+    pub const EMPTY: Self = Self {
+        core_count: 0,
+        core_permille: [0; 4],
+        sram_used_kb: 0,
+        sram_total_kb: 0,
+        psram_used_kb: 0,
+        psram_total_kb: 0,
+        chip_temp_c_x10: Self::TEMP_NA,
+        sensor_temp_c_x10: Self::TEMP_NA,
+    };
+
+    /// Populates `core_count` and `core_permille` directly from a [`CoreLoadTracker`].
+    pub const fn from_core_tracker<const CORES: usize>(tracker: &CoreLoadTracker<CORES>) -> Self {
+        let (core_count, core_permille) = tracker.to_core_array4();
+        Self {
+            core_count,
+            core_permille,
+            ..Self::EMPTY
+        }
+    }
+
+    #[inline]
+    pub const fn chip_temp_c_x10(&self) -> Option<i16> {
+        if self.chip_temp_c_x10 == Self::TEMP_NA {
+            None
+        } else {
+            Some(self.chip_temp_c_x10)
+        }
+    }
+
+    #[inline]
+    pub const fn sensor_temp_c_x10(&self) -> Option<i16> {
+        if self.sensor_temp_c_x10 == Self::TEMP_NA {
+            None
+        } else {
+            Some(self.sensor_temp_c_x10)
+        }
+    }
+
+    /// Rounded mean utilization across `0..core_count` in permille (`0..=1000`), or `None` when
+    /// `core_count == 0`.
+    #[inline]
+    pub const fn aggregate_cpu_permille(&self) -> Option<u16> {
+        let n = if self.core_count as usize > Self::MAX_CORES {
+            Self::MAX_CORES
+        } else {
+            self.core_count as usize
+        };
+        if n == 0 {
+            return None;
+        }
+        let mut sum = 0u32;
+        let mut i = 0;
+        while i < n {
+            sum += self.core_permille[i] as u32;
+            i += 1;
+        }
+        let count = n as u32;
+        Some(((sum + (count >> 1)) / count) as u16)
+    }
+
+    /// Encodes a deterministic 32-byte little-endian `SystemMetrics` frame (`tag = 0x07`) into
+    /// `buf`. Rejects `core_count > 4` or undersized buffers with [`WireError`].
+    pub fn encode(&self, buf: &mut [u8]) -> Result<usize, WireError> {
+        if usize::from(self.core_count) > Self::MAX_CORES {
+            return Err(WireError);
+        }
+        let mut out = SliceWriter::new(buf);
+        out.put(&[TAG_SYSTEM_METRICS, WIRE_VERSION, self.core_count, 0]);
+        for &permille in &self.core_permille {
+            out.u16_le(permille);
+        }
+        out.u32_le(self.sram_used_kb);
+        out.u32_le(self.sram_total_kb);
+        out.u32_le(self.psram_used_kb);
+        out.u32_le(self.psram_total_kb);
+        out.i16_le(self.chip_temp_c_x10);
+        out.i16_le(self.sensor_temp_c_x10);
+        out.finish()
+    }
+
+    /// Decodes a deterministic 32-byte little-endian `SystemMetrics` frame (`tag = 0x07`).
+    pub fn decode(frame: &[u8]) -> Result<Self, WireError> {
+        let mut reader = Reader::new(frame);
+        let tag = reader.u8()?;
+        let version = reader.u8()?;
+        let core_count = reader.u8()?;
+        let reserved = reader.u8()?;
+        if tag != TAG_SYSTEM_METRICS
+            || version != WIRE_VERSION
+            || usize::from(core_count) > Self::MAX_CORES
+            || reserved != 0
+        {
+            return Err(WireError);
+        }
+        let core_permille = [
+            reader.u16_le()?,
+            reader.u16_le()?,
+            reader.u16_le()?,
+            reader.u16_le()?,
+        ];
+        let metrics = Self {
+            core_count,
+            core_permille,
+            sram_used_kb: reader.u32_le()?,
+            sram_total_kb: reader.u32_le()?,
+            psram_used_kb: reader.u32_le()?,
+            psram_total_kb: reader.u32_le()?,
+            chip_temp_c_x10: reader.i16_le()?,
+            sensor_temp_c_x10: reader.i16_le()?,
+        };
+        reader.finish()?;
+        Ok(metrics)
+    }
+
+    /// Formats a compact zero-`core::fmt`, zero-float system summary into `out`, e.g.
+    /// `"C0:78.4% C1:42.1% SRAM:128/512K PSRAM:1024/8192K 41.5C S:38.2C"`.
+    pub fn format_hud<const N: usize>(&self, out: &mut StrBuf<N>) -> bool {
+        let mut ok = true;
+        let mut need_space = false;
+        let count = usize::from(self.core_count).min(Self::MAX_CORES);
+        for (idx, &pm) in self.core_permille[..count].iter().enumerate() {
+            if need_space {
+                ok &= out.push_byte(b' ');
+            }
+            ok &= out.push_byte(b'C');
+            ok &= out.push_u32(idx as u32);
+            ok &= out.push_byte(b':');
+            ok &= out.push_tenths(u32::from(pm));
+            ok &= out.push_byte(b'%');
+            need_space = true;
+        }
+        if self.sram_total_kb > 0 || self.sram_used_kb > 0 {
+            if need_space {
+                ok &= out.push_byte(b' ');
+            }
+            ok &= out.push_str("SRAM:");
+            ok &= out.push_u32(self.sram_used_kb);
+            if self.sram_total_kb > 0 {
+                ok &= out.push_byte(b'/');
+                ok &= out.push_u32(self.sram_total_kb);
+            }
+            ok &= out.push_byte(b'K');
+            need_space = true;
+        }
+        if self.psram_total_kb > 0 || self.psram_used_kb > 0 {
+            if need_space {
+                ok &= out.push_byte(b' ');
+            }
+            ok &= out.push_str("PSRAM:");
+            ok &= out.push_u32(self.psram_used_kb);
+            if self.psram_total_kb > 0 {
+                ok &= out.push_byte(b'/');
+                ok &= out.push_u32(self.psram_total_kb);
+            }
+            ok &= out.push_byte(b'K');
+            need_space = true;
+        }
+        if let Some(temp) = self.chip_temp_c_x10() {
+            if need_space {
+                ok &= out.push_byte(b' ');
+            }
+            ok &= out.push_signed_tenths(i32::from(temp));
+            ok &= out.push_byte(b'C');
+            need_space = true;
+        }
+        if let Some(temp) = self.sensor_temp_c_x10() {
+            if need_space {
+                ok &= out.push_byte(b' ');
+            }
+            ok &= out.push_str("S:");
+            ok &= out.push_signed_tenths(i32::from(temp));
+            ok &= out.push_byte(b'C');
+        }
+        ok
     }
 }

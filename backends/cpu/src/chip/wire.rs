@@ -22,6 +22,8 @@ pub const TAG_PARAM_PATCH: u8 = 0x04;
 pub const TAG_DEVICE_STATS: u8 = 0x05;
 /// Frame tag for [`super::FaultLog`] diagnostic fault-event drains.
 pub const TAG_FAULT_LOG: u8 = 0x06;
+/// Frame tag for [`super::SystemMetrics`] per-core CPU, memory, and temperature telemetry.
+pub const TAG_SYSTEM_METRICS: u8 = 0x07;
 
 /// Malformed or truncated input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

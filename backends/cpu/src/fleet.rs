@@ -1,5 +1,5 @@
 //! Host-side multi-device telemetry aggregator ([`FleetTelemetry`]) consuming decoded
-//! [`ChipWireFrame`] reports (`0x01..=0x06`) keyed by `device_id`.
+//! [`ChipWireFrame`] reports (`0x01..=0x07`) keyed by `device_id`.
 
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -9,7 +9,7 @@ use core::fmt::Write as _;
 
 use crate::chip::{
     DeviceStats, FaultEvent, ParamError, PipelineBudgetReport, Scalar, StageMetricsReport,
-    StageStat, ratio_to_permille,
+    StageStat, SystemMetrics, ratio_to_permille,
 };
 use crate::param_host::{ChipWireFrame, decode_chip_frame};
 
@@ -20,6 +20,7 @@ pub struct DeviceRecord {
     pub last_seen_ms: u64,
     pub frames_received: u64,
     pub device_stats: Option<DeviceStats>,
+    pub system_metrics: Option<SystemMetrics>,
     pub budget: Option<PipelineBudgetReport>,
     pub stage_metrics: Option<StageMetricsReport>,
     pub params: BTreeMap<u16, Scalar>,
@@ -35,6 +36,7 @@ impl DeviceRecord {
             last_seen_ms: now_ms,
             frames_received: 0,
             device_stats: None,
+            system_metrics: None,
             budget: None,
             stage_metrics: None,
             params: BTreeMap::new(),
@@ -54,9 +56,13 @@ impl DeviceRecord {
         now_ms.saturating_sub(self.last_seen_ms)
     }
 
-    /// Smoothed CPU load in permille (`0..=1000`, e.g. `642` = `64.2%`) derived from the latest
-    /// `0x02` [`PipelineBudgetReport`] (`frame.ema_us / target_us`), or `None` when unavailable.
+    /// Smoothed CPU load in permille (`0..=1000`, e.g. `642` = `64.2%`): prefers aggregate
+    /// per-core utilization from tag `0x07` [`SystemMetrics`] when present, falling back to
+    /// `0x02` [`PipelineBudgetReport`] (`frame.ema_us / target_us`).
     pub fn cpu_load_permille(&self) -> Option<u16> {
+        if let Some(pm) = self.system_metrics.and_then(|s| s.aggregate_cpu_permille()) {
+            return Some(pm);
+        }
         let budget = self.budget.as_ref()?;
         if budget.target_us == 0 || budget.frame.count == 0 {
             return None;
@@ -97,7 +103,7 @@ impl FleetTelemetry {
         self.devices.remove(device_id)
     }
 
-    /// Records a decoded [`ChipWireFrame`] (`0x01..=0x06`) for `device_id` at host time `now_ms`.
+    /// Records a decoded [`ChipWireFrame`] (`0x01..=0x07`) for `device_id` at host time `now_ms`.
     pub fn ingest(&mut self, device_id: &str, now_ms: u64, frame: ChipWireFrame) {
         let rec = self
             .devices
@@ -109,6 +115,7 @@ impl FleetTelemetry {
             ChipWireFrame::StageMetrics(report) => rec.stage_metrics = Some(report),
             ChipWireFrame::PipelineBudget(report) => rec.budget = Some(report),
             ChipWireFrame::DeviceStats(stats) => rec.device_stats = Some(stats),
+            ChipWireFrame::SystemMetrics(sys) => rec.system_metrics = Some(sys),
             ChipWireFrame::ParamSnapshot(entries) => {
                 rec.params.clear();
                 for u in entries {
@@ -158,12 +165,12 @@ impl FleetTelemetry {
 
     /// Renders a deterministic, column-aligned status table sorted by `device_id`.
     pub fn format_table(&self, now_ms: u64, stale_after_ms: u64) -> String {
-        const HEADERS: [&str; 14] = [
+        const HEADERS: [&str; 17] = [
             "DEVICE", "STATUS", "FPS", "AVGms", "P50ms", "P90ms", "P99ms", "MAXms", "CPU%",
-            "HEAP_K", "OVERRUNS", "FAULTS", "PARAMS", "AGE_ms",
+            "SRAM_K", "PSRAM_K", "TEMP_C", "HEAP_K", "OVERRUNS", "FAULTS", "PARAMS", "AGE_ms",
         ];
 
-        let mut rows: Vec<[String; 14]> = Vec::with_capacity(self.devices.len());
+        let mut rows: Vec<[String; 17]> = Vec::with_capacity(self.devices.len());
         for (id, rec) in &self.devices {
             let status = if rec.is_stale(now_ms, stale_after_ms) {
                 "STALE"
@@ -194,6 +201,21 @@ impl FleetTelemetry {
                 Some(pm) => fmt_tenths(u32::from(pm)),
                 None => "-".to_string(),
             };
+            let (sram_k, psram_k) = match rec.system_metrics {
+                Some(sys) => (
+                    fmt_mem_kb(sys.sram_used_kb, sys.sram_total_kb),
+                    fmt_mem_kb(sys.psram_used_kb, sys.psram_total_kb),
+                ),
+                None => ("-".to_string(), "-".to_string()),
+            };
+            let temp_c = match rec
+                .system_metrics
+                .and_then(|s| s.chip_temp_c_x10())
+                .or_else(|| rec.device_stats.and_then(|s| s.temp_c_x10()))
+            {
+                Some(t) => fmt_signed_tenths(i32::from(t)),
+                None => "-".to_string(),
+            };
             let overruns = match &rec.budget {
                 Some(b) => format!("{}", b.overruns),
                 None => "-".to_string(),
@@ -211,6 +233,9 @@ impl FleetTelemetry {
                 p99,
                 max,
                 cpu,
+                sram_k,
+                psram_k,
+                temp_c,
                 heap_k,
                 overruns,
                 faults,
@@ -244,6 +269,9 @@ impl FleetTelemetry {
                 row[11].as_str(),
                 row[12].as_str(),
                 row[13].as_str(),
+                row[14].as_str(),
+                row[15].as_str(),
+                row[16].as_str(),
             ];
             write_row(&mut out, &refs, &widths);
         }
@@ -297,6 +325,11 @@ fn write_device_json(
     out.push_str(",\"device_stats\":");
     match &rec.device_stats {
         Some(s) => write_device_stats_json(out, s),
+        None => out.push_str("null"),
+    }
+    out.push_str(",\"system_metrics\":");
+    match &rec.system_metrics {
+        Some(sys) => write_system_metrics_json(out, sys),
         None => out.push_str("null"),
     }
     out.push_str(",\"budget\":");
@@ -358,6 +391,36 @@ fn write_device_stats_json(out: &mut String, s: &DeviceStats) {
         ",\"cpu_mhz\":{},\"active_cores\":{}}}",
         s.cpu_mhz, s.active_cores
     );
+}
+
+fn write_system_metrics_json(out: &mut String, s: &SystemMetrics) {
+    let count = usize::from(s.core_count).min(SystemMetrics::MAX_CORES);
+    let _ = write!(out, "{{\"core_count\":{},\"core_permille\":[", count);
+    for (idx, &pm) in s.core_permille[..count].iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        let _ = write!(out, "{pm}");
+    }
+    let _ = write!(
+        out,
+        "],\"sram_used_kb\":{},\"sram_total_kb\":{},\"psram_used_kb\":{},\"psram_total_kb\":{},\"chip_temp_c_x10\":",
+        s.sram_used_kb, s.sram_total_kb, s.psram_used_kb, s.psram_total_kb
+    );
+    match s.chip_temp_c_x10() {
+        Some(t) => {
+            let _ = write!(out, "{t}");
+        }
+        None => out.push_str("null"),
+    }
+    out.push_str(",\"sensor_temp_c_x10\":");
+    match s.sensor_temp_c_x10() {
+        Some(t) => {
+            let _ = write!(out, "{t}");
+        }
+        None => out.push_str("null"),
+    }
+    out.push('}');
 }
 
 fn write_stage_stat_json(out: &mut String, s: &StageStat) {
@@ -472,11 +535,30 @@ fn fmt_tenths(value_x10: u32) -> String {
     format!("{}.{}", value_x10 / 10, value_x10 % 10)
 }
 
+fn fmt_signed_tenths(value_x10: i32) -> String {
+    if value_x10 < 0 {
+        let mag = value_x10.unsigned_abs();
+        format!("-{}.{}", mag / 10, mag % 10)
+    } else {
+        fmt_tenths(value_x10 as u32)
+    }
+}
+
+fn fmt_mem_kb(used_kb: u32, total_kb: u32) -> String {
+    if total_kb > 0 {
+        format!("{used_kb}/{total_kb}")
+    } else if used_kb > 0 {
+        format!("{used_kb}")
+    } else {
+        "-".to_string()
+    }
+}
+
 fn fmt_ms_tenths(us: u32) -> String {
     fmt_tenths(us.saturating_add(50) / 100)
 }
 
-fn write_row(out: &mut String, cells: &[&str; 14], widths: &[usize; 14]) {
+fn write_row(out: &mut String, cells: &[&str; 17], widths: &[usize; 17]) {
     for (idx, (&cell, &width)) in cells.iter().zip(widths.iter()).enumerate() {
         if idx > 0 {
             out.push_str("  ");
