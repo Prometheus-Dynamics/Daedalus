@@ -6,11 +6,12 @@ use alloc::vec::Vec;
 
 use crate::chip::wire::{
     Reader, TAG_DEVICE_STATS, TAG_FAULT_LOG, TAG_PARAM_PATCH, TAG_PARAM_SNAPSHOT,
-    TAG_PIPELINE_BUDGET, TAG_STAGE_METRICS, TAG_STREAM_INFO, TAG_SYSTEM_METRICS, WIRE_VERSION,
+    TAG_PIPELINE_BUDGET, TAG_POWER_METRICS, TAG_STAGE_METRICS, TAG_STREAM_INFO, TAG_SYSTEM_METRICS,
+    WIRE_VERSION,
 };
 use crate::chip::{
     DeviceStats, PARAM_ENTRY_MAX_LEN, PARAM_FRAME_HEADER_LEN, ParamError, ParamFrameKind,
-    ParamSpec, ParamUpdate, Scalar, StreamInfo, SystemMetrics, encode_param_frame,
+    ParamSpec, ParamUpdate, PowerMetrics, Scalar, StreamInfo, SystemMetrics, encode_param_frame,
 };
 pub use crate::chip::{
     FaultLogReport, PipelineBudgetReport, StageMetricsReport, decode_fault_log,
@@ -183,9 +184,11 @@ pub enum ChipWireFrame {
     SystemMetrics(SystemMetrics),
     /// Tag `0x08`: active capture/detection stream resolution & mode snapshot (`16` bytes LE).
     StreamInfo(StreamInfo),
+    /// Tag `0x09`: fixed-point bus voltage, current, power, and cumulative energy (`24` bytes LE).
+    PowerMetrics(PowerMetrics),
 }
 
-/// Any versioned chip binary wire frame (`0x01..=0x08`), with parameter ids resolved to names.
+/// Any versioned chip binary wire frame (`0x01..=0x09`), with parameter ids resolved to names.
 #[derive(Clone, Debug, PartialEq)]
 pub enum NamedChipWireFrame<'a> {
     /// Tag `0x01`: per-stage integer microsecond timing report.
@@ -204,9 +207,11 @@ pub enum NamedChipWireFrame<'a> {
     SystemMetrics(SystemMetrics),
     /// Tag `0x08`: active capture/detection stream resolution & mode snapshot (`16` bytes LE).
     StreamInfo(StreamInfo),
+    /// Tag `0x09`: fixed-point bus voltage, current, power, and cumulative energy (`24` bytes LE).
+    PowerMetrics(PowerMetrics),
 }
 
-/// Dispatches any versioned chip binary wire frame (`0x01..=0x08`) by its leading tag byte.
+/// Dispatches any versioned chip binary wire frame (`0x01..=0x09`) by its leading tag byte.
 pub fn decode_chip_frame(frame: &[u8]) -> Result<ChipWireFrame, ParamError> {
     match frame.first().copied() {
         Some(TAG_STAGE_METRICS) => Ok(ChipWireFrame::StageMetrics(decode_stage_metrics(frame)?)),
@@ -225,11 +230,12 @@ pub fn decode_chip_frame(frame: &[u8]) -> Result<ChipWireFrame, ParamError> {
         Some(TAG_FAULT_LOG) => Ok(ChipWireFrame::FaultLog(decode_fault_log(frame)?)),
         Some(TAG_SYSTEM_METRICS) => Ok(ChipWireFrame::SystemMetrics(SystemMetrics::decode(frame)?)),
         Some(TAG_STREAM_INFO) => Ok(ChipWireFrame::StreamInfo(StreamInfo::decode(frame)?)),
+        Some(TAG_POWER_METRICS) => Ok(ChipWireFrame::PowerMetrics(PowerMetrics::decode(frame)?)),
         _ => Err(ParamError::Malformed),
     }
 }
 
-/// Dispatches any versioned chip binary wire frame (`0x01..=0x08`), resolving parameter ids against
+/// Dispatches any versioned chip binary wire frame (`0x01..=0x09`), resolving parameter ids against
 /// `names`.
 pub fn decode_chip_frame_named<'a>(
     names: &'a [&str],
@@ -256,6 +262,9 @@ pub fn decode_chip_frame_named<'a>(
             frame,
         )?)),
         Some(TAG_STREAM_INFO) => Ok(NamedChipWireFrame::StreamInfo(StreamInfo::decode(frame)?)),
+        Some(TAG_POWER_METRICS) => Ok(NamedChipWireFrame::PowerMetrics(PowerMetrics::decode(
+            frame,
+        )?)),
         _ => Err(ParamError::Malformed),
     }
 }

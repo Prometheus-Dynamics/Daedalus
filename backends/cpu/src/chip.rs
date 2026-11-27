@@ -14,6 +14,7 @@ mod metrics;
 mod nv_blob;
 #[cfg(feature = "chip-params")]
 mod param;
+mod power;
 mod rolling_hist;
 mod sample_ring;
 #[cfg(feature = "chip-params")]
@@ -62,6 +63,7 @@ pub use param::{
     PARAM_ENTRY_MAX_LEN, PARAM_FRAME_HEADER_LEN, ParamError, ParamFrameKind, ParamSpec, ParamTable,
     ParamUpdate, Tunable, checked, encode_param_frame,
 };
+pub use power::{EnergyMeter, PowerMetrics};
 pub use rolling_hist::RollingLatencyHist;
 pub use sample_ring::{SampleRing, SampleRingIter, SampleValue, SparklineRing};
 #[cfg(feature = "chip-params")]

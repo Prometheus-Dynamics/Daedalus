@@ -31,6 +31,9 @@ mod chip_log_linear;
 #[path = "chip_metrics.rs"]
 mod chip_metrics;
 #[cfg(feature = "chip")]
+#[path = "chip_power.rs"]
+mod chip_power;
+#[cfg(feature = "chip")]
 #[path = "chip_queue.rs"]
 mod chip_queue;
 #[cfg(feature = "chip-params")]

@@ -26,6 +26,8 @@ pub const TAG_FAULT_LOG: u8 = 0x06;
 pub const TAG_SYSTEM_METRICS: u8 = 0x07;
 /// Frame tag for [`super::StreamInfo`] active capture/detection stream metadata.
 pub const TAG_STREAM_INFO: u8 = 0x08;
+/// Frame tag for [`super::PowerMetrics`] fixed-point bus power & cumulative energy telemetry.
+pub const TAG_POWER_METRICS: u8 = 0x09;
 
 /// Malformed or truncated input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,6 +99,10 @@ impl<'a> Reader<'a> {
 
     pub fn i16_le(&mut self) -> Result<i16, WireError> {
         Ok(i16::from_le_bytes(self.bytes()?))
+    }
+
+    pub fn i32_le(&mut self) -> Result<i32, WireError> {
+        Ok(i32::from_le_bytes(self.bytes()?))
     }
 
     pub fn u16_le(&mut self) -> Result<u16, WireError> {
@@ -181,6 +187,10 @@ pub trait Write {
     }
 
     fn i16_le(&mut self, value: i16) {
+        self.put(&value.to_le_bytes());
+    }
+
+    fn i32_le(&mut self, value: i32) {
         self.put(&value.to_le_bytes());
     }
 

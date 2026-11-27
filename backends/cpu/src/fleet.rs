@@ -1,5 +1,5 @@
 //! Host-side multi-device telemetry aggregator ([`FleetTelemetry`]) consuming decoded
-//! [`ChipWireFrame`] reports (`0x01..=0x08`) keyed by `device_id`.
+//! [`ChipWireFrame`] reports (`0x01..=0x09`) keyed by `device_id`.
 
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -8,8 +8,8 @@ use alloc::vec::Vec;
 use core::fmt::Write as _;
 
 use crate::chip::{
-    DeviceStats, FaultEvent, ParamError, PipelineBudgetReport, Scalar, StageMetricsReport,
-    StageStat, StreamInfo, SystemMetrics, ratio_to_permille,
+    DeviceStats, FaultEvent, ParamError, PipelineBudgetReport, PowerMetrics, Scalar,
+    StageMetricsReport, StageStat, StreamInfo, SystemMetrics, ratio_to_permille,
 };
 use crate::param_host::{ChipWireFrame, decode_chip_frame};
 
@@ -22,6 +22,7 @@ pub struct DeviceRecord {
     pub device_stats: Option<DeviceStats>,
     pub system_metrics: Option<SystemMetrics>,
     pub stream_info: Option<StreamInfo>,
+    pub power_metrics: Option<PowerMetrics>,
     pub budget: Option<PipelineBudgetReport>,
     pub stage_metrics: Option<StageMetricsReport>,
     pub params: BTreeMap<u16, Scalar>,
@@ -39,6 +40,7 @@ impl DeviceRecord {
             device_stats: None,
             system_metrics: None,
             stream_info: None,
+            power_metrics: None,
             budget: None,
             stage_metrics: None,
             params: BTreeMap::new(),
@@ -119,6 +121,7 @@ impl FleetTelemetry {
             ChipWireFrame::DeviceStats(stats) => rec.device_stats = Some(stats),
             ChipWireFrame::SystemMetrics(sys) => rec.system_metrics = Some(sys),
             ChipWireFrame::StreamInfo(info) => rec.stream_info = Some(info),
+            ChipWireFrame::PowerMetrics(pwr) => rec.power_metrics = Some(pwr),
             ChipWireFrame::ParamSnapshot(entries) => {
                 rec.params.clear();
                 for u in entries {
@@ -166,15 +169,8 @@ impl FleetTelemetry {
             .collect()
     }
 
-    /// Renders a deterministic, column-aligned status table sorted by `device_id`.
-    pub fn format_table(&self, now_ms: u64, stale_after_ms: u64) -> String {
-        const HEADERS: [&str; 18] = [
-            "DEVICE", "STATUS", "STREAM", "FPS", "AVGms", "P50ms", "P90ms", "P99ms", "MAXms",
-            "CPU%", "SRAM_K", "PSRAM_K", "TEMP_C", "HEAP_K", "OVERRUNS", "FAULTS", "PARAMS",
-            "AGE_ms",
-        ];
-
-        let mut rows: Vec<[String; 18]> = Vec::with_capacity(self.devices.len());
+    fn table_rows(&self, now_ms: u64, stale_after_ms: u64) -> Vec<[String; 19]> {
+        let mut rows: Vec<[String; 19]> = Vec::with_capacity(self.devices.len());
         for (id, rec) in &self.devices {
             let status = if rec.is_stale(now_ms, stale_after_ms) {
                 "STALE"
@@ -216,6 +212,10 @@ impl FleetTelemetry {
                 ),
                 None => ("-".to_string(), "-".to_string()),
             };
+            let pwr_mw = match rec.power_metrics {
+                Some(p) => format!("{}", p.power_mw),
+                None => "-".to_string(),
+            };
             let temp_c = match rec
                 .system_metrics
                 .and_then(|s| s.chip_temp_c_x10())
@@ -244,6 +244,7 @@ impl FleetTelemetry {
                 cpu,
                 sram_k,
                 psram_k,
+                pwr_mw,
                 temp_c,
                 heap_k,
                 overruns,
@@ -252,8 +253,13 @@ impl FleetTelemetry {
                 age,
             ]);
         }
+        rows
+    }
 
-        let mut widths = HEADERS.map(str::len);
+    /// Renders a deterministic, column-aligned ASCII status table sorted by `device_id`.
+    pub fn format_table(&self, now_ms: u64, stale_after_ms: u64) -> String {
+        let rows = self.table_rows(now_ms, stale_after_ms);
+        let mut widths = TABLE_HEADERS.map(str::len);
         for row in &rows {
             for (w, cell) in widths.iter_mut().zip(row.iter()) {
                 *w = (*w).max(cell.len());
@@ -261,29 +267,37 @@ impl FleetTelemetry {
         }
 
         let mut out = String::new();
-        write_row(&mut out, &HEADERS, &widths);
+        write_row(&mut out, &TABLE_HEADERS, &widths);
         for row in &rows {
-            let refs = [
-                row[0].as_str(),
-                row[1].as_str(),
-                row[2].as_str(),
-                row[3].as_str(),
-                row[4].as_str(),
-                row[5].as_str(),
-                row[6].as_str(),
-                row[7].as_str(),
-                row[8].as_str(),
-                row[9].as_str(),
-                row[10].as_str(),
-                row[11].as_str(),
-                row[12].as_str(),
-                row[13].as_str(),
-                row[14].as_str(),
-                row[15].as_str(),
-                row[16].as_str(),
-                row[17].as_str(),
-            ];
+            let refs = core::array::from_fn(|i| row[i].as_str());
             write_row(&mut out, &refs, &widths);
+        }
+        out
+    }
+
+    /// Renders a deterministic GitHub-Flavored Markdown status table sorted by `device_id`.
+    pub fn format_markdown(&self, now_ms: u64, stale_after_ms: u64) -> String {
+        let rows = self.table_rows(now_ms, stale_after_ms);
+        let mut out = String::new();
+        out.push('|');
+        for h in TABLE_HEADERS {
+            let _ = write!(out, " {h} |");
+        }
+        out.push_str("\n|");
+        for (idx, _) in TABLE_HEADERS.iter().enumerate() {
+            if idx < 3 {
+                out.push_str(" --- |");
+            } else {
+                out.push_str(" ---: |");
+            }
+        }
+        out.push('\n');
+        for row in &rows {
+            out.push('|');
+            for cell in row {
+                let _ = write!(out, " {cell} |");
+            }
+            out.push('\n');
         }
         out
     }
@@ -350,6 +364,11 @@ fn write_device_json(
     out.push_str(",\"stream_info\":");
     match &rec.stream_info {
         Some(info) => write_stream_info_json(out, info),
+        None => out.push_str("null"),
+    }
+    out.push_str(",\"power_metrics\":");
+    match &rec.power_metrics {
+        Some(pwr) => write_power_metrics_json(out, pwr),
         None => out.push_str("null"),
     }
     out.push_str(",\"budget\":");
@@ -470,6 +489,23 @@ fn write_stream_info_json(out: &mut String, info: &StreamInfo) {
         info.is_live_camera(),
         info.is_full_search(),
         info.tier_met_fps
+    );
+}
+
+fn write_power_metrics_json(out: &mut String, p: &PowerMetrics) {
+    let _ = write!(
+        out,
+        "{{\"bus_mv\":{},\"current_ma\":{},\"power_mw\":{},\"energy_uwh\":{},\"energy_mwh\":{},\"peak_power_mw\":{},\"flags\":{},\"charging\":{},\"overcurrent\":{},\"undervolt\":{}}}",
+        p.bus_mv,
+        p.current_ma,
+        p.power_mw,
+        p.energy_uwh,
+        p.energy_mwh(),
+        p.peak_power_mw,
+        p.flags,
+        p.is_charging(),
+        p.is_overcurrent(),
+        p.is_undervolt()
     );
 }
 
@@ -608,7 +644,12 @@ fn fmt_ms_tenths(us: u32) -> String {
     fmt_tenths(us.saturating_add(50) / 100)
 }
 
-fn write_row(out: &mut String, cells: &[&str; 18], widths: &[usize; 18]) {
+const TABLE_HEADERS: [&str; 19] = [
+    "DEVICE", "STATUS", "STREAM", "FPS", "AVGms", "P50ms", "P90ms", "P99ms", "MAXms", "CPU%",
+    "SRAM_K", "PSRAM_K", "PWR_mW", "TEMP_C", "HEAP_K", "OVERRUNS", "FAULTS", "PARAMS", "AGE_ms",
+];
+
+fn write_row(out: &mut String, cells: &[&str; 19], widths: &[usize; 19]) {
     for (idx, (&cell, &width)) in cells.iter().zip(widths.iter()).enumerate() {
         if idx > 0 {
             out.push_str("  ");
