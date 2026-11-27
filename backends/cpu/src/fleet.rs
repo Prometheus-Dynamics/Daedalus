@@ -288,6 +288,11 @@ impl FleetTelemetry {
         out
     }
 
+    /// Builds a Stretch-Ladder comparison matrix from the current fleet snapshot.
+    pub fn bench_table(&self) -> crate::fleet_bench::FleetBenchTable {
+        crate::fleet_bench::FleetBenchTable::from_fleet(self)
+    }
+
     /// Serializes a deterministic RFC 8259 JSON snapshot of the entire fleet (`now_ms`,
     /// `stale_after_ms`, and `devices` sorted lexicographically by `device_id`) without external
     /// serialization crates.

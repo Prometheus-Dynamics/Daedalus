@@ -511,3 +511,218 @@ fn fleet_log_ndjson_records_replays_time_travels_and_reproduces_identical_fleet_
     let err = replay_fleet_log(bad_ndjson.as_slice(), &mut scratch).unwrap_err();
     assert!(matches!(err, FleetLogError::Wire { line: 2, .. }));
 }
+
+#[test]
+fn fleet_bench_table_aggregates_stretch_ladder_from_fleet_and_ndjson_log_in_ascii_md_json() {
+    use daedalus_cpu::chip::{PerfTier, StreamInfo, SystemMetrics};
+    use daedalus_cpu::param_host::{FleetBenchTable, FleetLogWriter, STRETCH_LADDER};
+
+    assert_eq!(STRETCH_LADDER.len(), 7);
+
+    // Record a multi-board Stretch-Ladder sweep into NDJSON:
+    // - board-fast sweeps 640x480 RAW8 (meets 240 FPS) AND 1280x720 RAW8 (meets 60 FPS),
+    //   with a thermal peak of 46.5 C / 41.0 C sensor on 720p.
+    // - board-hd runs 1920x1080 RAW8 (meets 30 FPS) with PSRAM headroom.
+    let mut writer = FleetLogWriter::new(Vec::<u8>::new());
+    let mut tx = [0u8; 64];
+
+    let mut emit_sample =
+        |ts_ms: u64, board: &str, stream: StreamInfo, stats: DeviceStats, sys: SystemMetrics| {
+            let n1 = stream.encode(&mut tx).unwrap();
+            writer.record(ts_ms, board, &tx[..n1]).unwrap();
+            let n2 = stats.encode(&mut tx).unwrap();
+            writer.record(ts_ms, board, &tx[..n2]).unwrap();
+            let n3 = sys.encode(&mut tx).unwrap();
+            writer.record(ts_ms, board, &tx[..n3]).unwrap();
+        };
+
+    // board-fast @ 480p (avg 3.9 ms -> meets 640x480@240!)
+    emit_sample(
+        1_000,
+        "board-fast",
+        StreamInfo {
+            width: 640,
+            height: 480,
+            fourcc: *b"RAW8",
+            detected_count: 4,
+            flags: StreamInfo::FLAG_LIVE_CAMERA,
+            tier_met_fps: 240,
+        },
+        DeviceStats {
+            fps_x10: 2564,
+            avg_us: 3_900,
+            p50_us: 4_096,
+            p90_us: 4_096,
+            p99_us: 8_192,
+            max_us: 5_200,
+            ..DeviceStats::EMPTY
+        },
+        SystemMetrics {
+            core_count: 2,
+            core_permille: [784, 421, 0, 0],
+            sram_used_kb: 128,
+            sram_total_kb: 512,
+            psram_used_kb: 1_024,
+            psram_total_kb: 8_192,
+            chip_temp_c_x10: 410,
+            sensor_temp_c_x10: 380,
+        },
+    );
+
+    // board-fast @ 720p (two snapshots: peak temp 46.5 C and max_us 19_000 us preserved!)
+    let stream_720 = StreamInfo {
+        width: 1280,
+        height: 720,
+        fourcc: *b"RAW8",
+        detected_count: 3,
+        flags: StreamInfo::FLAG_LIVE_CAMERA,
+        tier_met_fps: 60,
+    };
+    emit_sample(
+        2_000,
+        "board-fast",
+        stream_720,
+        DeviceStats {
+            fps_x10: 667,
+            avg_us: 15_000,
+            p50_us: 16_384,
+            p90_us: 16_384,
+            p99_us: 16_384,
+            max_us: 19_000,
+            ..DeviceStats::EMPTY
+        },
+        SystemMetrics {
+            core_count: 2,
+            core_permille: [850, 600, 0, 0],
+            sram_used_kb: 200,
+            sram_total_kb: 512,
+            psram_used_kb: 2_048,
+            psram_total_kb: 8_192,
+            chip_temp_c_x10: 465,
+            sensor_temp_c_x10: 410,
+        },
+    );
+    emit_sample(
+        2_500,
+        "board-fast",
+        stream_720,
+        DeviceStats {
+            fps_x10: 667,
+            avg_us: 15_000,
+            p50_us: 16_384,
+            p90_us: 16_384,
+            p99_us: 16_384,
+            max_us: 16_200,
+            ..DeviceStats::EMPTY
+        },
+        SystemMetrics {
+            core_count: 2,
+            core_permille: [840, 590, 0, 0],
+            sram_used_kb: 200,
+            sram_total_kb: 512,
+            psram_used_kb: 2_048,
+            psram_total_kb: 8_192,
+            chip_temp_c_x10: 440,
+            sensor_temp_c_x10: 400,
+        },
+    );
+
+    // board-hd @ 1080p (avg 31.0 ms -> meets 1920x1080@30!)
+    emit_sample(
+        3_000,
+        "board-hd",
+        StreamInfo {
+            width: 1920,
+            height: 1080,
+            fourcc: *b"RAW8",
+            detected_count: 2,
+            flags: StreamInfo::FLAG_LIVE_CAMERA,
+            tier_met_fps: 30,
+        },
+        DeviceStats {
+            fps_x10: 323,
+            avg_us: 31_000,
+            p50_us: 32_768,
+            p90_us: 32_768,
+            p99_us: 32_768,
+            max_us: 34_500,
+            ..DeviceStats::EMPTY
+        },
+        SystemMetrics {
+            core_count: 2,
+            core_permille: [910, 720, 0, 0],
+            sram_used_kb: 256,
+            sram_total_kb: 768,
+            psram_used_kb: 4_096,
+            psram_total_kb: 32_768,
+            chip_temp_c_x10: 510,
+            sensor_temp_c_x10: SystemMetrics::TEMP_NA,
+        },
+    );
+
+    let ndjson = writer.into_inner();
+    let table = FleetBenchTable::from_log_reader(ndjson.as_slice()).unwrap();
+    assert_eq!(table.len(), 3);
+
+    let r480 = table.get("board-fast", 640, 480, "RAW8").unwrap();
+    assert_eq!(r480.tier_met, Some(PerfTier::new(640, 480, 240)));
+    assert_eq!(r480.sram_headroom_kb, 384);
+    assert_eq!(r480.psram_headroom_kb, 7_168);
+
+    let r720 = table.get("board-fast", 1280, 720, "RAW8").unwrap();
+    assert_eq!(r720.tier_met, Some(PerfTier::new(1280, 720, 60)));
+    assert_eq!(r720.max_us, 19_000);
+    assert_eq!(r720.peak_chip_temp_c_x10, Some(465));
+    assert_eq!(r720.peak_sensor_temp_c_x10, Some(410));
+
+    let r1080 = table.get("board-hd", 1920, 1080, "RAW8").unwrap();
+    assert_eq!(r1080.tier_met, Some(PerfTier::new(1920, 1080, 30)));
+    assert_eq!(r1080.sram_headroom_kb, 512);
+    assert_eq!(r1080.psram_headroom_kb, 28_672);
+
+    // ASCII, Markdown, and RFC 8259 JSON outputs are deterministic and omit `min`.
+    let ascii = table.to_ascii();
+    assert_eq!(ascii, table.to_ascii());
+    assert!(
+        ascii.contains("AVGms")
+            && ascii.contains("P50ms")
+            && ascii.contains("P90ms")
+            && ascii.contains("P99ms")
+            && ascii.contains("MAXms")
+    );
+    assert!(!ascii.contains("MIN"));
+    assert!(
+        ascii.contains("640x480@240")
+            && ascii.contains("1280x720@60")
+            && ascii.contains("1920x1080@30")
+    );
+    assert!(
+        ascii.contains("78.4/42.1") && ascii.contains("46.5/41.0") && ascii.contains("28672/32768")
+    );
+
+    let md = table.to_markdown();
+    assert_eq!(md.lines().count(), 5); // header + separator + 3 rows
+    assert!(md.starts_with("| Board | Stream | FPS | AVGms | P50ms | P90ms | P99ms | MAXms |"));
+    assert!(!md.contains("Min"));
+
+    let json = table.to_json();
+    assert_eq!(json, table.to_json());
+    assert!(!json.contains("min_us"));
+    let parsed = parse_json(&json);
+    let rows = parsed.as_obj()["rows"].as_arr();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(
+        rows[0].as_obj()["tier_met"].as_obj()["target_fps"].as_num(),
+        "240"
+    );
+    assert_eq!(rows[1].as_obj()["peak_chip_temp_c_x10"].as_num(), "465");
+    assert_eq!(rows[2].as_obj()["psram_headroom_kb"].as_num(), "28672");
+
+    // Live FleetTelemetry::bench_table() works directly too.
+    let mut live = FleetTelemetry::new();
+    daedalus_cpu::param_host::replay_fleet_log(ndjson.as_slice(), &mut live).unwrap();
+    let live_bench = live.bench_table();
+    assert_eq!(live_bench.len(), 2); // latest active resolution per board (720p for board-fast, 1080p for board-hd)
+    assert!(live_bench.get("board-fast", 1280, 720, "RAW8").is_some());
+    assert!(live_bench.get("board-hd", 1920, 1080, "RAW8").is_some());
+}

@@ -13,6 +13,8 @@ mod body;
 #[cfg(all(feature = "std", feature = "chip-params"))]
 mod fleet;
 #[cfg(all(feature = "std", feature = "chip-params"))]
+mod fleet_bench;
+#[cfg(all(feature = "std", feature = "chip-params"))]
 mod fleet_log;
 #[cfg(all(feature = "std", feature = "chip-params"))]
 pub mod param_host;
