@@ -3,9 +3,12 @@
 #![cfg(feature = "chip-params")]
 
 use daedalus_abi::counting::counted;
-use daedalus_cpu::chip::wire::{Reader, SliceWriter, WireError, Write};
+use daedalus_cpu::chip::wire::{
+    Reader, SliceWriter, TAG_PARAM_PATCH, TAG_PARAM_SNAPSHOT, WIRE_VERSION, WireError, Write,
+};
 use daedalus_cpu::chip::{
-    ParamError, ParamSpec, ParamTable, ParamUpdate, Scalar, ScalarKind, Tunable, checked,
+    ParamError, ParamFrameKind, ParamSpec, ParamTable, ParamUpdate, Scalar, ScalarKind, Tunable,
+    checked, encode_param_frame,
 };
 
 fn encoded(update: ParamUpdate) -> Vec<u8> {
@@ -284,4 +287,154 @@ fn param_table_is_drop_in_atomic_and_zero_alloc() {
             ("cv.invert", Scalar::Bool(true)),
         ]
     );
+}
+
+#[cfg(feature = "std")]
+#[test]
+fn framed_le_param_patch_and_snapshot_round_trip_atomically_with_zero_device_alloc() {
+    use daedalus_cpu::param_host::{
+        decode_param_frame, decode_param_frame_raw, encode_patch_frame, encode_snapshot_frame,
+    };
+
+    const NAMES: [&str; 3] = ["cv.mode", "cv.threshold", "cv.invert"];
+    const SPECS: [ParamSpec; 3] = [
+        ParamSpec {
+            kind: ScalarKind::U8,
+            min: Scalar::U8(0),
+            max: Scalar::U8(3),
+        },
+        ParamSpec::full(ScalarKind::U8),
+        ParamSpec::full(ScalarKind::Bool),
+    ];
+
+    let mut device = ParamTable::new(
+        &SPECS,
+        [Scalar::U8(0), Scalar::U8(128), Scalar::Bool(false)],
+    );
+    let mut replica = device;
+
+    // Host encodes a deterministic little-endian patch frame for 2 knobs.
+    let patch = encode_patch_frame(
+        &NAMES,
+        &SPECS,
+        &[
+            ("cv.mode", Scalar::U8(2)),
+            ("cv.invert", Scalar::Bool(true)),
+        ],
+    )
+    .unwrap();
+    // Header: [TAG_PARAM_PATCH(0x04), WIRE_VERSION(1), count=2 LE (0x02, 0x00)]
+    // Entry 0: id=0 LE (0x00, 0x00), U8 tag (0x05), val=2
+    // Entry 1: id=2 LE (0x02, 0x00), Bool tag (0x00), val=1
+    assert_eq!(
+        patch,
+        [
+            TAG_PARAM_PATCH,
+            WIRE_VERSION,
+            2,
+            0,
+            0,
+            0,
+            ScalarKind::U8 as u8,
+            2,
+            2,
+            0,
+            ScalarKind::Bool as u8,
+            1,
+        ]
+    );
+
+    // Invalid patch (valid entry 0 followed by out-of-range entry 1) built without heap.
+    let mut bad_patch = [0u8; ParamTable::<3>::WIRE_FRAME_MAX_LEN];
+    let bad_len = encode_param_frame(
+        ParamFrameKind::Patch,
+        &[
+            ParamUpdate {
+                id: 1,
+                value: Scalar::U8(42),
+            },
+            ParamUpdate {
+                id: 0,
+                value: Scalar::U8(9),
+            },
+        ],
+        &mut bad_patch,
+    )
+    .unwrap();
+
+    // Device applies valid patch, rejects invalid patch atomically, encodes snapshot frame,
+    // and replays snapshot frame into a second ParamTable — all at 0 heap allocations.
+    let mut snap_buf = [0u8; ParamTable::<3>::WIRE_FRAME_MAX_LEN];
+    let ((applied, bad_res, snap_len, replayed), allocated) = counted(|| {
+        let applied = device.apply_param_frame(&patch).unwrap();
+        let bad_res = device.apply_param_frame(&bad_patch[..bad_len]);
+        let snap_len = device.encode_snapshot_frame(&mut snap_buf).unwrap();
+        let replayed = replica.apply_param_frame(&snap_buf[..snap_len]).unwrap();
+        (applied, bad_res, snap_len, replayed)
+    });
+
+    assert_eq!(allocated, 0);
+    assert_eq!(applied, (ParamFrameKind::Patch, 2));
+    assert_eq!(bad_res, Err(ParamError::Range));
+    assert_eq!(replayed, (ParamFrameKind::Snapshot, 3));
+    assert_eq!(device, replica);
+    assert_eq!(device.get::<u8>(0), Some(2));
+    assert_eq!(device.get::<u8>(1), Some(128));
+    assert_eq!(device.get::<bool>(2), Some(true));
+    assert_eq!(&snap_buf[..4], &[TAG_PARAM_SNAPSHOT, WIRE_VERSION, 3, 0]);
+    assert_eq!(snap_len, 4 + 3 * 4);
+
+    // Host decodes named and raw snapshot frames identically.
+    let decoded = decode_param_frame(&NAMES, &snap_buf[..snap_len]).unwrap();
+    assert_eq!(decoded.kind, ParamFrameKind::Snapshot);
+    assert_eq!(
+        decoded.entries,
+        vec![
+            ("cv.mode", Scalar::U8(2)),
+            ("cv.threshold", Scalar::U8(128)),
+            ("cv.invert", Scalar::Bool(true)),
+        ]
+    );
+    let (raw_kind, raw) = decode_param_frame_raw(&snap_buf[..snap_len]).unwrap();
+    assert_eq!(raw_kind, ParamFrameKind::Snapshot);
+    assert_eq!(raw.len(), 3);
+
+    // Host encode_snapshot_frame produces byte-for-byte identical output to device snapshot.
+    let host_snap = encode_snapshot_frame(
+        &NAMES,
+        &SPECS,
+        &[
+            ("cv.mode", Scalar::U8(2)),
+            ("cv.threshold", Scalar::U8(128)),
+            ("cv.invert", Scalar::Bool(true)),
+        ],
+    )
+    .unwrap();
+    assert_eq!(host_snap, &snap_buf[..snap_len]);
+
+    // Malformed frames: bad tag, bad version, truncated, trailing byte, undersized buffer.
+    let mut bad_tag = snap_buf;
+    bad_tag[0] = 0x01;
+    assert_eq!(
+        device.apply_param_frame(&bad_tag[..snap_len]),
+        Err(ParamError::Malformed)
+    );
+    let mut bad_ver = snap_buf;
+    bad_ver[1] = WIRE_VERSION + 1;
+    assert_eq!(
+        decode_param_frame(&NAMES, &bad_ver[..snap_len]),
+        Err(ParamError::Malformed)
+    );
+    assert_eq!(
+        device.apply_param_frame(&snap_buf[..snap_len - 1]),
+        Err(ParamError::Malformed)
+    );
+    let mut trailing = snap_buf[..snap_len].to_vec();
+    trailing.push(0);
+    assert_eq!(
+        device.apply_param_frame(&trailing),
+        Err(ParamError::Malformed)
+    );
+    let mut tiny = [0u8; 8];
+    assert_eq!(device.encode_snapshot_frame(&mut tiny), Err(WireError));
 }

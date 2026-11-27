@@ -1,8 +1,71 @@
 //! Constants that can change while a graph runs, by the application or by a message from a host.
 
 use super::scalar::{Scalar, ScalarType};
-use super::wire::{Reader, SliceWriter, WireError, Write};
+use super::wire::{
+    Reader, SliceWriter, TAG_PARAM_PATCH, TAG_PARAM_SNAPSHOT, WIRE_VERSION, WireError, Write,
+};
 use crate::scalar_kind::ScalarKind;
+
+/// Fixed byte length of a framed parameter header (`[tag, version, count_lo, count_hi]`).
+pub const PARAM_FRAME_HEADER_LEN: usize = 4;
+
+/// Worst-case byte length of one fixed-width little-endian parameter entry (`u16` id + `u8` kind +
+/// 8-byte scalar).
+pub const PARAM_ENTRY_MAX_LEN: usize = 11;
+
+/// Kind of framed little-endian parameter payload.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum ParamFrameKind {
+    /// Complete table snapshot (`tag = 0x03`).
+    Snapshot,
+    /// Partial or full live parameter patch (`tag = 0x04`).
+    Patch,
+}
+
+impl ParamFrameKind {
+    pub const fn tag(self) -> u8 {
+        match self {
+            ParamFrameKind::Snapshot => TAG_PARAM_SNAPSHOT,
+            ParamFrameKind::Patch => TAG_PARAM_PATCH,
+        }
+    }
+
+    pub const fn from_tag(tag: u8) -> Option<Self> {
+        match tag {
+            TAG_PARAM_SNAPSHOT => Some(ParamFrameKind::Snapshot),
+            TAG_PARAM_PATCH => Some(ParamFrameKind::Patch),
+            _ => None,
+        }
+    }
+}
+
+/// Encodes `updates` into a deterministic little-endian framed payload (`[tag, version, count LE,
+/// entries...]`) without heap allocation.
+pub fn encode_param_frame(
+    kind: ParamFrameKind,
+    updates: &[ParamUpdate],
+    buf: &mut [u8],
+) -> Result<usize, WireError> {
+    let count = u16::try_from(updates.len()).map_err(|_| WireError)?;
+    let mut out = SliceWriter::new(buf);
+    out.put(&[kind.tag(), WIRE_VERSION]);
+    out.u16_le(count);
+    for update in updates {
+        update.encode_le(&mut out);
+    }
+    out.finish()
+}
+
+fn decode_param_frame_header(reader: &mut Reader<'_>) -> Result<(ParamFrameKind, u16), ParamError> {
+    let kind = ParamFrameKind::from_tag(reader.u8()?).ok_or(ParamError::Malformed)?;
+    let version = reader.u8()?;
+    if version != WIRE_VERSION {
+        return Err(ParamError::Malformed);
+    }
+    let count = reader.u16_le()?;
+    Ok((kind, count))
+}
 
 /// Why a parameter wasn't changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +166,47 @@ pub trait Tunable {
         }
         out.finish()
     }
+
+    /// Writes every parameter (`0..` until [`Self::param`] returns `None`) as a deterministic
+    /// little-endian framed snapshot (`tag = 0x03`, `version = 1`, `count: u16 LE`, entries).
+    fn encode_snapshot_frame(&self, buf: &mut [u8]) -> Result<usize, WireError> {
+        let mut count = 0u16;
+        for id in 0..=u16::MAX {
+            if self.param(id).is_none() {
+                break;
+            }
+            count = count.checked_add(1).ok_or(WireError)?;
+        }
+        let mut out = SliceWriter::new(buf);
+        out.put(&[TAG_PARAM_SNAPSHOT, WIRE_VERSION]);
+        out.u16_le(count);
+        for id in 0..count {
+            let value = self.param(id).ok_or(WireError)?;
+            ParamUpdate { id, value }.encode_le(&mut out);
+        }
+        out.finish()
+    }
+
+    /// Decodes a deterministic little-endian framed parameter patch (`0x04`) or snapshot (`0x03`)
+    /// and applies all entries in order, returning `(kind, count)`.
+    ///
+    /// Wire framing is verified across the entire payload before any parameter changes.
+    fn apply_param_frame(&mut self, frame: &[u8]) -> Result<(ParamFrameKind, usize), ParamError> {
+        let mut scan = Reader::new(frame);
+        let (kind, count) = decode_param_frame_header(&mut scan)?;
+        for _ in 0..count {
+            ParamUpdate::decode_from_le(&mut scan)?;
+        }
+        scan.finish()?;
+
+        let mut reader = Reader::new(frame);
+        let _ = decode_param_frame_header(&mut reader)?;
+        for _ in 0..count {
+            let update = ParamUpdate::decode_from_le(&mut reader)?;
+            self.set_param(update.id, update.value)?;
+        }
+        Ok((kind, usize::from(count)))
+    }
 }
 
 /// The message that sets one parameter: the id, then the [`ScalarKind`] tag, then the value.
@@ -124,6 +228,14 @@ impl ParamUpdate {
         })
     }
 
+    /// Decodes one fixed-width little-endian update (`id: u16 LE`, `kind: u8`, value LE).
+    pub fn decode_from_le(reader: &mut Reader<'_>) -> Result<ParamUpdate, ParamError> {
+        Ok(ParamUpdate {
+            id: reader.u16_le()?,
+            value: reader.scalar_le()?,
+        })
+    }
+
     pub fn decode(message: &[u8]) -> Result<ParamUpdate, ParamError> {
         let mut reader = Reader::new(message);
         let update = Self::decode_from(&mut reader)?;
@@ -134,6 +246,12 @@ impl ParamUpdate {
     pub fn encode(&self, out: &mut impl Write) {
         out.varint(self.id.into());
         out.scalar(self.value);
+    }
+
+    /// Encodes this update in fixed-width little-endian form (`id: u16 LE`, `kind: u8`, value LE).
+    pub fn encode_le(&self, out: &mut impl Write) {
+        out.u16_le(self.id);
+        out.scalar_le(self.value);
     }
 
     /// Writes the message into `buf` and says how long it is.
@@ -159,6 +277,8 @@ pub struct ParamTable<const N: usize> {
 impl<const N: usize> ParamTable<N> {
     /// Worst-case byte length of [`Tunable::encode_snapshot`] for `N` parameters.
     pub const MAX_SNAPSHOT_LEN: usize = N * ParamUpdate::MAX_LEN;
+    /// Worst-case byte length of a framed LE snapshot/patch ([`Tunable::encode_snapshot_frame`]).
+    pub const WIRE_FRAME_MAX_LEN: usize = PARAM_FRAME_HEADER_LEN + N * PARAM_ENTRY_MAX_LEN;
 
     /// Builds a table with `defaults`. `const fn` so a table can sit in a `static` with no setup.
     ///
@@ -244,5 +364,29 @@ impl<const N: usize> Tunable for ParamTable<N> {
             self.set_param(update.id, update.value)?;
         }
         Ok(count)
+    }
+
+    /// Atomically validates framing, ids, types, and ranges across every entry in a framed
+    /// little-endian patch (`0x04`) or snapshot (`0x03`) before mutating any parameter.
+    fn apply_param_frame(&mut self, frame: &[u8]) -> Result<(ParamFrameKind, usize), ParamError> {
+        let mut scan = Reader::new(frame);
+        let (kind, count) = decode_param_frame_header(&mut scan)?;
+        for _ in 0..count {
+            let update = ParamUpdate::decode_from_le(&mut scan)?;
+            let spec = self
+                .specs
+                .get(usize::from(update.id))
+                .ok_or(ParamError::Id)?;
+            spec.check(update.value)?;
+        }
+        scan.finish()?;
+
+        let mut reader = Reader::new(frame);
+        let _ = decode_param_frame_header(&mut reader)?;
+        for _ in 0..count {
+            let update = ParamUpdate::decode_from_le(&mut reader)?;
+            self.set_param(update.id, update.value)?;
+        }
+        Ok((kind, usize::from(count)))
     }
 }

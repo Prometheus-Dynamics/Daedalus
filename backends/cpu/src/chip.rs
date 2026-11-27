@@ -22,7 +22,10 @@ pub use metrics::{
     PipelineBudgetReport, StageMetricsReport, decode_pipeline_budget, decode_stage_metrics,
 };
 #[cfg(feature = "chip-params")]
-pub use param::{ParamError, ParamSpec, ParamTable, ParamUpdate, Tunable, checked};
+pub use param::{
+    PARAM_ENTRY_MAX_LEN, PARAM_FRAME_HEADER_LEN, ParamError, ParamFrameKind, ParamSpec, ParamTable,
+    ParamUpdate, Tunable, checked, encode_param_frame,
+};
 #[cfg(feature = "chip-params")]
 pub use scalar::{Scalar, ScalarType};
 

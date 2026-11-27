@@ -1,10 +1,17 @@
-//! Writing and reading parameter update frames on a host, with the checks the chip will apply.
+//! Writing and reading chip parameter and metrics wire frames on a host, with the checks the
+//! chip will apply.
 
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::chip::wire::Reader;
-use crate::chip::{ParamError, ParamSpec, ParamUpdate, Scalar};
+use crate::chip::wire::{Reader, WIRE_VERSION};
+use crate::chip::{
+    PARAM_ENTRY_MAX_LEN, PARAM_FRAME_HEADER_LEN, ParamError, ParamFrameKind, ParamSpec,
+    ParamUpdate, Scalar, encode_param_frame,
+};
+pub use crate::chip::{
+    PipelineBudgetReport, StageMetricsReport, decode_pipeline_budget, decode_stage_metrics,
+};
 
 fn checked_update(
     names: &[&str],
@@ -69,4 +76,80 @@ pub fn decode_updates<'a>(
         decoded.push((name, update.value));
     }
     Ok(decoded)
+}
+
+fn encode_framed(
+    kind: ParamFrameKind,
+    names: &[&str],
+    specs: &[ParamSpec],
+    updates: &[(&str, Scalar)],
+) -> Result<Vec<u8>, ParamError> {
+    let mut checked = Vec::with_capacity(updates.len());
+    for &(name, value) in updates {
+        checked.push(checked_update(names, specs, name, value)?);
+    }
+    let mut buf = vec![0u8; PARAM_FRAME_HEADER_LEN + checked.len() * PARAM_ENTRY_MAX_LEN];
+    let len = encode_param_frame(kind, &checked, &mut buf)?;
+    buf.truncate(len);
+    Ok(buf)
+}
+
+/// Encodes validated parameter updates into a deterministic little-endian framed patch (`0x04`),
+/// ready for [`crate::chip::Tunable::apply_param_frame`].
+pub fn encode_patch_frame(
+    names: &[&str],
+    specs: &[ParamSpec],
+    updates: &[(&str, Scalar)],
+) -> Result<Vec<u8>, ParamError> {
+    encode_framed(ParamFrameKind::Patch, names, specs, updates)
+}
+
+/// Encodes validated parameter values into a deterministic little-endian framed snapshot (`0x03`).
+pub fn encode_snapshot_frame(
+    names: &[&str],
+    specs: &[ParamSpec],
+    updates: &[(&str, Scalar)],
+) -> Result<Vec<u8>, ParamError> {
+    encode_framed(ParamFrameKind::Snapshot, names, specs, updates)
+}
+
+/// Decodes a framed little-endian parameter snapshot (`0x03`) or patch (`0x04`) into raw
+/// `(id, Scalar)` entries without needing a parameter name table.
+pub fn decode_param_frame_raw(
+    frame: &[u8],
+) -> Result<(ParamFrameKind, Vec<ParamUpdate>), ParamError> {
+    let mut reader = Reader::new(frame);
+    let kind = ParamFrameKind::from_tag(reader.u8()?).ok_or(ParamError::Malformed)?;
+    if reader.u8()? != WIRE_VERSION {
+        return Err(ParamError::Malformed);
+    }
+    let count = usize::from(reader.u16_le()?);
+    let mut updates = Vec::with_capacity(count);
+    for _ in 0..count {
+        updates.push(ParamUpdate::decode_from_le(&mut reader)?);
+    }
+    reader.finish()?;
+    Ok((kind, updates))
+}
+
+/// Decoded named parameter snapshot or patch frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParamFrame<'a> {
+    pub kind: ParamFrameKind,
+    pub entries: Vec<(&'a str, Scalar)>,
+}
+
+/// Decodes a framed little-endian parameter snapshot (`0x03`) or patch (`0x04`) into named
+/// `(name, value)` pairs.
+pub fn decode_param_frame<'a>(
+    names: &'a [&str],
+    frame: &[u8],
+) -> Result<ParamFrame<'a>, ParamError> {
+    let (kind, raw) = decode_param_frame_raw(frame)?;
+    let mut entries = Vec::with_capacity(raw.len());
+    for update in raw {
+        let name = *names.get(usize::from(update.id)).ok_or(ParamError::Id)?;
+        entries.push((name, update.value));
+    }
+    Ok(ParamFrame { kind, entries })
 }
