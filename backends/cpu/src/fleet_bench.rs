@@ -435,6 +435,12 @@ impl FleetBenchTable {
         out
     }
 
+    /// Renders a deterministic RFC 4180 CSV Stretch-Ladder snapshot (sorted by `(device_id, width,
+    /// height, fourcc)`, CRLF line endings, proper quoting/escaping, strictly omitting `min`).
+    pub fn to_csv(&self) -> String {
+        crate::fleet_csv::bench_to_csv(self)
+    }
+
     /// Renders a deterministic RFC 8259 JSON Stretch-Ladder snapshot (zero external crates).
     pub fn to_json(&self) -> String {
         let mut out = String::from("{\"rows\":[");

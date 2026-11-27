@@ -1,0 +1,199 @@
+//! Zero-dependency RFC 4180 CSV exporters for [`FleetTelemetry`] and [`FleetBenchTable`].
+//!
+//! Uses deterministic board / resolution sorting, strict RFC 4180 quoting (`"..."` with doubled
+//! `""` whenever a field contains `,`, `"`, `\r`, or `\n`), CRLF (`\r\n`) record terminators, and
+//! exposes first-class `AVG / P50 / P90 / P99 / MAX` latency columns while strictly omitting `min`.
+
+use alloc::string::String;
+use core::fmt::Write as _;
+
+use crate::chip::StreamInfo;
+use crate::fleet::FleetTelemetry;
+use crate::fleet_bench::FleetBenchTable;
+
+const FLEET_CSV_HEADER: &str = "device_id,status,age_ms,stream_width,stream_height,stream_fourcc,detected_count,fps,avg_us,p50_us,p90_us,p99_us,max_us,cpu_pct,sram_used_kb,sram_total_kb,psram_used_kb,psram_total_kb,power_mw,energy_uwh,chip_temp_c,heap_used_bytes,overruns,fault_total,param_count\r\n";
+
+const BENCH_CSV_HEADER: &str = "device_id,width,height,fourcc,samples,fps,avg_us,p50_us,p90_us,p99_us,max_us,tier_met_fps,core0_pct,core1_pct,core2_pct,core3_pct,peak_chip_temp_c,peak_sensor_temp_c,sram_used_kb,sram_total_kb,sram_headroom_kb,psram_used_kb,psram_total_kb,psram_headroom_kb\r\n";
+
+/// Renders `fleet` as deterministic RFC 4180 CSV sorted lexicographically by `device_id`.
+pub(crate) fn fleet_to_csv(fleet: &FleetTelemetry, now_ms: u64, stale_after_ms: u64) -> String {
+    let mut out = String::from(FLEET_CSV_HEADER);
+    for (id, rec) in fleet.devices() {
+        write_csv_field(&mut out, id);
+        let status = if rec.is_stale(now_ms, stale_after_ms) {
+            "STALE"
+        } else {
+            "OK"
+        };
+        let _ = write!(out, ",{status},{}", rec.age_ms(now_ms));
+
+        match rec.stream_info {
+            Some(info) => {
+                let _ = write!(out, ",{},{}", info.width, info.height);
+                out.push(',');
+                write_csv_field(&mut out, &format_fourcc(&info));
+                let _ = write!(out, ",{}", info.detected_count);
+            }
+            None => out.push_str(",,,,"),
+        }
+
+        match rec.device_stats {
+            Some(ds) => {
+                out.push(',');
+                write_tenths(&mut out, ds.fps_x10);
+                let _ = write!(
+                    out,
+                    ",{},{},{},{},{}",
+                    ds.avg_us, ds.p50_us, ds.p90_us, ds.p99_us, ds.max_us
+                );
+            }
+            None => out.push_str(",,,,,,"),
+        }
+
+        out.push(',');
+        if let Some(pm) = rec.cpu_load_permille() {
+            write_tenths(&mut out, u32::from(pm));
+        }
+
+        match rec.system_metrics {
+            Some(sys) => {
+                let _ = write!(
+                    out,
+                    ",{},{},{},{}",
+                    sys.sram_used_kb, sys.sram_total_kb, sys.psram_used_kb, sys.psram_total_kb
+                );
+            }
+            None => out.push_str(",,,,"),
+        }
+
+        match rec.power_metrics {
+            Some(pwr) => {
+                let _ = write!(out, ",{},{}", pwr.power_mw, pwr.energy_uwh);
+            }
+            None => out.push_str(",,"),
+        }
+
+        out.push(',');
+        if let Some(t) = rec
+            .system_metrics
+            .and_then(|s| s.chip_temp_c_x10())
+            .or_else(|| rec.device_stats.and_then(|s| s.temp_c_x10()))
+        {
+            write_signed_tenths(&mut out, i32::from(t));
+        }
+
+        out.push(',');
+        if let Some(ds) = rec.device_stats {
+            let _ = write!(out, "{}", ds.heap_used_bytes);
+        }
+
+        out.push(',');
+        if let Some(b) = &rec.budget {
+            let _ = write!(out, "{}", b.overruns);
+        }
+
+        let _ = write!(out, ",{},{}\r\n", rec.fault_total, rec.params.len());
+    }
+    out
+}
+
+/// Renders `table` as deterministic RFC 4180 CSV sorted by `(device_id, width, height, fourcc)`.
+pub(crate) fn bench_to_csv(table: &FleetBenchTable) -> String {
+    let mut out = String::from(BENCH_CSV_HEADER);
+    for r in table.rows() {
+        write_csv_field(&mut out, &r.device_id);
+        let _ = write!(out, ",{},{}", r.width, r.height);
+        out.push(',');
+        write_csv_field(&mut out, &r.fourcc);
+        let _ = write!(out, ",{}", r.samples);
+        out.push(',');
+        write_tenths(&mut out, r.fps_x10);
+        let _ = write!(
+            out,
+            ",{},{},{},{},{}",
+            r.avg_us, r.p50_us, r.p90_us, r.p99_us, r.max_us
+        );
+
+        out.push(',');
+        if let Some(t) = r.tier_met {
+            let _ = write!(out, "{}", t.target_fps);
+        }
+
+        let count = usize::from(r.core_count).min(4);
+        for core_idx in 0..4 {
+            out.push(',');
+            if core_idx < count {
+                write_tenths(&mut out, u32::from(r.core_permille[core_idx]));
+            }
+        }
+
+        out.push(',');
+        if let Some(t) = r.peak_chip_temp_c_x10 {
+            write_signed_tenths(&mut out, i32::from(t));
+        }
+        out.push(',');
+        if let Some(t) = r.peak_sensor_temp_c_x10 {
+            write_signed_tenths(&mut out, i32::from(t));
+        }
+
+        let _ = write!(
+            out,
+            ",{},{},{},{},{},{}\r\n",
+            r.sram_used_kb,
+            r.sram_total_kb,
+            r.sram_headroom_kb,
+            r.psram_used_kb,
+            r.psram_total_kb,
+            r.psram_headroom_kb
+        );
+    }
+    out
+}
+
+fn write_csv_field(out: &mut String, field: &str) {
+    let needs_quotes = field
+        .bytes()
+        .any(|b| matches!(b, b',' | b'"' | b'\r' | b'\n'));
+    if !needs_quotes {
+        out.push_str(field);
+        return;
+    }
+    out.push('"');
+    for ch in field.chars() {
+        if ch == '"' {
+            out.push_str("\"\"");
+        } else {
+            out.push(ch);
+        }
+    }
+    out.push('"');
+}
+
+fn format_fourcc(info: &StreamInfo) -> String {
+    let mut len = 4;
+    while len > 0 && info.fourcc[len - 1] == b' ' {
+        len -= 1;
+    }
+    let mut s = String::with_capacity(len);
+    for &b in &info.fourcc[..len] {
+        s.push(if (0x20..=0x7e).contains(&b) {
+            b as char
+        } else {
+            '?'
+        });
+    }
+    s
+}
+
+fn write_tenths(out: &mut String, value_x10: u32) {
+    let _ = write!(out, "{}.{}", value_x10 / 10, value_x10 % 10);
+}
+
+fn write_signed_tenths(out: &mut String, value_x10: i32) {
+    if value_x10 < 0 {
+        out.push('-');
+        write_tenths(out, value_x10.unsigned_abs());
+    } else {
+        write_tenths(out, value_x10 as u32);
+    }
+}

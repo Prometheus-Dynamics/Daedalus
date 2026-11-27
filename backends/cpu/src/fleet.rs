@@ -319,6 +319,12 @@ impl FleetTelemetry {
         crate::fleet_openmetrics::format_prometheus(self)
     }
 
+    /// Renders deterministic RFC 4180 CSV (sorted by `device_id`, CRLF line endings, proper
+    /// quoting/escaping, strictly omitting `min` latency).
+    pub fn to_csv(&self, now_ms: u64, stale_after_ms: u64) -> String {
+        crate::fleet_csv::fleet_to_csv(self, now_ms, stale_after_ms)
+    }
+
     /// Serializes a deterministic RFC 8259 JSON snapshot of the entire fleet (`now_ms`,
     /// `stale_after_ms`, and `devices` sorted lexicographically by `device_id`) without external
     /// serialization crates.
