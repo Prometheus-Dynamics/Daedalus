@@ -73,6 +73,9 @@ mod chip_stall;
 #[path = "chip_system_metrics.rs"]
 mod chip_system_metrics;
 #[cfg(feature = "chip")]
+#[path = "chip_throughput.rs"]
+mod chip_throughput;
+#[cfg(feature = "chip")]
 #[path = "chip_triple_slot.rs"]
 mod chip_triple_slot;
 #[cfg(feature = "chip-params")]

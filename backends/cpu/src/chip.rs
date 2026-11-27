@@ -28,6 +28,7 @@ mod stats;
 mod str_buf;
 mod system_metrics;
 mod telemetry;
+mod throughput;
 mod triple_slot;
 pub mod wire;
 
@@ -84,6 +85,7 @@ pub use stats::{
 pub use str_buf::StrBuf;
 pub use system_metrics::{CoreLoadTracker, StreamInfo, SystemMetrics};
 pub use telemetry::{TelemetryConfig, TelemetryDue, TelemetryScheduler};
+pub use throughput::{ThroughputMeter, format_rate_bps, rate_per_sec_from_us};
 pub use triple_slot::{TripleReader, TripleSlot, TripleWriter};
 
 /// Pushes to edge `edge`.
