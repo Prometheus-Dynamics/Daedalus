@@ -695,3 +695,94 @@ fn fleet_telemetry_aggregates_all_tags_tracks_staleness_and_formats_deterministi
     assert!(fleet.remove("node-a").is_some());
     assert_eq!(fleet.len(), 1);
 }
+
+#[cfg(feature = "std")]
+#[test]
+fn param_table_dirty_bitmask_emits_minimal_delta_patch_with_zero_alloc() {
+    use daedalus_cpu::param_host::{decode_param_frame, decode_param_frame_raw};
+
+    const NAMES: [&str; 4] = ["cv.mode", "cv.threshold", "cv.invert", "ae.exposure"];
+    const SPECS: [ParamSpec; 4] = [
+        ParamSpec {
+            kind: ScalarKind::U8,
+            min: Scalar::U8(0),
+            max: Scalar::U8(3),
+        },
+        ParamSpec::full(ScalarKind::U8),
+        ParamSpec::full(ScalarKind::Bool),
+        ParamSpec::full(ScalarKind::U16),
+    ];
+
+    let mut table = ParamTable::new(
+        &SPECS,
+        [
+            Scalar::U8(0),
+            Scalar::U8(128),
+            Scalar::Bool(false),
+            Scalar::U16(1000),
+        ],
+    );
+    let mut patch_buf = [0u8; ParamTable::<4>::WIRE_FRAME_MAX_LEN];
+
+    let ((empty_res, len_one, len_two, too_small_res, after_clear), allocated) = counted(|| {
+        // Fresh table has no dirty bits and emits None.
+        assert!(!table.has_dirty());
+        assert_eq!(table.dirty_mask(), 0);
+        let empty_res = table.encode_dirty_patch_frame(&mut patch_buf).unwrap();
+
+        // Setting a knob to its current value does not mark dirty.
+        table.set(1, 128u8).unwrap();
+        assert!(!table.has_dirty());
+
+        // Changing 1 knob (slot 1: cv.threshold = 190) sets only bit 1 and emits a 1-entry 0x04 patch (8 bytes).
+        table.set(1, 190u8).unwrap();
+        assert_eq!(table.dirty_mask(), 1u64 << 1);
+        let len_one = table
+            .take_dirty_patch_frame(&mut patch_buf)
+            .unwrap()
+            .unwrap();
+        assert!(!table.has_dirty());
+
+        // Changing 2 knobs (slot 0 and slot 3): undersized buffer fails without clearing dirty bits.
+        table.set(0, 2u8).unwrap();
+        table.set(3, 2500u16).unwrap();
+        assert_eq!(table.dirty_mask(), (1u64 << 0) | (1u64 << 3));
+        let mut tiny = [0u8; 6];
+        let too_small_res = table.take_dirty_patch_frame(&mut tiny);
+        assert_eq!(table.dirty_mask(), (1u64 << 0) | (1u64 << 3));
+
+        // Encoding into full buffer succeeds and clears dirty mask.
+        let len_two = table
+            .take_dirty_patch_frame(&mut patch_buf)
+            .unwrap()
+            .unwrap();
+        let after_clear = table.encode_dirty_patch_frame(&mut patch_buf).unwrap();
+        (empty_res, len_one, len_two, too_small_res, after_clear)
+    });
+
+    assert_eq!(allocated, 0);
+    assert_eq!(empty_res, None);
+    assert_eq!(len_one, 4 + 4); // header(4) + id(2) + kind(1) + u8(1)
+    assert_eq!(too_small_res, Err(WireError));
+    assert_eq!(after_clear, None);
+
+    // Host decodes the 2-entry delta patch (only slots 0 and 3, NOT 1 or 2).
+    let decoded = decode_param_frame(&NAMES, &patch_buf[..len_two]).unwrap();
+    assert_eq!(decoded.kind, ParamFrameKind::Patch);
+    assert_eq!(
+        decoded.entries,
+        vec![
+            ("cv.mode", Scalar::U8(2)),
+            ("ae.exposure", Scalar::U16(2500)),
+        ]
+    );
+    let (raw_kind, raw) = decode_param_frame_raw(&patch_buf[..len_two]).unwrap();
+    assert_eq!(raw_kind, ParamFrameKind::Patch);
+    assert_eq!(raw.len(), 2);
+
+    // mark_all_dirty marks every slot 0..4.
+    table.mark_all_dirty();
+    assert_eq!(table.dirty_mask(), 0b1111);
+    table.clear_dirty();
+    assert!(!table.has_dirty());
+}

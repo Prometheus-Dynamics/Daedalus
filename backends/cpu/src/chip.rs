@@ -24,7 +24,7 @@ pub use clock::Clock;
 pub use daedalus_runner::{FixedQueue as Queue, Overflow, QueueFull};
 pub use epoch_dispatch::{EpochDispatch, PollEpoch};
 pub use errors::ChipError;
-pub use health::HealthMonitor;
+pub use health::{DeadlinePacer, HealthMonitor};
 pub use metrics::{
     BudgetStatus, FrameTimer, PipelineBudget, PipelineRunner, STAGE_STAT_WIRE_LEN, StageClock,
     StageMetrics, StageStat,

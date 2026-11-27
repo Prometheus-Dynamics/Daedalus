@@ -267,11 +267,20 @@ impl ParamUpdate {
 /// Gives bare-metal firmware drop-in parameter storage without generated code or proc macros:
 /// construct with [`Self::new`] in a `const`/`static` or on the stack, read typed values via
 /// [`Self::get`], apply single or batched host updates via [`Tunable::apply_update`] /
-/// [`Tunable::apply_updates`], and publish snapshots back with [`Tunable::encode_snapshot`].
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// [`Tunable::apply_updates`], publish full snapshots with [`Tunable::encode_snapshot_frame`], or
+/// emit minimal dirty-only `0x04` patches with [`Self::encode_dirty_patch_frame`].
+#[derive(Clone, Copy, Debug)]
 pub struct ParamTable<const N: usize> {
     specs: &'static [ParamSpec; N],
     values: [Scalar; N],
+    dirty_mask: u64,
+    dirty_overflow: bool,
+}
+
+impl<const N: usize> PartialEq for ParamTable<N> {
+    fn eq(&self, other: &Self) -> bool {
+        self.specs == other.specs && self.values == other.values
+    }
 }
 
 impl<const N: usize> ParamTable<N> {
@@ -280,13 +289,16 @@ impl<const N: usize> ParamTable<N> {
     /// Worst-case byte length of a framed LE snapshot/patch ([`Tunable::encode_snapshot_frame`]).
     pub const WIRE_FRAME_MAX_LEN: usize = PARAM_FRAME_HEADER_LEN + N * PARAM_ENTRY_MAX_LEN;
 
-    /// Builds a table with `defaults`. `const fn` so a table can sit in a `static` with no setup.
+    /// Builds a table with `defaults` (all dirty bits cleared). `const fn` so a table can sit in a
+    /// `static` with no setup.
     ///
     /// Use [`Self::try_new`] when `defaults` should be checked and coerced against `specs`.
     pub const fn new(specs: &'static [ParamSpec; N], defaults: [Scalar; N]) -> Self {
         Self {
             specs,
             values: defaults,
+            dirty_mask: 0,
+            dirty_overflow: false,
         }
     }
 
@@ -301,6 +313,8 @@ impl<const N: usize> ParamTable<N> {
         Ok(Self {
             specs,
             values: defaults,
+            dirty_mask: 0,
+            dirty_overflow: false,
         })
     }
 
@@ -320,6 +334,101 @@ impl<const N: usize> ParamTable<N> {
         N == 0
     }
 
+    /// Bitmask of slots `0..64` modified since creation or the last [`Self::clear_dirty`].
+    #[inline]
+    pub const fn dirty_mask(&self) -> u64 {
+        self.dirty_mask
+    }
+
+    /// Returns `true` if any slot has changed since creation or the last [`Self::clear_dirty`].
+    #[inline]
+    pub const fn has_dirty(&self) -> bool {
+        self.dirty_mask != 0 || self.dirty_overflow
+    }
+
+    /// Marks slot `id` dirty (`id >= N` is ignored).
+    #[inline]
+    pub fn mark_dirty(&mut self, id: usize) {
+        if id >= N {
+            return;
+        }
+        if id < 64 {
+            self.dirty_mask |= 1u64 << id;
+        } else {
+            self.dirty_overflow = true;
+        }
+    }
+
+    /// Marks every slot (`0..N`) dirty.
+    pub fn mark_all_dirty(&mut self) {
+        if N == 0 {
+            return;
+        }
+        if N >= 64 {
+            self.dirty_mask = u64::MAX;
+            self.dirty_overflow = N > 64;
+        } else {
+            self.dirty_mask = (1u64 << N) - 1;
+            self.dirty_overflow = false;
+        }
+    }
+
+    /// Clears all dirty bits.
+    #[inline]
+    pub fn clear_dirty(&mut self) {
+        self.dirty_mask = 0;
+        self.dirty_overflow = false;
+    }
+
+    #[inline]
+    fn is_slot_dirty(&self, id: usize) -> bool {
+        if id < 64 {
+            (self.dirty_mask & (1u64 << id)) != 0
+        } else {
+            self.dirty_overflow
+        }
+    }
+
+    /// Encodes only the currently dirty slots into a deterministic little-endian `0x04` patch
+    /// frame (`Ok(None)` when no slots are dirty).
+    ///
+    /// Leaves dirty bits intact so the caller can call [`Self::clear_dirty`] once transmission
+    /// succeeds (or use [`Self::take_dirty_patch_frame`] to encode and clear atomically).
+    pub fn encode_dirty_patch_frame(&self, buf: &mut [u8]) -> Result<Option<usize>, WireError> {
+        if !self.has_dirty() {
+            return Ok(None);
+        }
+        let mut count = 0u16;
+        for id in 0..N {
+            if self.is_slot_dirty(id) {
+                count = count.checked_add(1).ok_or(WireError)?;
+            }
+        }
+        if count == 0 {
+            return Ok(None);
+        }
+        let mut out = SliceWriter::new(buf);
+        out.put(&[TAG_PARAM_PATCH, WIRE_VERSION]);
+        out.u16_le(count);
+        for (id, &value) in self.values.iter().enumerate() {
+            if self.is_slot_dirty(id) {
+                let id = u16::try_from(id).map_err(|_| WireError)?;
+                ParamUpdate { id, value }.encode_le(&mut out);
+            }
+        }
+        out.finish().map(Some)
+    }
+
+    /// Encodes dirty slots via [`Self::encode_dirty_patch_frame`] and clears dirty bits on
+    /// success. If encoding fails (for example `buf` is too small), dirty bits remain set.
+    pub fn take_dirty_patch_frame(&mut self, buf: &mut [u8]) -> Result<Option<usize>, WireError> {
+        let len = self.encode_dirty_patch_frame(buf)?;
+        if len.is_some() {
+            self.clear_dirty();
+        }
+        Ok(len)
+    }
+
     /// Reads parameter `id` as `T`, returning `None` if `id` is out of range or has another type.
     pub fn get<T: ScalarType>(&self, id: usize) -> Option<T> {
         self.values.get(id).copied().and_then(T::from_scalar)
@@ -336,7 +445,12 @@ impl<const N: usize> Tunable for ParamTable<N> {
     fn set_param(&mut self, id: u16, value: Scalar) -> Result<(), ParamError> {
         let at = usize::from(id);
         let spec = self.specs.get(at).ok_or(ParamError::Id)?;
-        self.values[at] = spec.check(value)?;
+        let next = spec.check(value)?;
+        let prev = self.values[at];
+        self.values[at] = next;
+        if prev.kind() != next.kind() || prev.bits() != next.bits() {
+            self.mark_dirty(at);
+        }
         Ok(())
     }
 

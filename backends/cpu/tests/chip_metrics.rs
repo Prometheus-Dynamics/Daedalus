@@ -11,9 +11,10 @@ use daedalus_cpu::chip::wire::{
     TAG_DEVICE_STATS, TAG_PIPELINE_BUDGET, TAG_STAGE_METRICS, WIRE_VERSION, WireError,
 };
 use daedalus_cpu::chip::{
-    BudgetStatus, DeviceStats, FpsMeter, HealthMonitor, LatencyHist, PerfTier, PipelineBudget,
-    PipelineRunner, StageClock, StageMetrics, StageStat, StrBuf, TelemetryConfig, TelemetryDue,
-    TelemetryScheduler, decode_pipeline_budget, decode_stage_metrics, period_us_to_fps_x10,
+    BudgetStatus, DeadlinePacer, DeviceStats, FpsMeter, HealthMonitor, LatencyHist, PerfTier,
+    PipelineBudget, PipelineRunner, StageClock, StageMetrics, StageStat, StrBuf, TelemetryConfig,
+    TelemetryDue, TelemetryScheduler, decode_pipeline_budget, decode_stage_metrics,
+    period_us_to_fps_x10,
 };
 
 #[test]
@@ -677,6 +678,60 @@ fn perf_tier_device_stats_hud_and_health_monitor_work_with_zero_alloc() {
         health.reset();
         assert_eq!(health.seen_mask(), 0);
         assert_eq!(health.stale_mask(t2), 0b1_1111);
+    });
+    assert_eq!(allocated, 0);
+}
+
+#[test]
+fn deadline_pacer_is_12_bytes_drift_free_stall_clamped_and_wraparound_safe() {
+    assert_eq!(size_of::<DeadlinePacer>(), 12);
+
+    const INIT: DeadlinePacer = DeadlinePacer::with_max_catchup(10_000, 2);
+    let mut pacer = INIT;
+    assert_eq!(pacer.period_us(), 10_000);
+    assert_eq!(pacer.max_catchup(), 2);
+    assert!(!pacer.is_armed());
+
+    let ((), allocated) = counted(|| {
+        // Explicit arm(1_000) schedules first deadline at 11_000.
+        pacer.arm(1_000);
+        assert!(pacer.is_armed());
+        assert_eq!(pacer.next_deadline_us(), 11_000);
+        assert_eq!(pacer.time_until_due_us(10_999), 1);
+        assert_eq!(pacer.poll_due(10_999), 0);
+
+        // Late poll at 11_300 (+300 us jitter) fires 1 tick and stays phase-locked at 21_000 (zero drift!).
+        assert_eq!(pacer.poll_due(11_300), 1);
+        assert_eq!(pacer.next_deadline_us(), 21_000);
+        assert_eq!(pacer.time_until_due_us(11_300), 9_700);
+
+        // 2 periods elapsed cleanly (at 31_050): returns 2 ticks, advances to 41_000.
+        assert_eq!(pacer.poll_due(31_050), 2);
+        assert_eq!(pacer.next_deadline_us(), 41_000);
+
+        // Long stall (at 105_000 -> 7 periods late > max_catchup=2): clamps to 2 and re-phases to 115_000.
+        assert_eq!(pacer.poll_due(105_000), 2);
+        assert_eq!(pacer.next_deadline_us(), 115_000);
+        assert_eq!(pacer.poll_due(114_999), 0);
+
+        // u32::MAX wraparound test.
+        let t0 = u32::MAX - 5_000;
+        pacer.arm(t0);
+        let expected_first = t0.wrapping_add(10_000); // 4_999
+        assert_eq!(pacer.next_deadline_us(), expected_first);
+        assert_eq!(pacer.poll_due(u32::MAX - 100), 0);
+        assert_eq!(pacer.time_until_due_us(u32::MAX - 100), 5_100);
+        assert_eq!(pacer.poll_due(expected_first.wrapping_add(50)), 1);
+        assert_eq!(
+            pacer.next_deadline_us(),
+            expected_first.wrapping_add(10_000)
+        );
+
+        // Reset disarms; next poll_due fires immediately (1) and arms at now + period.
+        pacer.reset();
+        assert!(!pacer.is_armed());
+        assert_eq!(pacer.poll_due(500), 1);
+        assert_eq!(pacer.next_deadline_us(), 10_500);
     });
     assert_eq!(allocated, 0);
 }
