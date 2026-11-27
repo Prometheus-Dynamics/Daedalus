@@ -17,8 +17,11 @@ use super::rolling_hist::RollingLatencyHist;
 use super::stats::{CpuLoadMeter, DeviceStats, FpsMeter, LatencyHist};
 use super::str_buf::StrBuf;
 use super::system_metrics::{StreamInfo, SystemMetrics};
+use super::telemetry::{
+    AUX_BOOT, AUX_CAMERA, AUX_LINK, AUX_POWER, AUX_SENSOR, AUX_STREAM, AUX_SYS, TelemetryConfig,
+    TelemetryScheduler,
+};
 pub use super::telemetry::{DeviceContext, TelemetryExtras};
-use super::telemetry::{TelemetryConfig, TelemetryScheduler};
 
 /// Default bucket count for [`ChipTelemetry`]'s embedded [`LatencyHist`] (`base_shift = 4`:
 /// `16 us` resolution up to `131 ms` in 52 B RAM).
@@ -28,13 +31,6 @@ const DEFAULT_HIST_BASE_SHIFT: u8 = 4;
 /// Default octave count for [`ChipTelemetry`]'s opt-in [`RollingLogLinearHist`] (`16` octaves
 /// x 8 sub-buckets = `0..262_143 us` at `1 us` base resolution with `<= 6.25%` quantile error).
 pub const DEFAULT_HDR_OCTAVES: usize = 16;
-
-const AUX_SYS: u8 = 1 << 0;
-const AUX_STREAM: u8 = 1 << 1;
-const AUX_POWER: u8 = 1 << 2;
-const AUX_LINK: u8 = 1 << 3;
-const AUX_SENSOR: u8 = 1 << 4;
-const AUX_BOOT: u8 = 1 << 5;
 
 /// Zero-alloc bare-metal telemetry facade tying together stage budgets, frame-rate metering,
 /// latency percentiles, CPU load, scheduled wire emission, and an offline fault ring.
@@ -244,6 +240,19 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         self.set_emit_aux(AUX_BOOT, enable);
     }
 
+    /// Opts into scheduling tag `0x0D` [`super::CameraMetrics`] frames on the same cadence as
+    /// `0x05` [`DeviceStats`].
+    pub const fn with_camera_metrics(mut self) -> Self {
+        self.emit_aux |= AUX_CAMERA;
+        self
+    }
+
+    /// Enables or disables automatic tag `0x0D` [`super::CameraMetrics`] scheduling at runtime.
+    #[inline]
+    pub fn set_emit_camera_metrics(&mut self, enable: bool) {
+        self.set_emit_aux(AUX_CAMERA, enable);
+    }
+
     /// Records one pipeline stage duration in microseconds (`0..STAGES`).
     #[inline]
     pub fn record_stage(&mut self, stage: usize, duration_us: u32) -> bool {
@@ -369,6 +378,12 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         self.pending_aux |= AUX_BOOT;
     }
 
+    /// Queues an immediate `0x0D` `CameraMetrics` frame on the next `_extras` poll.
+    #[inline]
+    pub fn request_camera_metrics(&mut self) {
+        self.pending_aux |= AUX_CAMERA;
+    }
+
     /// Queues an immediate `0x02` `PipelineBudget` frame on the next poll.
     #[inline]
     pub fn request_budget(&mut self) {
@@ -486,9 +501,7 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
             system: sys,
             stream,
             power,
-            link: None,
-            sensor: None,
-            boot: None,
+            ..TelemetryExtras::EMPTY
         };
         self.poll_next_device_frame_extras(ctx, &extras, out_buf)
     }
@@ -580,9 +593,7 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
             system: sys,
             stream,
             power,
-            link: None,
-            sensor: None,
-            boot: None,
+            ..TelemetryExtras::EMPTY
         };
         self.poll_next_wire_frame_extras(ctx, &extras, params, out_buf)
     }
@@ -651,49 +662,7 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         extras: &TelemetryExtras<'_>,
         out_buf: &mut [u8],
     ) -> Option<usize> {
-        if (self.pending_aux & AUX_SYS) != 0
-            && let Some(m) = extras.system
-            && let Ok(n) = m.encode(out_buf)
-        {
-            self.pending_aux &= !AUX_SYS;
-            return Some(n);
-        }
-        if (self.pending_aux & AUX_STREAM) != 0
-            && let Some(s) = extras.stream
-            && let Ok(n) = s.encode(out_buf)
-        {
-            self.pending_aux &= !AUX_STREAM;
-            return Some(n);
-        }
-        if (self.pending_aux & AUX_POWER) != 0
-            && let Some(p) = extras.power
-            && let Ok(n) = p.encode(out_buf)
-        {
-            self.pending_aux &= !AUX_POWER;
-            return Some(n);
-        }
-        if (self.pending_aux & AUX_LINK) != 0
-            && let Some(l) = extras.link
-            && let Ok(n) = l.encode(out_buf)
-        {
-            self.pending_aux &= !AUX_LINK;
-            return Some(n);
-        }
-        if (self.pending_aux & AUX_SENSOR) != 0
-            && let Some(s) = extras.sensor
-            && let Ok(n) = s.encode(out_buf)
-        {
-            self.pending_aux &= !AUX_SENSOR;
-            return Some(n);
-        }
-        if (self.pending_aux & AUX_BOOT) != 0
-            && let Some(b) = extras.boot
-            && let Ok(n) = b.encode(out_buf)
-        {
-            self.pending_aux &= !AUX_BOOT;
-            return Some(n);
-        }
-        None
+        extras.encode_next(&mut self.pending_aux, out_buf)
     }
 
     fn try_emit_budget(&mut self, out_buf: &mut [u8]) -> Option<usize> {

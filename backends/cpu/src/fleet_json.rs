@@ -4,8 +4,8 @@ use alloc::string::String;
 use core::fmt::Write as _;
 
 use crate::chip::{
-    BootMetrics, DeviceStats, FaultEvent, LinkMetrics, PipelineBudgetReport, PowerMetrics, Scalar,
-    SensorMetrics, StageMetricsReport, StageStat, StreamInfo, SystemMetrics,
+    BootMetrics, CameraMetrics, DeviceStats, FaultEvent, LinkMetrics, PipelineBudgetReport,
+    PowerMetrics, Scalar, SensorMetrics, StageMetricsReport, StageStat, StreamInfo, SystemMetrics,
 };
 use crate::fleet::{DeviceRecord, FleetTelemetry};
 
@@ -85,6 +85,12 @@ fn write_device_json(
         ",\"boot_metrics\":",
         rec.boot_metrics.as_ref(),
         write_boot_metrics_json,
+    );
+    write_opt_obj(
+        out,
+        ",\"camera_metrics\":",
+        rec.camera_metrics.as_ref(),
+        write_camera_metrics_json,
     );
     write_opt_obj(out, ",\"budget\":", rec.budget.as_ref(), write_budget_json);
     write_opt_obj(
@@ -261,6 +267,29 @@ fn write_boot_metrics_json(out: &mut String, b: &BootMetrics) {
         b.is_pending_verify(),
         b.is_rollback(),
         b.is_safe_mode()
+    );
+}
+
+fn write_camera_metrics_json(out: &mut String, c: &CameraMetrics) {
+    let _ = write!(
+        out,
+        "{{\"width\":{},\"height\":{},\"sensor_fps_x10\":{},\"exposure_us\":{},\"gain_q8\":{},\"disp_boost_q8\":{},\"mean_luma\":{},\"wb_gains_q8\":[{},{},{}],\"csi_drops\":{},\"display_underruns\":{},\"flags\":{},\"ae_locked\":{},\"awb_locked\":{},\"test_pattern\":{}}}",
+        c.width,
+        c.height,
+        c.sensor_fps_x10,
+        c.exposure_us,
+        c.gain_q8,
+        c.disp_boost_q8,
+        c.mean_luma,
+        c.wb_gains_q8[0],
+        c.wb_gains_q8[1],
+        c.wb_gains_q8[2],
+        c.csi_drops,
+        c.display_underruns,
+        c.flags,
+        c.is_ae_locked(),
+        c.is_awb_locked(),
+        c.is_test_pattern()
     );
 }
 

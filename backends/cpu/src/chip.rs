@@ -2,6 +2,7 @@
 
 mod bench;
 mod boot;
+mod camera;
 mod chip_telemetry;
 mod clock;
 mod drop_stats;
@@ -41,6 +42,7 @@ use daedalus_abi::{FixedError, StepCx};
 pub use crate::scalar_kind::ScalarKind;
 pub use bench::{BenchSummary, DEFAULT_BENCH_BASE_SHIFT, run_bench, run_bench_with_shift};
 pub use boot::{BootMetrics, ResetReason};
+pub use camera::CameraMetrics;
 pub use chip_telemetry::{
     ChipTelemetry, DEFAULT_HDR_OCTAVES, DEFAULT_HIST_BUCKETS, DeviceContext, TelemetryExtras,
 };

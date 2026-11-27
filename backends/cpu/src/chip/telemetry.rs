@@ -5,6 +5,7 @@
 //! changed or on an optional heartbeat cadence), keeping serial/network bandwidth minimal.
 
 use super::boot::BootMetrics;
+use super::camera::CameraMetrics;
 use super::link::LinkMetrics;
 use super::metrics::BudgetStatus;
 use super::power::PowerMetrics;
@@ -202,9 +203,18 @@ impl DeviceContext {
     };
 }
 
+pub(crate) const AUX_SYS: u8 = 1 << 0;
+pub(crate) const AUX_STREAM: u8 = 1 << 1;
+pub(crate) const AUX_POWER: u8 = 1 << 2;
+pub(crate) const AUX_LINK: u8 = 1 << 3;
+pub(crate) const AUX_SENSOR: u8 = 1 << 4;
+pub(crate) const AUX_BOOT: u8 = 1 << 5;
+pub(crate) const AUX_CAMERA: u8 = 1 << 6;
+
 /// Optional auxiliary telemetry snapshots (`0x07` [`SystemMetrics`], `0x08` [`StreamInfo`],
 /// `0x09` [`PowerMetrics`], `0x0A` [`LinkMetrics`], `0x0B` [`SensorMetrics`], `0x0C`
-/// [`BootMetrics`]) passed to [`super::ChipTelemetry::poll_next_device_frame_extras`] and
+/// [`BootMetrics`], `0x0D` [`CameraMetrics`]) passed to
+/// [`super::ChipTelemetry::poll_next_device_frame_extras`] and
 /// [`super::ChipTelemetry::poll_next_wire_frame_extras`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TelemetryExtras<'a> {
@@ -214,6 +224,7 @@ pub struct TelemetryExtras<'a> {
     pub link: Option<&'a LinkMetrics>,
     pub sensor: Option<&'a SensorMetrics>,
     pub boot: Option<&'a BootMetrics>,
+    pub camera: Option<&'a CameraMetrics>,
 }
 
 impl<'a> TelemetryExtras<'a> {
@@ -224,6 +235,7 @@ impl<'a> TelemetryExtras<'a> {
         link: None,
         sensor: None,
         boot: None,
+        camera: None,
     };
 
     pub const fn with_system(mut self, system: &'a SystemMetrics) -> Self {
@@ -254,5 +266,63 @@ impl<'a> TelemetryExtras<'a> {
     pub const fn with_boot(mut self, boot: &'a BootMetrics) -> Self {
         self.boot = Some(boot);
         self
+    }
+
+    pub const fn with_camera(mut self, camera: &'a CameraMetrics) -> Self {
+        self.camera = Some(camera);
+        self
+    }
+
+    pub(crate) fn encode_next(&self, pending_aux: &mut u8, out_buf: &mut [u8]) -> Option<usize> {
+        if (*pending_aux & AUX_SYS) != 0
+            && let Some(m) = self.system
+            && let Ok(n) = m.encode(out_buf)
+        {
+            *pending_aux &= !AUX_SYS;
+            return Some(n);
+        }
+        if (*pending_aux & AUX_STREAM) != 0
+            && let Some(s) = self.stream
+            && let Ok(n) = s.encode(out_buf)
+        {
+            *pending_aux &= !AUX_STREAM;
+            return Some(n);
+        }
+        if (*pending_aux & AUX_POWER) != 0
+            && let Some(p) = self.power
+            && let Ok(n) = p.encode(out_buf)
+        {
+            *pending_aux &= !AUX_POWER;
+            return Some(n);
+        }
+        if (*pending_aux & AUX_LINK) != 0
+            && let Some(l) = self.link
+            && let Ok(n) = l.encode(out_buf)
+        {
+            *pending_aux &= !AUX_LINK;
+            return Some(n);
+        }
+        if (*pending_aux & AUX_SENSOR) != 0
+            && let Some(s) = self.sensor
+            && let Ok(n) = s.encode(out_buf)
+        {
+            *pending_aux &= !AUX_SENSOR;
+            return Some(n);
+        }
+        if (*pending_aux & AUX_BOOT) != 0
+            && let Some(b) = self.boot
+            && let Ok(n) = b.encode(out_buf)
+        {
+            *pending_aux &= !AUX_BOOT;
+            return Some(n);
+        }
+        if (*pending_aux & AUX_CAMERA) != 0
+            && let Some(c) = self.camera
+            && let Ok(n) = c.encode(out_buf)
+        {
+            *pending_aux &= !AUX_CAMERA;
+            return Some(n);
+        }
+        None
     }
 }

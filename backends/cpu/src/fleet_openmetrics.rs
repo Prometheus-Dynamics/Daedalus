@@ -384,6 +384,71 @@ fn render(fleet: &FleetTelemetry, openmetrics: bool) -> String {
         }
     }
 
+    // 12. CameraMetrics families (emitted only when at least one device reports tag 0x0D)
+    if devices.iter().any(|(_, r)| r.camera_metrics.is_some()) {
+        out.push_str("# HELP mcu_camera_sensor_fps Camera sensor capture rate in FPS.\n");
+        out.push_str("# TYPE mcu_camera_sensor_fps gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(c) = rec.camera_metrics {
+                out.push_str("mcu_camera_sensor_fps{device=\"");
+                write_escaped_label(&mut out, id);
+                out.push_str("\"} ");
+                write_tenths(&mut out, u32::from(c.sensor_fps_x10));
+                out.push('\n');
+            }
+        }
+        out.push_str("# HELP mcu_camera_exposure_us Camera exposure time in microseconds.\n");
+        out.push_str("# TYPE mcu_camera_exposure_us gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(c) = rec.camera_metrics {
+                out.push_str("mcu_camera_exposure_us{device=\"");
+                write_escaped_label(&mut out, id);
+                let _ = writeln!(out, "\"}} {}", c.exposure_us);
+            }
+        }
+        out.push_str("# HELP mcu_camera_mean_luma Mean captured frame luminance (0-255).\n");
+        out.push_str("# TYPE mcu_camera_mean_luma gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(c) = rec.camera_metrics {
+                out.push_str("mcu_camera_mean_luma{device=\"");
+                write_escaped_label(&mut out, id);
+                let _ = writeln!(out, "\"}} {}", c.mean_luma);
+            }
+        }
+        if openmetrics {
+            out.push_str("# HELP mcu_camera_csi_drops Cumulative CSI capture frame drops.\n");
+            out.push_str("# TYPE mcu_camera_csi_drops counter\n");
+        } else {
+            out.push_str("# HELP mcu_camera_csi_drops_total Cumulative CSI capture frame drops.\n");
+            out.push_str("# TYPE mcu_camera_csi_drops_total counter\n");
+        }
+        for &(id, rec) in &devices {
+            if let Some(c) = rec.camera_metrics {
+                out.push_str("mcu_camera_csi_drops_total{device=\"");
+                write_escaped_label(&mut out, id);
+                let _ = writeln!(out, "\"}} {}", c.csi_drops);
+            }
+        }
+        if openmetrics {
+            out.push_str(
+                "# HELP mcu_camera_display_underruns Cumulative display scanout underruns.\n",
+            );
+            out.push_str("# TYPE mcu_camera_display_underruns counter\n");
+        } else {
+            out.push_str(
+                "# HELP mcu_camera_display_underruns_total Cumulative display scanout underruns.\n",
+            );
+            out.push_str("# TYPE mcu_camera_display_underruns_total counter\n");
+        }
+        for &(id, rec) in &devices {
+            if let Some(c) = rec.camera_metrics {
+                out.push_str("mcu_camera_display_underruns_total{device=\"");
+                write_escaped_label(&mut out, id);
+                let _ = writeln!(out, "\"}} {}", c.display_underruns);
+            }
+        }
+    }
+
     if openmetrics {
         out.push_str("# EOF\n");
     }

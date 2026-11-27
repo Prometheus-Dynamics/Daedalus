@@ -34,6 +34,8 @@ pub const TAG_LINK_METRICS: u8 = 0x0A;
 pub const TAG_SENSOR_METRICS: u8 = 0x0B;
 /// Frame tag for [`super::BootMetrics`] reset reason, boot/crash/watchdog counts, slot, FW hash.
 pub const TAG_BOOT_METRICS: u8 = 0x0C;
+/// Frame tag for [`super::CameraMetrics`] ISP exposure/gain/WB, luma, CSI drops, display underruns.
+pub const TAG_CAMERA_METRICS: u8 = 0x0D;
 
 /// Malformed or truncated input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
