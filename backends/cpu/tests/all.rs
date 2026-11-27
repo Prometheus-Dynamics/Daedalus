@@ -15,6 +15,9 @@ mod blob_receive;
 #[cfg(feature = "chip")]
 #[path = "chip_bench.rs"]
 mod chip_bench;
+#[cfg(all(feature = "std", feature = "chip-params"))]
+#[path = "chip_bench_diff.rs"]
+mod chip_bench_diff;
 #[cfg(feature = "chip")]
 #[path = "chip_epoch_dispatch.rs"]
 mod chip_epoch_dispatch;

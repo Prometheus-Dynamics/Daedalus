@@ -15,6 +15,7 @@ use std::io::BufRead;
 
 use crate::chip::{PerfTier, StreamInfo};
 use crate::fleet::{DeviceRecord, FleetTelemetry};
+pub use crate::fleet_bench_diff::{BenchDiff, BenchDiffRow, BenchDiffStatus, TierChange};
 use crate::fleet_log::{FleetLogError, parse_log_line};
 use crate::param_host::ChipWireFrame;
 
@@ -184,6 +185,17 @@ impl FleetBenchTable {
     /// Iterates aggregated rows in deterministic `(device_id, width, height, fourcc)` order.
     pub fn rows(&self) -> impl Iterator<Item = &BenchRow> {
         self.rows.values()
+    }
+
+    pub(crate) fn rows_map(&self) -> &BTreeMap<BenchKey, BenchRow> {
+        &self.rows
+    }
+
+    /// Compares a `baseline` Stretch-Ladder table against a `current` table, reporting per-board /
+    /// per-resolution FPS deltas, `AVG / P50 / P90 / P99 / MAX` latency percentage deltas, and
+    /// [`PerfTier`] upgrades or regressions.
+    pub fn diff(baseline: &Self, current: &Self) -> BenchDiff {
+        BenchDiff::compute(baseline, current)
     }
 
     /// Looks up one cell by `(device_id, width, height, fourcc)`.
