@@ -344,8 +344,14 @@ fn fleet_to_json_is_valid_rfc8259_round_trips_all_fields_and_is_order_independen
     assert_eq!(d0["stale"], JsonVal::Bool(false));
     assert_eq!(d0["age_ms"].as_num(), "500");
     assert_eq!(d0["cpu_load_permille"].as_num(), "642");
-    assert_eq!(d0["device_stats"].as_obj()["fps_x10"].as_num(), "300");
-    assert_eq!(d0["device_stats"].as_obj()["temp_c_x10"].as_num(), "415");
+    let d0_stats = d0["device_stats"].as_obj();
+    assert_eq!(d0_stats["fps_x10"].as_num(), "300");
+    assert_eq!(d0_stats["avg_us"].as_num(), "21400");
+    assert_eq!(d0_stats["p50_us"].as_num(), "32768");
+    assert_eq!(d0_stats["p90_us"].as_num(), "32768");
+    assert_eq!(d0_stats["p99_us"].as_num(), "32768");
+    assert_eq!(d0_stats["max_us"].as_num(), "21400");
+    assert_eq!(d0_stats["temp_c_x10"].as_num(), "415");
     assert_eq!(d0["budget"].as_obj()["target_us"].as_num(), "33333");
     assert_eq!(d0["budget"].as_obj()["stages"].as_arr().len(), 2);
     assert_eq!(d0["stage_metrics"], JsonVal::Null);

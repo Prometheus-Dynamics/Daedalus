@@ -418,11 +418,11 @@ fn fps_meter_tracks_tenths_of_fps_across_stretch_ladder_and_u32_wraparound() {
 }
 
 #[test]
-fn latency_hist_tracks_log2_p50_p95_p99_in_compact_ram_with_zero_alloc() {
-    assert_eq!(size_of::<LatencyHist<14>>(), 40);
-    assert_eq!(size_of::<LatencyHist<16>>(), 44);
+fn latency_hist_tracks_log2_avg_p50_p90_p99_max_in_compact_ram_with_zero_alloc() {
+    assert_eq!(size_of::<LatencyHist<14>>(), 48);
+    assert_eq!(size_of::<LatencyHist<16>>(), 52);
 
-    // base_shift=4 (16 us unit): 14 buckets cover 16 us .. 131_072 us in exactly 40 B RAM.
+    // base_shift=4 (16 us unit): 14 buckets cover 16 us .. 131_072 us in exactly 48 B RAM.
     const EMPTY: LatencyHist<14> = LatencyHist::with_base_shift(4);
     let mut hist = EMPTY;
     assert_eq!(hist.bucket_upper_us(0), 16);
@@ -430,7 +430,9 @@ fn latency_hist_tracks_log2_p50_p95_p99_in_compact_ram_with_zero_alloc() {
     assert_eq!(hist.bucket_upper_us(9), 8_192); // ~120 FPS
     assert_eq!(hist.bucket_upper_us(10), 16_384); // ~60 FPS
     assert_eq!(hist.bucket_upper_us(11), 32_768); // ~30 FPS
+    assert_eq!(hist.avg_us(), 0);
     assert_eq!(hist.p50_us(), 0);
+    assert_eq!(hist.p90_us(), 0);
 
     let ((), allocated) = counted(|| {
         // 100-frame skewed distribution:
@@ -438,6 +440,7 @@ fn latency_hist_tracks_log2_p50_p95_p99_in_compact_ram_with_zero_alloc() {
         //   15 frames @ 8_000 us (bucket 9, <= 8_192 us)
         //    4 frames @ 16_000 us (bucket 10, <= 16_384 us)
         //    1 frame  @ 40_000 us (bucket 12, <= 65_536 us)
+        // Sum = 320_000 + 120_000 + 64_000 + 40_000 = 544_000 -> avg = 5_440 us.
         for _ in 0..80 {
             hist.record(4_000);
         }
@@ -450,8 +453,10 @@ fn latency_hist_tracks_log2_p50_p95_p99_in_compact_ram_with_zero_alloc() {
         hist.record(40_000);
 
         assert_eq!(hist.count(), 100);
+        assert_eq!(hist.avg_us(), 5_440);
         assert_eq!(hist.max_us(), 40_000);
         assert_eq!(hist.p50_us(), 4_096);
+        assert_eq!(hist.p90_us(), 8_192);
         assert_eq!(hist.p95_us(), 8_192);
         assert_eq!(hist.p99_us(), 16_384);
         assert_eq!(hist.percentile_us(100), 65_536);
@@ -462,11 +467,12 @@ fn latency_hist_tracks_log2_p50_p95_p99_in_compact_ram_with_zero_alloc() {
 
         hist.reset();
         assert_eq!(hist.count(), 0);
+        assert_eq!(hist.avg_us(), 0);
         assert_eq!(hist.max_us(), 0);
     });
     assert_eq!(allocated, 0);
 
-    // High-FPS u16 halving resilience: > 70_000 samples never overflow u16 or lose p50/p99.
+    // High-FPS u16 halving & u32 sum halving resilience: > 70_000 samples never overflow.
     let mut long_run = LatencyHist::<16>::with_base_shift(4);
     for i in 0..70_000u32 {
         if i % 50 == 0 {
@@ -475,15 +481,25 @@ fn latency_hist_tracks_log2_p50_p95_p99_in_compact_ram_with_zero_alloc() {
             long_run.record(3_900); // 98% fast -> bucket 8 (<= 4_096)
         }
     }
+    assert_eq!(long_run.avg_us(), 4_122);
     assert_eq!(long_run.p50_us(), 4_096);
-    assert_eq!(long_run.p95_us(), 4_096);
+    assert_eq!(long_run.p90_us(), 4_096);
     assert_eq!(long_run.p99_us(), 16_384);
+    assert_eq!(long_run.max_us(), 15_000);
+
+    // 32-bit sum halving resilience past u32::MAX (200_000 * 33_333 > 6.6e9 > u32::MAX).
+    let mut multi_hour = LatencyHist::<14>::with_base_shift(4);
+    for _ in 0..200_000u32 {
+        multi_hour.record(33_333);
+    }
+    assert_eq!(multi_hour.avg_us(), 33_333);
+    assert_eq!(multi_hour.max_us(), 33_333);
 }
 
 #[test]
-fn device_stats_round_trips_44_bytes_with_zero_alloc_and_temp_na() {
-    assert_eq!(size_of::<DeviceStats>(), 44);
-    assert_eq!(DeviceStats::WIRE_LEN, 44);
+fn device_stats_round_trips_52_bytes_with_zero_alloc_and_temp_na() {
+    assert_eq!(size_of::<DeviceStats>(), 52);
+    assert_eq!(DeviceStats::WIRE_LEN, 52);
     assert_eq!(DeviceStats::EMPTY.temp_c_x10(), None);
 
     let mut fps = FpsMeter::new();
@@ -494,6 +510,8 @@ fn device_stats_round_trips_44_bytes_with_zero_alloc_and_temp_na() {
     }
 
     let mut stats = DeviceStats::from_meters(&fps, &hist);
+    assert_eq!(stats.avg_us, 15_500);
+    assert_eq!(stats.max_us, 15_500);
     stats.heap_used_bytes = 264 * 1024;
     stats.heap_free_bytes = 512 * 1024;
     stats.temp_c_x10 = -45; // -4.5 C tests signed i16 LE round-trip
@@ -510,7 +528,7 @@ fn device_stats_round_trips_44_bytes_with_zero_alloc_and_temp_na() {
         (len, decoded)
     });
     assert_eq!(allocated, 0);
-    assert_eq!(len, 44);
+    assert_eq!(len, 52);
     assert_eq!(&buf[..4], &[TAG_DEVICE_STATS, WIRE_VERSION, 2, 0]);
     assert_eq!(decoded, stats);
 
@@ -524,7 +542,7 @@ fn device_stats_round_trips_44_bytes_with_zero_alloc_and_temp_na() {
     let mut bad_res = buf;
     bad_res[3] = 1;
     assert_eq!(DeviceStats::decode(&bad_res), Err(WireError));
-    assert_eq!(DeviceStats::decode(&buf[..43]), Err(WireError));
+    assert_eq!(DeviceStats::decode(&buf[..51]), Err(WireError));
     let mut tiny = [0u8; 16];
     assert_eq!(stats.encode(&mut tiny), Err(WireError));
 }
@@ -600,9 +618,11 @@ fn perf_tier_device_stats_hud_and_health_monitor_work_with_zero_alloc() {
     let mut health = INIT_HEALTH;
     let stats = DeviceStats {
         fps_x10: 600,
+        avg_us: 16_200,
         p50_us: 16_400,
-        p95_us: 16_400,
-        p99_us: 32_768,
+        p90_us: 16_400,
+        p99_us: 32_800,
+        max_us: 35_000,
         heap_used_bytes: 128 * 1024,
         heap_free_bytes: 384 * 1024,
         uptime_s: 120,
@@ -630,22 +650,28 @@ fn perf_tier_device_stats_hud_and_health_monitor_work_with_zero_alloc() {
         assert_eq!(PerfTier::highest_met(&LADDER, 1920, 1080, 40_000), None);
 
         // DeviceStats::format_hud with temperature and drops, and without either.
-        let mut hud = StrBuf::<64>::new();
+        let mut hud = StrBuf::<96>::new();
         assert!(stats.format_hud(&mut hud));
         assert_eq!(
             hud.as_str(),
-            "60.0 FPS P50:16.4ms P95:16.4ms HEAP:128K 41.5C D:2"
+            "60.0 FPS AVG:16.2 P50:16.4 P90:16.4 P99:32.8 MAX:35.0ms HEAP:128K 41.5C D:2"
         );
         hud.clear();
         let minimal = DeviceStats {
             fps_x10: 300,
+            avg_us: 33_100,
             p50_us: 33_300,
-            p95_us: 33_300,
+            p90_us: 33_300,
+            p99_us: 33_300,
+            max_us: 34_000,
             heap_used_bytes: 64 * 1024,
             ..DeviceStats::EMPTY
         };
         assert!(minimal.format_hud(&mut hud));
-        assert_eq!(hud.as_str(), "30.0 FPS P50:33.3ms P95:33.3ms HEAP:64K");
+        assert_eq!(
+            hud.as_str(),
+            "30.0 FPS AVG:33.1 P50:33.3 P90:33.3 P99:33.3 MAX:34.0ms HEAP:64K"
+        );
 
         // HealthMonitor across u32 wraparound (5 subsystems: camera, imu, display, link, worker).
         let t0 = u32::MAX - 50;

@@ -304,7 +304,7 @@ fn chip_telemetry_record_frame_at_tracks_wraparound_without_params_feature() {
     });
 
     assert_eq!(allocated, 0);
-    assert_eq!(n1, Some((44, TAG_DEVICE_STATS)));
+    assert_eq!(n1, Some((52, TAG_DEVICE_STATS)));
     assert_eq!(n2, Some((36 + 2 * 20, TAG_PIPELINE_BUDGET)));
     assert_eq!(n3, None);
     assert_eq!(fps, 600);
@@ -369,7 +369,7 @@ fn chip_telemetry_prioritizes_wire_frames_formats_hud_and_allocates_nothing() {
     assert!(hud_ok);
     assert_eq!(
         hud.as_str(),
-        "30.0 FPS P50:32.8ms P95:32.8ms HEAP:64K 42.0C CPU:64.2% F:2"
+        "30.0 FPS AVG:21.4 P50:32.8 P90:32.8 P99:32.8 MAX:21.4ms HEAP:64K 42.0C CPU:64.2% F:2"
     );
     // Exact priority order: 0x06 fault drain -> 0x04 dirty patch -> 0x05 stats -> 0x02 budget -> 0x03 snapshot.
     assert_eq!(emitted, 5);
@@ -389,7 +389,7 @@ fn chip_telemetry_prioritizes_wire_frames_formats_hud_and_allocates_nothing() {
     tel.request_reconnect_sync();
     let n1 = tel.poll_next_device_frame(&ctx, &mut tx).unwrap();
     assert_eq!(tx[0], TAG_DEVICE_STATS);
-    assert_eq!(n1, 44);
+    assert_eq!(n1, 52);
     let n2 = tel.poll_next_device_frame(&ctx, &mut tx).unwrap();
     assert_eq!(tx[0], TAG_PIPELINE_BUDGET);
     assert!(n2 > 36);

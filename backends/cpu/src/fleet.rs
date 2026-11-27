@@ -158,27 +158,31 @@ impl FleetTelemetry {
 
     /// Renders a deterministic, column-aligned status table sorted by `device_id`.
     pub fn format_table(&self, now_ms: u64, stale_after_ms: u64) -> String {
-        const HEADERS: [&str; 12] = [
-            "DEVICE", "STATUS", "FPS", "P50ms", "P95ms", "P99ms", "CPU%", "HEAP_K", "OVERRUNS",
-            "FAULTS", "PARAMS", "AGE_ms",
+        const HEADERS: [&str; 14] = [
+            "DEVICE", "STATUS", "FPS", "AVGms", "P50ms", "P90ms", "P99ms", "MAXms", "CPU%",
+            "HEAP_K", "OVERRUNS", "FAULTS", "PARAMS", "AGE_ms",
         ];
 
-        let mut rows: Vec<[String; 12]> = Vec::with_capacity(self.devices.len());
+        let mut rows: Vec<[String; 14]> = Vec::with_capacity(self.devices.len());
         for (id, rec) in &self.devices {
             let status = if rec.is_stale(now_ms, stale_after_ms) {
                 "STALE"
             } else {
                 "OK"
             };
-            let (fps, p50, p95, p99, heap_k) = match rec.device_stats {
+            let (fps, avg, p50, p90, p99, max, heap_k) = match rec.device_stats {
                 Some(s) => (
                     fmt_tenths(s.fps_x10),
+                    fmt_ms_tenths(s.avg_us),
                     fmt_ms_tenths(s.p50_us),
-                    fmt_ms_tenths(s.p95_us),
+                    fmt_ms_tenths(s.p90_us),
                     fmt_ms_tenths(s.p99_us),
+                    fmt_ms_tenths(s.max_us),
                     format!("{}", s.heap_used_bytes.saturating_add(512) >> 10),
                 ),
                 None => (
+                    "-".to_string(),
+                    "-".to_string(),
                     "-".to_string(),
                     "-".to_string(),
                     "-".to_string(),
@@ -201,9 +205,11 @@ impl FleetTelemetry {
                 id.clone(),
                 status.to_string(),
                 fps,
+                avg,
                 p50,
-                p95,
+                p90,
                 p99,
+                max,
                 cpu,
                 heap_k,
                 overruns,
@@ -236,6 +242,8 @@ impl FleetTelemetry {
                 row[9].as_str(),
                 row[10].as_str(),
                 row[11].as_str(),
+                row[12].as_str(),
+                row[13].as_str(),
             ];
             write_row(&mut out, &refs, &widths);
         }
@@ -326,11 +334,13 @@ fn write_device_json(
 fn write_device_stats_json(out: &mut String, s: &DeviceStats) {
     let _ = write!(
         out,
-        "{{\"fps_x10\":{},\"p50_us\":{},\"p95_us\":{},\"p99_us\":{},\"heap_used_bytes\":{},\"heap_free_bytes\":{},\"uptime_s\":{},\"frame_count\":{},\"drop_count\":{},\"temp_c_x10\":",
+        "{{\"fps_x10\":{},\"avg_us\":{},\"p50_us\":{},\"p90_us\":{},\"p99_us\":{},\"max_us\":{},\"heap_used_bytes\":{},\"heap_free_bytes\":{},\"uptime_s\":{},\"frame_count\":{},\"drop_count\":{},\"temp_c_x10\":",
         s.fps_x10,
+        s.avg_us,
         s.p50_us,
-        s.p95_us,
+        s.p90_us,
         s.p99_us,
+        s.max_us,
         s.heap_used_bytes,
         s.heap_free_bytes,
         s.uptime_s,
@@ -466,7 +476,7 @@ fn fmt_ms_tenths(us: u32) -> String {
     fmt_tenths(us.saturating_add(50) / 100)
 }
 
-fn write_row(out: &mut String, cells: &[&str; 12], widths: &[usize; 12]) {
+fn write_row(out: &mut String, cells: &[&str; 14], widths: &[usize; 14]) {
     for (idx, (&cell, &width)) in cells.iter().zip(widths.iter()).enumerate() {
         if idx > 0 {
             out.push_str("  ");

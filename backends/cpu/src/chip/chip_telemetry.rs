@@ -224,7 +224,7 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
     }
 
     /// Formats a compact zero-`core::fmt`, zero-float live HUD line into `out`, e.g.
-    /// `"30.0 FPS P50:21.5ms P95:21.5ms HEAP:64K 42.0C CPU:64.2% F:2"`.
+    /// `"30.0 FPS AVG:21.4 P50:32.8 P90:32.8 P99:32.8 MAX:21.4ms HEAP:64K 42.0C CPU:64.2% F:2"`.
     ///
     /// Returns `true` if the full HUD line fit without truncation.
     pub fn format_hud_line<const N: usize>(

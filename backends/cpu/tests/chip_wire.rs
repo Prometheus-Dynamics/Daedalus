@@ -541,9 +541,11 @@ fn decode_chip_frame_multiplexes_all_five_wire_tags() {
     // Tag 0x05: DeviceStats
     let dev = DeviceStats {
         fps_x10: 600,
+        avg_us: 16_000,
         p50_us: 16_384,
-        p95_us: 16_384,
+        p90_us: 16_384,
         p99_us: 32_768,
+        max_us: 35_000,
         heap_used_bytes: 128 * 1024,
         heap_free_bytes: 384 * 1024,
         uptime_s: 42,
@@ -614,9 +616,11 @@ fn fleet_telemetry_aggregates_all_tags_tracks_staleness_and_formats_deterministi
 
     let b_stats = DeviceStats {
         fps_x10: 230,
+        avg_us: 43_000,
         p50_us: 43_400,
-        p95_us: 46_000,
+        p90_us: 46_000,
         p99_us: 65_500,
+        max_us: 70_000,
         heap_used_bytes: 264 * 1024,
         heap_free_bytes: 120 * 1024,
         uptime_s: 90,
@@ -648,9 +652,11 @@ fn fleet_telemetry_aggregates_all_tags_tracks_staleness_and_formats_deterministi
     // Device "node-a" (inserted second, sorts first): fresh at t = 6_000 ms.
     let a_stats = DeviceStats {
         fps_x10: 600,
+        avg_us: 16_100,
         p50_us: 16_400,
-        p95_us: 16_400,
+        p90_us: 16_400,
         p99_us: 32_800,
+        max_us: 33_000,
         heap_used_bytes: 128 * 1024,
         heap_free_bytes: 384 * 1024,
         uptime_s: 300,

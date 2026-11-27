@@ -170,7 +170,7 @@ pub enum ChipWireFrame {
     ParamSnapshot(Vec<ParamUpdate>),
     /// Tag `0x04`: parameter patch (`(id, Scalar)` entries).
     ParamPatch(Vec<ParamUpdate>),
-    /// Tag `0x05`: compact device-stats telemetry snapshot (`44` bytes LE).
+    /// Tag `0x05`: compact device-stats telemetry snapshot (`52` bytes LE).
     DeviceStats(DeviceStats),
     /// Tag `0x06`: diagnostic fault-event log drain (`12 + 16*N` bytes LE).
     FaultLog(FaultLogReport),
@@ -187,7 +187,7 @@ pub enum NamedChipWireFrame<'a> {
     ParamSnapshot(Vec<(&'a str, Scalar)>),
     /// Tag `0x04`: named parameter patch.
     ParamPatch(Vec<(&'a str, Scalar)>),
-    /// Tag `0x05`: compact device-stats telemetry snapshot (`44` bytes LE).
+    /// Tag `0x05`: compact device-stats telemetry snapshot (`52` bytes LE).
     DeviceStats(DeviceStats),
     /// Tag `0x06`: diagnostic fault-event log drain (`12 + 16*N` bytes LE).
     FaultLog(FaultLogReport),

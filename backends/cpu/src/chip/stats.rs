@@ -309,17 +309,21 @@ impl CpuLoadMeter {
     }
 }
 
-/// Compact power-of-two microsecond latency histogram (`~40` B RAM for `B = 14..16`), giving
-/// zero-float integer `p50` / `p95` / `p99` microsecond upper bounds.
+/// Compact power-of-two microsecond latency histogram (`~48` B RAM for `B = 14`), giving
+/// zero-float, zero-64-bit-div integer `avg`, `p50`, `p90`, `p99`, and exact `max` microsecond
+/// latency metrics.
 ///
 /// Bucket `b` covers durations up to `1 << (base_shift + b)` microseconds; samples above the
 /// highest bucket land in bucket `B - 1` (bounded by exact [`Self::max_us`]). When any `u16`
 /// bucket reaches `u16::MAX`, all buckets are halved together so long-running high-FPS sessions
-/// preserve relative percentile accuracy without overflow.
+/// preserve relative percentile accuracy without overflow. The running `avg_us` accumulator
+/// likewise halves on 32-bit saturation so multi-day runs never overflow or need 64-bit division.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LatencyHist<const B: usize> {
     total: u32,
     max_us: u32,
+    sum_us: u32,
+    avg_count: u32,
     base_shift: u8,
     buckets: [u16; B],
 }
@@ -338,8 +342,8 @@ impl<const B: usize> LatencyHist<B> {
     }
 
     /// Creates an empty histogram with `2^base_shift` microsecond base resolution (for example
-    /// `base_shift = 4` gives `16 us` base resolution so `B = 14` covers `16 us..131 ms` in 40 B
-    /// RAM and `B = 16` covers `16 us..524 ms` in 44 B RAM).
+    /// `base_shift = 4` gives `16 us` base resolution so `B = 14` covers `16 us..131 ms` in 48 B
+    /// RAM and `B = 16` covers `16 us..524 ms` in 52 B RAM).
     pub const fn with_base_shift(base_shift: u8) -> Self {
         let shift = if base_shift > MAX_BASE_SHIFT {
             MAX_BASE_SHIFT
@@ -349,6 +353,8 @@ impl<const B: usize> LatencyHist<B> {
         Self {
             total: 0,
             max_us: 0,
+            sum_us: 0,
+            avg_count: 0,
             base_shift: shift,
             buckets: [0; B],
         }
@@ -370,6 +376,17 @@ impl<const B: usize> LatencyHist<B> {
     #[inline]
     pub const fn count(&self) -> u32 {
         self.total
+    }
+
+    /// Integer mean latency in microseconds (`0` when no samples have been recorded).
+    ///
+    /// Uses pure 32-bit unsigned arithmetic (zero floats, zero 64-bit division).
+    #[inline]
+    pub const fn avg_us(&self) -> u32 {
+        match self.sum_us.checked_div(self.avg_count) {
+            Some(v) => v,
+            None => 0,
+        }
     }
 
     /// Exact maximum sample observed in microseconds since creation or [`Self::reset`].
@@ -418,6 +435,19 @@ impl<const B: usize> LatencyHist<B> {
         if duration_us > self.max_us {
             self.max_us = duration_us;
         }
+        if self.avg_count > 0
+            && (self.sum_us > u32::MAX - duration_us || self.avg_count == u32::MAX)
+        {
+            self.sum_us >>= 1;
+            self.avg_count >>= 1;
+            if self.sum_us > u32::MAX - duration_us {
+                self.sum_us = 0;
+                self.avg_count = 0;
+            }
+        }
+        self.sum_us = self.sum_us.saturating_add(duration_us);
+        self.avg_count = self.avg_count.saturating_add(1);
+
         let idx = self.bucket_of(duration_us);
         if self.buckets[idx] == u16::MAX {
             self.halve_buckets();
@@ -469,6 +499,11 @@ impl<const B: usize> LatencyHist<B> {
     }
 
     #[inline]
+    pub fn p90_us(&self) -> u32 {
+        self.percentile_us(90)
+    }
+
+    #[inline]
     pub fn p95_us(&self) -> u32 {
         self.percentile_us(95)
     }
@@ -478,30 +513,37 @@ impl<const B: usize> LatencyHist<B> {
         self.percentile_us(99)
     }
 
-    /// Clears all bucket counts and `max_us` while keeping `base_shift`.
+    /// Clears all bucket counts, `sum_us`, `avg_count`, and `max_us` while keeping `base_shift`.
     pub fn reset(&mut self) {
         self.total = 0;
         self.max_us = 0;
+        self.sum_us = 0;
+        self.avg_count = 0;
         self.buckets = [0; B];
     }
 }
 
-/// Compact zero-float device telemetry snapshot (`44` bytes fixed-width little-endian, tag `0x05`).
+/// Compact zero-float device telemetry snapshot (`52` bytes fixed-width little-endian, tag `0x05`).
 ///
-/// Combines frame rate, latency percentiles, heap usage, chip temperature, uptime, CPU clock,
-/// active core count, and frame/drop counters in a single deterministic byte frame suitable for
-/// serial or network telemetry topics without `serde_json` or heap allocation.
+/// Combines frame rate, latency summary (`avg`, `p50`, `p90`, `p99`, `max`), heap usage, chip
+/// temperature, uptime, CPU clock, active core count, and frame/drop counters in a single
+/// deterministic byte frame suitable for serial or network telemetry topics without `serde_json`
+/// or heap allocation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct DeviceStats {
     /// Smoothed frame rate in tenths of FPS (e.g. `300` = `30.0 FPS`).
     pub fps_x10: u32,
+    /// Mean frame latency in microseconds.
+    pub avg_us: u32,
     /// Median frame latency upper bound in microseconds.
     pub p50_us: u32,
-    /// 95th-percentile frame latency upper bound in microseconds.
-    pub p95_us: u32,
+    /// 90th-percentile frame latency upper bound in microseconds.
+    pub p90_us: u32,
     /// 99th-percentile frame latency upper bound in microseconds.
     pub p99_us: u32,
+    /// Maximum observed frame latency in microseconds.
+    pub max_us: u32,
     /// Used heap memory in bytes (`0` on heapless firmware).
     pub heap_used_bytes: u32,
     /// Free heap memory in bytes (`0` when unknown).
@@ -530,15 +572,17 @@ impl DeviceStats {
     /// Sentinel value for [`Self::temp_c_x10`] when no temperature sensor is present.
     pub const TEMP_NA: i16 = i16::MIN;
 
-    /// Exact deterministic little-endian wire size in bytes (`4`-byte header + `40`-byte body).
-    pub const WIRE_LEN: usize = 44;
+    /// Exact deterministic little-endian wire size in bytes (`4`-byte header + `48`-byte body).
+    pub const WIRE_LEN: usize = 52;
 
     /// Zeroed stats with [`Self::TEMP_NA`] temperature.
     pub const EMPTY: Self = Self {
         fps_x10: 0,
+        avg_us: 0,
         p50_us: 0,
-        p95_us: 0,
+        p90_us: 0,
         p99_us: 0,
+        max_us: 0,
         heap_used_bytes: 0,
         heap_free_bytes: 0,
         uptime_s: 0,
@@ -549,14 +593,17 @@ impl DeviceStats {
         active_cores: 0,
     };
 
-    /// Populates `fps_x10`, `p50_us`, `p95_us`, `p99_us`, and `frame_count` directly from an
-    /// [`FpsMeter`] and [`LatencyHist`], leaving system fields at [`Self::EMPTY`] defaults.
+    /// Populates `fps_x10`, `avg_us`, `p50_us`, `p90_us`, `p99_us`, `max_us`, and `frame_count`
+    /// directly from an [`FpsMeter`] and [`LatencyHist`], leaving system fields at [`Self::EMPTY`]
+    /// defaults.
     pub fn from_meters<const B: usize>(fps: &FpsMeter, hist: &LatencyHist<B>) -> Self {
         Self {
             fps_x10: fps.fps_x10(),
+            avg_us: hist.avg_us(),
             p50_us: hist.p50_us(),
-            p95_us: hist.p95_us(),
+            p90_us: hist.p90_us(),
             p99_us: hist.p99_us(),
+            max_us: hist.max_us(),
             frame_count: fps.frames(),
             ..Self::EMPTY
         }
@@ -573,14 +620,16 @@ impl DeviceStats {
         }
     }
 
-    /// Encodes a deterministic 44-byte little-endian `DeviceStats` frame (`tag = 0x05`) into `buf`.
+    /// Encodes a deterministic 52-byte little-endian `DeviceStats` frame (`tag = 0x05`) into `buf`.
     pub fn encode(&self, buf: &mut [u8]) -> Result<usize, WireError> {
         let mut out = SliceWriter::new(buf);
         out.put(&[TAG_DEVICE_STATS, WIRE_VERSION, self.active_cores, 0]);
         out.u32_le(self.fps_x10);
+        out.u32_le(self.avg_us);
         out.u32_le(self.p50_us);
-        out.u32_le(self.p95_us);
+        out.u32_le(self.p90_us);
         out.u32_le(self.p99_us);
+        out.u32_le(self.max_us);
         out.u32_le(self.heap_used_bytes);
         out.u32_le(self.heap_free_bytes);
         out.u32_le(self.uptime_s);
@@ -591,7 +640,7 @@ impl DeviceStats {
         out.finish()
     }
 
-    /// Decodes a deterministic 44-byte little-endian `DeviceStats` frame (`tag = 0x05`).
+    /// Decodes a deterministic 52-byte little-endian `DeviceStats` frame (`tag = 0x05`).
     pub fn decode(frame: &[u8]) -> Result<Self, WireError> {
         let mut reader = Reader::new(frame);
         let tag = reader.u8()?;
@@ -603,9 +652,11 @@ impl DeviceStats {
         }
         let stats = Self {
             fps_x10: reader.u32_le()?,
+            avg_us: reader.u32_le()?,
             p50_us: reader.u32_le()?,
-            p95_us: reader.u32_le()?,
+            p90_us: reader.u32_le()?,
             p99_us: reader.u32_le()?,
+            max_us: reader.u32_le()?,
             heap_used_bytes: reader.u32_le()?,
             heap_free_bytes: reader.u32_le()?,
             uptime_s: reader.u32_le()?,
@@ -620,16 +671,22 @@ impl DeviceStats {
     }
 
     /// Formats a compact zero-`core::fmt`, zero-float status line into `out`, e.g.
-    /// `"60.0 FPS P50:16.4ms P95:16.4ms HEAP:128K 41.5C D:1"`.
+    /// `"60.0 FPS AVG:16.4 P50:16.4 P90:16.4 P99:16.4 MAX:16.4ms HEAP:128K 41.5C D:1"`.
     ///
     /// Appends temperature only when `temp_c_x10 != TEMP_NA` and drop count only when
     /// `drop_count > 0`. Returns `true` if the full HUD line fit without truncation.
     pub fn format_hud<const N: usize>(&self, out: &mut StrBuf<N>) -> bool {
         let mut ok = out.push_tenths(self.fps_x10);
-        ok &= out.push_str(" FPS P50:");
+        ok &= out.push_str(" FPS AVG:");
+        ok &= out.push_ms_tenths(self.avg_us);
+        ok &= out.push_str(" P50:");
         ok &= out.push_ms_tenths(self.p50_us);
-        ok &= out.push_str("ms P95:");
-        ok &= out.push_ms_tenths(self.p95_us);
+        ok &= out.push_str(" P90:");
+        ok &= out.push_ms_tenths(self.p90_us);
+        ok &= out.push_str(" P99:");
+        ok &= out.push_ms_tenths(self.p99_us);
+        ok &= out.push_str(" MAX:");
+        ok &= out.push_ms_tenths(self.max_us);
         ok &= out.push_str("ms HEAP:");
         ok &= out.push_kib(self.heap_used_bytes);
         if let Some(temp) = self.temp_c_x10() {
