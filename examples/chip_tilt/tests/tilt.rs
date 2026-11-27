@@ -295,3 +295,29 @@ fn timed_graph_records_per_stage_durations_and_allocates_nothing() {
     // s0: 120 + (180 >> 3) = 142; s1: 80 + (320 >> 3) = 120; s2: 50 + (400 >> 3) = 100.
     assert_eq!(metrics.bottleneck(), Some((0, s0.ema_us)));
 }
+
+#[test]
+fn full_observability_audit_rig_steps_and_drains_with_zero_alloc() {
+    use daedalus_chip_tilt::audit::AuditRig;
+    use daedalus_cpu::chip::StrBuf;
+
+    let mut rig = AuditRig::new();
+    let mut tx = [0u8; 160];
+    let mut hud = StrBuf::<96>::new();
+
+    let (total_bytes, allocated) = counted(|| {
+        let mut bytes = 0usize;
+        for tick in 1..=64u32 {
+            bytes += rig.step(tick, &mut tx, &mut hud);
+        }
+        bytes
+    });
+
+    assert_eq!(allocated, 0);
+    assert!(total_bytes > 0);
+    assert!(hud.as_str().contains("30.0 FPS"));
+    assert!(hud.as_str().contains("CPU:"));
+    assert!(hud.as_str().contains("F:2"));
+    assert_eq!(rig.telemetry.faults().total_recorded(), 2);
+    assert!(rig.telemetry.faults().is_empty());
+}

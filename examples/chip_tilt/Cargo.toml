@@ -35,6 +35,12 @@ path = "src/bin/budget.rs"
 test = false
 bench = false
 
+[[bin]]
+name = "daedalus-chip-telemetry-audit"
+path = "src/bin/telemetry_audit.rs"
+test = false
+bench = false
+
 [[example]]
 name = "generate"
 path = "examples/generate.rs"

@@ -11,6 +11,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod audit;
 pub mod nodes;
 
 /// The generated `Graph`, `PARAM_NAMES`, `PARAMS`, and `impl Tunable`.
