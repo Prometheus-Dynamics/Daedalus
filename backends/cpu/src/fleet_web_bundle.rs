@@ -97,6 +97,7 @@ fn render_index_html(sse_endpoint: &str, status_endpoint: &str) -> String {
         "\"><div class=\"top\"><div class=\"ttl\">FLEET LIVE</div>\
          <div class=\"chips\"><span class=\"chips\" id=\"sum\"><span class=\"ch\" id=\"conn\">WAIT</span></span>\
          <a class=\"ch\" id=\"anom\" href=\"/api/anomalies\" target=\"_blank\" rel=\"noopener\">ANOM:0</a>\
+         <button class=\"ch\" id=\"diffb\" type=\"button\">DIFF:OFF</button>\
          <a class=\"ch ac\" href=\"/api/export/md\" download=\"fleet.md\">MD</a>\
          <a class=\"ch ac\" href=\"/api/export/csv\" download=\"fleet.csv\">CSV</a>\
          <a class=\"ch ac\" href=\"/api/export/report.html\" target=\"_blank\" rel=\"noopener\">REPORT</a>\
@@ -108,6 +109,7 @@ fn render_index_html(sse_endpoint: &str, status_endpoint: &str) -> String {
          <button class=\"btn\" data-set=\"0\">0</button><button class=\"btn\" data-d=\"1\">+1</button>\
          <button class=\"btn\" data-d=\"10\">+10</button><button class=\"btn go\" id=\"psend\">SET</button>\
          <span class=\"ch\" id=\"pack\">READY</span></div>\
+         <div class=\"diff\" id=\"diffd\" hidden></div>\
          <div class=\"grid\" id=\"grid\"><div class=\"empty\">Connecting to live telemetry...</div></div>\
          </body></html>\n",
     );
@@ -156,7 +158,10 @@ const APP_CSS: &str = concat!(
     ".dot{display:inline-block;width:7px;height:7px;border-radius:999px;margin-right:3px}\n",
     ".box{background:var(--pan);border:1px solid var(--bd);border-radius:6px;padding:6px 8px;",
     "font:11px/1.4 ui-monospace,monospace;word-break:break-word}.box b{color:var(--ac);margin-right:6px}\n",
-    ".bgs{display:flex;flex-wrap:wrap;gap:4px}a.ch{text-decoration:none}\n",
+    ".bgs{display:flex;flex-wrap:wrap;gap:4px}a.ch{text-decoration:none}button.ch{cursor:pointer}\n",
+    ".diff{margin-bottom:12px;padding:8px 12px;background:var(--card);border:1px solid var(--bd);border-radius:10px;font:11px/1.4 ui-monospace,monospace}\n",
+    ".diff[hidden]{display:none}.dh{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px}",
+    ".dr{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:3px 0;border-top:1px solid var(--bd)}\n",
     ".ctrl{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:12px;padding:8px 12px;",
     "background:var(--card);border:1px solid var(--bd);border-radius:10px;font:12px/1.2 ui-monospace,monospace}\n",
     ".ctrl input{width:76px;padding:5px 7px;border-radius:6px;border:1px solid var(--bd);background:var(--pan);color:var(--tx);font:inherit}\n",
@@ -242,11 +247,22 @@ const APP_JS: &str = concat!(
     "bx.appendChild(document.createTextNode('C:'+fl.corners+' T:'+fl.tracks_ok+' I:'+fl.inliers+' B:'+fl.blobs+' V:('+(fl.ego_dx_q4/16).toFixed(1)+','+(fl.ego_dy_q4/16).toFixed(1)+')px MAD:'+(fl.mad_q4/16).toFixed(1)+'px'));c.appendChild(bx);}",
     "g.appendChild(c);});}\n",
     "function pollAnom(){if(typeof fetch==='undefined')return;fetch('/api/anomalies').then(r=>r.ok?r.json():null).then(a=>{const n=$('anom');if(!n||!a)return;n.textContent='ANOM:'+(a.total||0);n.className='ch '+(a.crit?'cr':a.warn?'wn':'ok');}).catch(()=>{});}\n",
+    "const sg=(v,d)=>(v>0?'+':'')+(v/d).toFixed(1);\n",
+    "const fd=(m,d,u)=>!m||m.candidate==null?'-':(m.candidate/d).toFixed(1)+(m.delta==null?'':'('+sg(m.delta,d)+')')+u;\n",
+    "function renderDiff(x){const b=$('diffb'),p=$('diffd');if(!b)return;",
+    "b.textContent='DIFF +'+(x.improved||0)+'/-'+(x.regressed||0);b.className='ch '+(x.regressed?'cr':x.improved?'ok':'ac');",
+    "if(!p)return;p.textContent='';const h=el('div','dh');h.appendChild(el('b','','DIFF ('+(x.boards||0)+') +'+((x.improved||0))+'/-'+((x.regressed||0))));",
+    "const lk=el('a','ch ac','DIFF.MD');lk.href='/api/diff.md';lk.download='diff.md';h.appendChild(lk);p.appendChild(h);",
+    "(x.rows||[]).forEach(r=>{const rw=el('div','dr');rw.appendChild(el('b','',r.device_id));",
+    "rw.appendChild(el('span','ch '+(r.status==='IMPROVED'?'ok':r.status==='REGRESSED'?'cr':'ac'),r.status));",
+    "rw.appendChild(el('span','','FPS:'+fd(r.fps_x10,10,'')+' AVG:'+fd(r.avg_us,1000,'ms')+' P99:'+fd(r.p99_us,1000,'ms')+' MAX:'+fd(r.max_us,1000,'ms')));p.appendChild(rw);});}\n",
+    "function pollDiff(){if(typeof fetch==='undefined')return;fetch('/api/diff').then(r=>r.ok?r.json():null).then(x=>{const b=$('diffb'),p=$('diffd');if(!b)return;if(!x){b.textContent='DIFF:OFF';b.className='ch';if(p)p.hidden=true;return;}renderDiff(x);}).catch(()=>{});}\n",
+    "if($('diffb'))$('diffb').addEventListener('click',()=>{const p=$('diffd');if(p&&p.childNodes.length)p.hidden=!p.hidden;});\n",
     "const sseEp=document.body.dataset.sse||'/events',stEp=document.body.dataset.status||'/api/status';\n",
     "if(typeof EventSource!=='undefined'){const es=new EventSource(sseEp);es.onopen=()=>setConn('LIVE','ok');es.onerror=()=>setConn('RETRY','wn');",
-    "const onMsg=e=>{try{render(JSON.parse(e.data));setConn('LIVE','ok');pollAnom();}catch(_){}};",
+    "const onMsg=e=>{try{render(JSON.parse(e.data));setConn('LIVE','ok');pollAnom();pollDiff();}catch(_){}};",
     "es.addEventListener('fleet_status',onMsg);es.onmessage=onMsg;}\n",
-    "if(typeof fetch!=='undefined'){fetch(stEp).then(r=>r.ok?r.json():null).then(d=>{if(d)render(d);}).catch(()=>{});pollAnom();}\n",
+    "if(typeof fetch!=='undefined'){fetch(stEp).then(r=>r.ok?r.json():null).then(d=>{if(d)render(d);}).catch(()=>{});pollAnom();pollDiff();}\n",
     "const pack=$('pack'),pid=$('pid'),pval=$('pval');\n",
     "const setAck=(t,c)=>{if(!pack)return;pack.textContent=t;pack.className='ch '+c;};\n",
     "function sendParam(){if(!pid||!pval)return;const id=parseInt(pid.value,10),val=parseInt(pval.value,10);",
@@ -350,11 +366,15 @@ const LIVE_APP_PREFIX: &str = concat!(
     ".spk{background:var(--pan);border:1px solid var(--bd);border-radius:6px;padding:4px 6px}",
     ".sh{display:flex;justify-content:space-between;font:600 10px/1.1 ui-monospace,monospace;color:var(--mu);margin-bottom:2px}",
     ".spks{display:block;width:100%;height:26px}",
-    "a.ch{text-decoration:none}",
+    "a.ch{text-decoration:none}button.ch{cursor:pointer}",
+    ".diff{margin-bottom:12px;padding:8px 12px;background:var(--card);border:1px solid var(--bd);border-radius:10px;font:11px/1.4 ui-monospace,monospace}",
+    ".diff[hidden]{display:none}.dh{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px}",
+    ".dr{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:3px 0;border-top:1px solid var(--bd)}",
     ".empty{padding:28px;text-align:center;color:var(--mu);border:1px dashed var(--bd);border-radius:10px}",
     "</style></head><body><div class=\"top\"><div class=\"ttl\">FLEET LIVE</div>",
     "<div class=\"chips\"><span class=\"chips\" id=\"sum\"><span class=\"ch\" id=\"conn\">WAIT</span></span>",
     "<a class=\"ch\" id=\"anom\" href=\"/api/anomalies\" target=\"_blank\" rel=\"noopener\">ANOM:0</a>",
+    "<button class=\"ch\" id=\"diffb\" type=\"button\">DIFF:OFF</button>",
     "<a class=\"ch ac\" href=\"/api/export/md\" download=\"fleet.md\">MD</a>",
     "<a class=\"ch ac\" href=\"/api/export/csv\" download=\"fleet.csv\">CSV</a>",
     "<a class=\"ch ac\" href=\"/api/export/report.html\" target=\"_blank\" rel=\"noopener\">REPORT</a>",
@@ -365,6 +385,7 @@ const LIVE_APP_PREFIX: &str = concat!(
     "<button class=\"btn\" data-set=\"0\">0</button><button class=\"btn\" data-d=\"1\">+1</button>",
     "<button class=\"btn\" data-d=\"10\">+10</button><button class=\"btn go\" id=\"psend\">SET</button>",
     "<span class=\"ch\" id=\"pack\">READY</span></div>",
+    "<div class=\"diff\" id=\"diffd\" hidden></div>",
     "<div class=\"grid\" id=\"grid\"><div class=\"empty\">Waiting for SSE telemetry...</div></div>",
     "<script>(function(){const EP=",
 );
@@ -428,8 +449,19 @@ const LIVE_APP_SUFFIX: &str = concat!(
     "g.appendChild(c);});}",
     "const es=new EventSource(EP);es.onopen=()=>setConn('LIVE','ok');es.onerror=()=>setConn('RETRY','wn');",
     "function pollAnom(){if(typeof fetch==='undefined')return;fetch('/api/anomalies').then(r=>r.ok?r.json():null).then(a=>{const n=$('anom');if(!n||!a)return;n.textContent='ANOM:'+(a.total||0);n.className='ch '+(a.crit?'cr':a.warn?'wn':'ok');}).catch(()=>{});}",
-    "const onMsg=e=>{try{render(JSON.parse(e.data));setConn('LIVE','ok');pollAnom();}catch(_){}};",
-    "es.addEventListener('fleet_status',onMsg);es.onmessage=onMsg;pollAnom();",
+    "const sg=(v,d)=>(v>0?'+':'')+(v/d).toFixed(1);",
+    "const fd=(m,d,u)=>!m||m.candidate==null?'-':(m.candidate/d).toFixed(1)+(m.delta==null?'':'('+sg(m.delta,d)+')')+u;",
+    "function renderDiff(x){const b=$('diffb'),p=$('diffd');if(!b)return;",
+    "b.textContent='DIFF +'+(x.improved||0)+'/-'+(x.regressed||0);b.className='ch '+(x.regressed?'cr':x.improved?'ok':'ac');",
+    "if(!p)return;p.textContent='';const h=el('div','dh');h.appendChild(el('b','','DIFF ('+(x.boards||0)+') +'+(x.improved||0)+'/-'+(x.regressed||0)));",
+    "const lk=el('a','ch ac','DIFF.MD');lk.href='/api/diff.md';lk.download='diff.md';h.appendChild(lk);p.appendChild(h);",
+    "(x.rows||[]).forEach(r=>{const rw=el('div','dr');rw.appendChild(el('b','',r.device_id));",
+    "rw.appendChild(el('span','ch '+(r.status==='IMPROVED'?'ok':r.status==='REGRESSED'?'cr':'ac'),r.status));",
+    "rw.appendChild(el('span','','FPS:'+fd(r.fps_x10,10,'')+' AVG:'+fd(r.avg_us,1000,'ms')+' P99:'+fd(r.p99_us,1000,'ms')+' MAX:'+fd(r.max_us,1000,'ms')));p.appendChild(rw);});}",
+    "function pollDiff(){if(typeof fetch==='undefined')return;fetch('/api/diff').then(r=>r.ok?r.json():null).then(x=>{const b=$('diffb'),p=$('diffd');if(!b)return;if(!x){b.textContent='DIFF:OFF';b.className='ch';if(p)p.hidden=true;return;}renderDiff(x);}).catch(()=>{});}",
+    "if($('diffb'))$('diffb').addEventListener('click',()=>{const p=$('diffd');if(p&&p.childNodes.length)p.hidden=!p.hidden;});",
+    "const onMsg=e=>{try{render(JSON.parse(e.data));setConn('LIVE','ok');pollAnom();pollDiff();}catch(_){}};",
+    "es.addEventListener('fleet_status',onMsg);es.onmessage=onMsg;pollAnom();pollDiff();",
     "const pack=$('pack'),pid=$('pid'),pval=$('pval');",
     "const setAck=(t,c)=>{if(!pack)return;pack.textContent=t;pack.className='ch '+c;};",
     "function sendParam(){if(!pid||!pval)return;const id=parseInt(pid.value,10),val=parseInt(pval.value,10);",

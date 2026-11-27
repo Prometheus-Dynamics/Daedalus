@@ -30,6 +30,10 @@ use crate::fleet_capture_dir::{FleetCaptureIngest, ingest_fleet_capture_dir_with
 use crate::fleet_log::{FleetLogEntry, FleetLogError};
 use crate::fleet_serial::{encode_frame, parse_serial_jsonl_line, parse_telemetry_line};
 use crate::fleet_web::render_live_web_app_html;
+pub use crate::fleet_web_routes::{
+    SNAPSHOT_ANOMALIES_JSON, SNAPSHOT_DIFF_MD, SNAPSHOT_FLEET_CSV, SNAPSHOT_REPORT_HTML,
+    SNAPSHOT_SCORECARD_MD, SnapshotDirReport,
+};
 use crate::fleet_web_routes::{push_log_entry, seed_log_entries, try_handle_host_route};
 
 const MAX_CONCURRENT_CLIENTS: usize = 32;
@@ -446,6 +450,16 @@ impl FleetWebServer {
         let ingest = ingest_fleet_capture_dir_with_config(dir.as_ref(), &self.core.anomaly_config)?;
         self.set_baseline(ingest.fleet.clone());
         Ok(ingest)
+    }
+
+    /// Writes a fail-closed proof snapshot directory (`report.html`, `scorecard.md`, `fleet.csv`,
+    /// `anomalies.json`, and `diff.md` when a baseline is configured), refusing symlinks and
+    /// path traversal.
+    pub fn write_snapshot_dir<P: AsRef<Path>>(
+        &self,
+        out_dir: P,
+    ) -> Result<SnapshotDirReport, FleetLogError> {
+        crate::fleet_web_routes::write_snapshot_dir(&self.core, out_dir.as_ref())
     }
 
     /// Installs or replaces the live `POST /api/param?id=<u16>&val=<i32>` handler at runtime.

@@ -228,6 +228,11 @@ fn render_live_web_app_html_is_under_16kib_zero_cdn_sse_wired_xss_safe_and_omits
     assert!(html.contains("href=\"/api/export/csv\""));
     assert!(html.contains("href=\"/api/export/report.html\""));
     assert!(html.contains("pollAnom"));
+    assert!(html.contains("id=\"diffb\""));
+    assert!(html.contains("id=\"diffd\""));
+    assert!(html.contains("pollDiff"));
+    assert!(html.contains("/api/diff"));
+    assert!(html.contains("/api/diff.md"));
     assert!(html.contains("/api/param?id="));
     assert!(html.contains("id=\"psend\""));
     assert!(html.contains("sparkCard"));
@@ -249,6 +254,20 @@ fn render_live_web_app_html_is_under_16kib_zero_cdn_sse_wired_xss_safe_and_omits
     // Empty endpoint falls back safely to "/events".
     let fallback = render_live_web_app_html("");
     assert!(fallback.contains("EP=\"/events\""));
+
+    // Syntax-check extracted inline <script> with node --check when node is available.
+    if let (Some(start), Some(end)) = (html.find("<script>"), html.rfind("</script>")) {
+        let inline_js = &html[start + "<script>".len()..end];
+        let tmp_dir = BundleDirGuard::new("inline_js");
+        let js_path = tmp_dir.0.join("inline.js");
+        fs::write(&js_path, inline_js).unwrap();
+        if let Ok(status) = Command::new("node").arg("--check").arg(&js_path).status() {
+            assert!(
+                status.success(),
+                "node --check failed on render_live_web_app_html inline <script>"
+            );
+        }
+    }
 }
 
 struct BundleDirGuard(PathBuf);
@@ -304,9 +323,14 @@ fn write_web_bundle_assets_exports_under_16kib_valid_js_and_rejects_symlinks_and
     assert!(html.contains("href=\"/api/export/md\""));
     assert!(html.contains("href=\"/api/export/csv\""));
     assert!(html.contains("href=\"/api/export/report.html\""));
+    assert!(html.contains("id=\"diffb\""));
+    assert!(html.contains("id=\"diffd\""));
     assert!(html.contains("id=\"psend\""));
     assert!(js.contains("new EventSource(sseEp)"));
     assert!(js.contains("pollAnom"));
+    assert!(js.contains("pollDiff"));
+    assert!(js.contains("/api/diff"));
+    assert!(js.contains("/api/diff.md"));
     assert!(js.contains("fetch(stEp)"));
     assert!(js.contains("/api/param?id="));
     assert!(js.contains("sparkCard"));

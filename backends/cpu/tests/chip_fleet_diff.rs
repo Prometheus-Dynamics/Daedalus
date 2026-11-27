@@ -12,7 +12,8 @@ use std::time::Duration;
 use daedalus_cpu::chip::{DeviceStats, StreamInfo, VisionMetrics};
 use daedalus_cpu::param_host::{
     ChipWireFrame, FLEET_CAPTURE_SUMMARY_FILE, FleetDiffStatus, FleetLogError, FleetTelemetry,
-    FleetWebServer,
+    FleetWebServer, SNAPSHOT_ANOMALIES_JSON, SNAPSHOT_DIFF_MD, SNAPSHOT_FLEET_CSV,
+    SNAPSHOT_REPORT_HTML, SNAPSHOT_SCORECARD_MD,
 };
 
 struct TempDirGuard(PathBuf);
@@ -321,6 +322,36 @@ fn fleet_web_server_load_capture_dir_populates_sparklines_anomalies_and_exports_
     let diff_md_uninit = http_get(addr, "GET /api/diff.md HTTP/1.1\r\nHost: localhost\r\n\r\n");
     assert!(diff_md_uninit.starts_with("HTTP/1.1 404 Not Found\r\n"));
 
+    // Snapshot dir export BEFORE baseline: writes 4 files, omits diff.md and min.
+    let snap_no_base = dir.0.join("snap_no_base");
+    let snap1 = server
+        .write_snapshot_dir(&snap_no_base)
+        .expect("write snapshot without baseline");
+    assert_eq!(
+        snap1.report_html.path,
+        snap_no_base.join(SNAPSHOT_REPORT_HTML)
+    );
+    assert_eq!(
+        snap1.scorecard_md.path,
+        snap_no_base.join(SNAPSHOT_SCORECARD_MD)
+    );
+    assert_eq!(snap1.fleet_csv.path, snap_no_base.join(SNAPSHOT_FLEET_CSV));
+    assert_eq!(
+        snap1.anomalies_json.path,
+        snap_no_base.join(SNAPSHOT_ANOMALIES_JSON)
+    );
+    assert!(snap1.diff_md.is_none());
+    assert!(!snap_no_base.join(SNAPSHOT_DIFF_MD).exists());
+    assert!(snap1.total_bytes() > 0);
+    let s1_html = fs::read_to_string(&snap1.report_html.path).unwrap();
+    let s1_md = fs::read_to_string(&snap1.scorecard_md.path).unwrap();
+    let s1_csv = fs::read_to_string(&snap1.fleet_csv.path).unwrap();
+    let s1_anom = fs::read_to_string(&snap1.anomalies_json.path).unwrap();
+    assert!(s1_html.contains("BOARD-A") && !s1_html.contains("min_us"));
+    assert!(s1_md.contains("| BOARD-A |") && !s1_md.contains("MINms"));
+    assert!(s1_csv.contains("BOARD-A,") && !s1_csv.contains("min_us"));
+    assert!(s1_anom.contains("\"kind\":\"sram_leak\""));
+
     // Install a baseline fleet -> /api/diff (JSON) and /api/diff.md (Markdown) serve live deltas.
     let mut base_fleet = FleetTelemetry::new();
     base_fleet.ingest(
@@ -337,6 +368,20 @@ fn fleet_web_server_load_capture_dir_populates_sparklines_anomalies_and_exports_
         }),
     );
     server.set_baseline(base_fleet);
+
+    // Snapshot dir export AFTER baseline: writes all 5 files including diff.md, omits min.
+    let snap_with_base = dir.0.join("snap_with_base");
+    let snap2 = server
+        .write_snapshot_dir(&snap_with_base)
+        .expect("write snapshot with baseline");
+    let diff_file = snap2.diff_md.as_ref().expect("diff.md present");
+    assert_eq!(diff_file.path, snap_with_base.join(SNAPSHOT_DIFF_MD));
+    assert!(snap2.total_bytes() > snap1.total_bytes());
+    let s2_diff = fs::read_to_string(&diff_file.path).unwrap();
+    assert!(s2_diff.contains("| BOARD-A | IMPROVED | 60.1 (+10.1) |"));
+    assert!(s2_diff.contains("| BOARD-B | ADDED |"));
+    assert!(!s2_diff.contains("MINms"));
+    assert!(!s2_diff.contains("min_us"));
 
     let diff_json = http_get(addr, "GET /api/diff HTTP/1.1\r\nHost: localhost\r\n\r\n");
     assert!(diff_json.starts_with("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"));
@@ -357,11 +402,44 @@ fn fleet_web_server_load_capture_dir_populates_sparklines_anomalies_and_exports_
     let diff_bad_method = http_get(addr, "POST /api/diff HTTP/1.1\r\n\r\n");
     assert!(diff_bad_method.starts_with("HTTP/1.1 405 Method Not Allowed\r\n"));
 
-    // Fail-closed rejection of path traversal.
+    // Fail-closed rejection of path traversal, regular-file out_dir, and symlinks.
     assert!(matches!(
         server.load_capture_dir(dir.0.join("../escape")),
         Err(FleetLogError::Io(_))
     ));
+    assert!(matches!(
+        server.write_snapshot_dir(dir.0.join("../escape_snap")),
+        Err(FleetLogError::Io(_))
+    ));
+    let reg_file = dir.0.join("not_a_dir.txt");
+    fs::write(&reg_file, b"plain").unwrap();
+    assert!(matches!(
+        server.write_snapshot_dir(&reg_file),
+        Err(FleetLogError::Io(_))
+    ));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let real_dir = dir.0.join("real_out");
+        fs::create_dir_all(&real_dir).unwrap();
+        let sym_dir = dir.0.join("sym_out");
+        symlink(&real_dir, &sym_dir).unwrap();
+        assert!(matches!(
+            server.write_snapshot_dir(&sym_dir),
+            Err(FleetLogError::Io(_))
+        ));
+
+        let trap_dir = dir.0.join("trap_out");
+        fs::create_dir_all(&trap_dir).unwrap();
+        let victim = dir.0.join("victim.html");
+        fs::write(&victim, b"keep").unwrap();
+        symlink(&victim, trap_dir.join(SNAPSHOT_REPORT_HTML)).unwrap();
+        assert!(matches!(
+            server.write_snapshot_dir(&trap_dir),
+            Err(FleetLogError::Io(_))
+        ));
+        assert_eq!(fs::read(&victim).unwrap(), b"keep");
+    }
 
     server.shutdown();
     drop(reader);
