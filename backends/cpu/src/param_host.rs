@@ -17,6 +17,10 @@ pub use crate::chip::{
     decode_pipeline_budget, decode_stage_metrics,
 };
 pub use crate::fleet::{DeviceRecord, FleetTelemetry};
+pub use crate::fleet_log::{
+    FleetLogEntry, FleetLogError, FleetLogWriter, format_log_line, parse_log_line, read_fleet_log,
+    replay_fleet_log, replay_fleet_log_until,
+};
 
 fn checked_update(
     names: &[&str],

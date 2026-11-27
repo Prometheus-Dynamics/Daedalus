@@ -373,3 +373,141 @@ fn fleet_to_json_is_valid_rfc8259_round_trips_all_fields_and_is_order_independen
     assert_eq!(d1["stage_metrics"].as_obj()["stages"].as_arr().len(), 2);
     assert_eq!(d1["params"].as_obj()["0"], JsonVal::Null);
 }
+
+#[test]
+fn fleet_log_ndjson_records_replays_time_travels_and_reproduces_identical_fleet_state() {
+    use daedalus_cpu::chip::{StreamInfo, SystemMetrics};
+    use daedalus_cpu::param_host::{
+        FleetLogError, FleetLogWriter, parse_log_line, read_fleet_log, replay_fleet_log,
+        replay_fleet_log_until,
+    };
+
+    const SPECS: [ParamSpec; 2] = [
+        ParamSpec::full(ScalarKind::U8),
+        ParamSpec::full(ScalarKind::Bool),
+    ];
+
+    let mut tel_a = ChipTelemetry::<2, 4>::with_cadence(16_667, 1, 0)
+        .with_system_metrics()
+        .with_stream_info();
+    let mut params_a = ParamTable::new(&SPECS, [Scalar::U8(10), Scalar::Bool(false)]);
+    let ctx_a = DeviceContext {
+        heap_used_bytes: 32_768,
+        heap_free_bytes: 196_608,
+        uptime_s: 30,
+        temp_c_x10: 390,
+        cpu_mhz: 240,
+        active_cores: 2,
+    };
+    let sys_a = SystemMetrics {
+        core_count: 2,
+        core_permille: [450, 250, 0, 0],
+        sram_used_kb: 64,
+        sram_total_kb: 512,
+        psram_used_kb: 512,
+        psram_total_kb: 8_192,
+        chip_temp_c_x10: 390,
+        sensor_temp_c_x10: 375,
+    };
+    let stream_a = StreamInfo {
+        width: 640,
+        height: 480,
+        fourcc: *b"RAW8",
+        detected_count: 3,
+        flags: StreamInfo::FLAG_LIVE_CAMERA,
+        tier_met_fps: 60,
+    };
+
+    // Record live session via FleetLogWriter::record_and_ingest across two devices (one with
+    // escaped characters in device_id) at t = 1_000 ms and t = 3_000 ms.
+    let mut live_fleet = FleetTelemetry::new();
+    let mut recorder = FleetLogWriter::new(Vec::<u8>::new());
+    let mut tx = [0u8; 160];
+
+    tel_a.record_stage(0, 2_000);
+    tel_a.record_stage(1, 3_000);
+    tel_a.record_frame(5_000, 16_667);
+    tel_a.record_fault(100, 1, FaultEvent::SEVERITY_WARN, 7, 1);
+    while let Some(len) = tel_a.poll_next_wire_frame_full(
+        &ctx_a,
+        Some(&sys_a),
+        Some(&stream_a),
+        Some(&mut params_a),
+        &mut tx,
+    ) {
+        recorder
+            .record_and_ingest(&mut live_fleet, 1_000, "board-\"a\"", &tx[..len])
+            .unwrap();
+    }
+
+    // Second timestamp (t = 3_000 ms): board-a tunes a param (0x04 delta patch) and board-b reports stream info.
+    params_a.set(0, 99u8).unwrap();
+    params_a.set(1, true).unwrap();
+    while let Some(len) = tel_a.poll_next_wire_frame_full(
+        &ctx_a,
+        Some(&sys_a),
+        Some(&stream_a),
+        Some(&mut params_a),
+        &mut tx,
+    ) {
+        recorder
+            .record_and_ingest(&mut live_fleet, 3_000, "board-\"a\"", &tx[..len])
+            .unwrap();
+    }
+    let stream_b = StreamInfo {
+        width: 1280,
+        height: 720,
+        fourcc: *b"R8  ",
+        detected_count: 1,
+        flags: StreamInfo::FLAG_LIVE_CAMERA | StreamInfo::FLAG_FULL_SEARCH,
+        tier_met_fps: 30,
+    };
+    let len_b = stream_b.encode(&mut tx).unwrap();
+    recorder
+        .record_and_ingest(&mut live_fleet, 3_000, "board-b\\lab", &tx[..len_b])
+        .unwrap();
+    recorder.flush().unwrap();
+    let recorded_count = recorder.recorded_count();
+    let ndjson_bytes = recorder.into_inner();
+    let ndjson_str = core::str::from_utf8(&ndjson_bytes).unwrap();
+
+    // Every non-empty NDJSON line must itself be valid RFC 8259 JSON!
+    for line in ndjson_str.lines() {
+        let parsed = parse_json(line);
+        assert!(parsed.as_obj().contains_key("payload_hex"));
+    }
+    let entries = read_fleet_log(ndjson_bytes.as_slice()).unwrap();
+    assert_eq!(entries.len() as u64, recorded_count);
+    assert_eq!(entries[0].device_id, "board-\"a\"");
+
+    // Full offline replay reproduces byte-for-byte identical FleetTelemetry state, table, and JSON!
+    let mut replayed_fleet = FleetTelemetry::new();
+    let replayed = replay_fleet_log(ndjson_bytes.as_slice(), &mut replayed_fleet).unwrap();
+    assert_eq!(replayed as u64, recorded_count);
+    assert_eq!(replayed_fleet, live_fleet);
+    assert_eq!(
+        replayed_fleet.format_table(3_500, 2_000),
+        live_fleet.format_table(3_500, 2_000)
+    );
+    assert_eq!(
+        replayed_fleet.to_json(3_500, 2_000),
+        live_fleet.to_json(3_500, 2_000)
+    );
+
+    // Time-travel replay up to t = 1_500 ms excludes the t = 3_000 ms delta patch and board-b!
+    let mut early_fleet = FleetTelemetry::new();
+    let early_n = replay_fleet_log_until(ndjson_bytes.as_slice(), &mut early_fleet, 1_500).unwrap();
+    assert!(early_n < replayed);
+    assert_eq!(early_fleet.len(), 1);
+    assert_eq!(
+        early_fleet.device("board-\"a\"").unwrap().params.get(&0),
+        Some(&Scalar::U8(10))
+    );
+
+    // Malformed lines report exact 1-based line numbers cleanly.
+    assert!(parse_log_line("{\"now_ms\":1,\"device_id\":\"a\",\"payload_hex\":\"abc\"}").is_err());
+    let bad_ndjson = b"\n{\"now_ms\":1,\"device_id\":\"a\",\"payload_hex\":\"ff00\"}\n";
+    let mut scratch = FleetTelemetry::new();
+    let err = replay_fleet_log(bad_ndjson.as_slice(), &mut scratch).unwrap_err();
+    assert!(matches!(err, FleetLogError::Wire { line: 2, .. }));
+}
