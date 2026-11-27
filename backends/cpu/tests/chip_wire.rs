@@ -575,3 +575,123 @@ fn decode_chip_frame_multiplexes_all_five_wire_tags() {
         Err(ParamError::Malformed)
     );
 }
+
+#[cfg(feature = "std")]
+#[test]
+fn fleet_telemetry_aggregates_all_tags_tracks_staleness_and_formats_deterministic_table() {
+    use daedalus_cpu::chip::{DeviceStats, PipelineBudget};
+    use daedalus_cpu::param_host::{FleetTelemetry, encode_patch_frame};
+
+    const NAMES: [&str; 3] = ["cv.mode", "cv.threshold", "cv.invert"];
+    const SPECS: [ParamSpec; 3] = [
+        ParamSpec {
+            kind: ScalarKind::U8,
+            min: Scalar::U8(0),
+            max: Scalar::U8(3),
+        },
+        ParamSpec::full(ScalarKind::U8),
+        ParamSpec::full(ScalarKind::Bool),
+    ];
+
+    let mut fleet = FleetTelemetry::new();
+    assert!(fleet.is_empty());
+
+    // Device "node-b" (inserted first to prove deterministic sorted output): sends budget,
+    // stage metrics, device stats, param snapshot, and a param patch.
+    let mut b_budget = PipelineBudget::<2>::new(33_333);
+    b_budget.record_frame(&[12_000, 31_400]); // 43_400 us -> 1 overrun
+    let mut b_budget_buf = [0u8; PipelineBudget::<2>::WIRE_LEN];
+    let b_budget_len = b_budget.encode(&mut b_budget_buf).unwrap();
+    fleet
+        .ingest_bytes("node-b", 1_000, &b_budget_buf[..b_budget_len])
+        .unwrap();
+
+    let mut b_metrics_buf = [0u8; daedalus_cpu::chip::StageMetrics::<2>::WIRE_LEN];
+    let b_metrics_len = b_budget.metrics().encode(&mut b_metrics_buf).unwrap();
+    fleet
+        .ingest_bytes("node-b", 1_050, &b_metrics_buf[..b_metrics_len])
+        .unwrap();
+
+    let b_stats = DeviceStats {
+        fps_x10: 230,
+        p50_us: 43_400,
+        p95_us: 46_000,
+        p99_us: 65_500,
+        heap_used_bytes: 264 * 1024,
+        heap_free_bytes: 120 * 1024,
+        uptime_s: 90,
+        frame_count: 2000,
+        drop_count: 1,
+        temp_c_x10: 390,
+        cpu_mhz: 240,
+        active_cores: 1,
+    };
+    let mut b_stats_buf = [0u8; DeviceStats::WIRE_LEN];
+    let b_stats_len = b_stats.encode(&mut b_stats_buf).unwrap();
+    fleet
+        .ingest_bytes("node-b", 1_100, &b_stats_buf[..b_stats_len])
+        .unwrap();
+
+    let b_table = ParamTable::new(
+        &SPECS,
+        [Scalar::U8(1), Scalar::U8(100), Scalar::Bool(false)],
+    );
+    let mut b_snap_buf = [0u8; ParamTable::<3>::WIRE_FRAME_MAX_LEN];
+    let b_snap_len = b_table.encode_snapshot_frame(&mut b_snap_buf).unwrap();
+    fleet
+        .ingest_bytes("node-b", 1_150, &b_snap_buf[..b_snap_len])
+        .unwrap();
+
+    let b_patch = encode_patch_frame(&NAMES, &SPECS, &[("cv.mode", Scalar::U8(3))]).unwrap();
+    fleet.ingest_bytes("node-b", 1_200, &b_patch).unwrap();
+
+    // Device "node-a" (inserted second, sorts first): fresh at t = 6_000 ms.
+    let a_stats = DeviceStats {
+        fps_x10: 600,
+        p50_us: 16_400,
+        p95_us: 16_400,
+        p99_us: 32_800,
+        heap_used_bytes: 128 * 1024,
+        heap_free_bytes: 384 * 1024,
+        uptime_s: 300,
+        frame_count: 18_000,
+        drop_count: 0,
+        temp_c_x10: 415,
+        cpu_mhz: 360,
+        active_cores: 2,
+    };
+    let mut a_stats_buf = [0u8; DeviceStats::WIRE_LEN];
+    let a_stats_len = a_stats.encode(&mut a_stats_buf).unwrap();
+    fleet
+        .ingest_bytes("node-a", 5_900, &a_stats_buf[..a_stats_len])
+        .unwrap();
+
+    assert_eq!(fleet.len(), 2);
+    let rec_b = fleet.device("node-b").unwrap();
+    assert_eq!(rec_b.frames_received, 5);
+    assert_eq!(rec_b.params.get(&0), Some(&Scalar::U8(3)));
+    assert_eq!(rec_b.params.get(&1), Some(&Scalar::U8(100)));
+    assert_eq!(rec_b.params.get(&2), Some(&Scalar::Bool(false)));
+    assert!(rec_b.stage_metrics.is_some());
+    assert_eq!(rec_b.budget.as_ref().unwrap().overruns, 1);
+
+    // At now_ms = 6_000 with 2_000 ms stale threshold: node-a is OK (100 ms), node-b is STALE (4800 ms).
+    assert_eq!(fleet.stale_devices(6_000, 2_000), vec!["node-b"]);
+
+    let table = fleet.format_table(6_000, 2_000);
+    let lines: Vec<&str> = table.lines().collect();
+    assert_eq!(lines.len(), 3);
+    assert!(lines[0].starts_with("DEVICE"));
+    assert!(lines[1].starts_with("node-a") && lines[1].contains("OK") && lines[1].contains("60.0"));
+    assert!(
+        lines[2].starts_with("node-b")
+            && lines[2].contains("STALE")
+            && lines[2].contains("23.0")
+            && lines[2].contains("264")
+    );
+    // Repeated formatting is 100% deterministic.
+    assert_eq!(table, fleet.format_table(6_000, 2_000));
+
+    assert!(fleet.remove("node-a").is_some());
+    assert_eq!(fleet.len(), 1);
+}

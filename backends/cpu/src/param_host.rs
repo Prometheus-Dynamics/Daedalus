@@ -15,6 +15,7 @@ use crate::chip::{
 pub use crate::chip::{
     PipelineBudgetReport, StageMetricsReport, decode_pipeline_budget, decode_stage_metrics,
 };
+pub use crate::fleet::{DeviceRecord, FleetTelemetry};
 
 fn checked_update(
     names: &[&str],

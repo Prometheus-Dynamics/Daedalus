@@ -1,0 +1,224 @@
+//! Host-side multi-device telemetry aggregator ([`FleetTelemetry`]) consuming decoded
+//! [`ChipWireFrame`] reports (`0x01..=0x05`) keyed by `device_id`.
+
+use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use core::fmt::Write as _;
+
+use crate::chip::{DeviceStats, ParamError, PipelineBudgetReport, Scalar, StageMetricsReport};
+use crate::param_host::{ChipWireFrame, decode_chip_frame};
+
+/// Latest observed telemetry and parameter state for one remote device.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeviceRecord {
+    pub device_id: String,
+    pub last_seen_ms: u64,
+    pub frames_received: u64,
+    pub device_stats: Option<DeviceStats>,
+    pub budget: Option<PipelineBudgetReport>,
+    pub stage_metrics: Option<StageMetricsReport>,
+    pub params: BTreeMap<u16, Scalar>,
+}
+
+impl DeviceRecord {
+    fn new(device_id: &str, now_ms: u64) -> Self {
+        Self {
+            device_id: device_id.to_string(),
+            last_seen_ms: now_ms,
+            frames_received: 0,
+            device_stats: None,
+            budget: None,
+            stage_metrics: None,
+            params: BTreeMap::new(),
+        }
+    }
+
+    /// Returns `true` when `now_ms - last_seen_ms > stale_after_ms`.
+    pub fn is_stale(&self, now_ms: u64, stale_after_ms: u64) -> bool {
+        now_ms.saturating_sub(self.last_seen_ms) > stale_after_ms
+    }
+
+    /// Age in milliseconds since the most recent ingested frame.
+    pub fn age_ms(&self, now_ms: u64) -> u64 {
+        now_ms.saturating_sub(self.last_seen_ms)
+    }
+}
+
+/// Deterministic host-side aggregator tracking live telemetry across a fleet of MCU devices.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FleetTelemetry {
+    devices: BTreeMap<String, DeviceRecord>,
+}
+
+impl FleetTelemetry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn len(&self) -> usize {
+        self.devices.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.devices.is_empty()
+    }
+
+    pub fn device(&self, device_id: &str) -> Option<&DeviceRecord> {
+        self.devices.get(device_id)
+    }
+
+    /// Iterates devices in deterministic lexicographical `device_id` order.
+    pub fn devices(&self) -> impl Iterator<Item = (&str, &DeviceRecord)> {
+        self.devices.iter().map(|(id, rec)| (id.as_str(), rec))
+    }
+
+    pub fn remove(&mut self, device_id: &str) -> Option<DeviceRecord> {
+        self.devices.remove(device_id)
+    }
+
+    /// Records a decoded [`ChipWireFrame`] (`0x01..=0x05`) for `device_id` at host time `now_ms`.
+    pub fn ingest(&mut self, device_id: &str, now_ms: u64, frame: ChipWireFrame) {
+        let rec = self
+            .devices
+            .entry(device_id.to_string())
+            .or_insert_with(|| DeviceRecord::new(device_id, now_ms));
+        rec.last_seen_ms = now_ms;
+        rec.frames_received = rec.frames_received.saturating_add(1);
+        match frame {
+            ChipWireFrame::StageMetrics(report) => rec.stage_metrics = Some(report),
+            ChipWireFrame::PipelineBudget(report) => rec.budget = Some(report),
+            ChipWireFrame::DeviceStats(stats) => rec.device_stats = Some(stats),
+            ChipWireFrame::ParamSnapshot(entries) => {
+                rec.params.clear();
+                for u in entries {
+                    rec.params.insert(u.id, u.value);
+                }
+            }
+            ChipWireFrame::ParamPatch(entries) => {
+                for u in entries {
+                    rec.params.insert(u.id, u.value);
+                }
+            }
+        }
+    }
+
+    /// Decodes raw wire bytes via [`decode_chip_frame`] and ingests the frame for `device_id`.
+    pub fn ingest_bytes(
+        &mut self,
+        device_id: &str,
+        now_ms: u64,
+        raw: &[u8],
+    ) -> Result<ChipWireFrame, ParamError> {
+        let frame = decode_chip_frame(raw)?;
+        self.ingest(device_id, now_ms, frame.clone());
+        Ok(frame)
+    }
+
+    /// Returns sorted `device_id`s whose `last_seen_ms` exceeds `stale_after_ms`.
+    pub fn stale_devices(&self, now_ms: u64, stale_after_ms: u64) -> Vec<&str> {
+        self.devices
+            .iter()
+            .filter(|(_, rec)| rec.is_stale(now_ms, stale_after_ms))
+            .map(|(id, _)| id.as_str())
+            .collect()
+    }
+
+    /// Renders a deterministic, column-aligned status table sorted by `device_id`.
+    pub fn format_table(&self, now_ms: u64, stale_after_ms: u64) -> String {
+        const HEADERS: [&str; 10] = [
+            "DEVICE", "STATUS", "FPS", "P50ms", "P95ms", "P99ms", "HEAP_K", "OVERRUNS", "PARAMS",
+            "AGE_ms",
+        ];
+
+        let mut rows: Vec<[String; 10]> = Vec::with_capacity(self.devices.len());
+        for (id, rec) in &self.devices {
+            let status = if rec.is_stale(now_ms, stale_after_ms) {
+                "STALE"
+            } else {
+                "OK"
+            };
+            let (fps, p50, p95, p99, heap_k) = match rec.device_stats {
+                Some(s) => (
+                    fmt_tenths(s.fps_x10),
+                    fmt_ms_tenths(s.p50_us),
+                    fmt_ms_tenths(s.p95_us),
+                    fmt_ms_tenths(s.p99_us),
+                    format!("{}", s.heap_used_bytes.saturating_add(512) >> 10),
+                ),
+                None => (
+                    "-".to_string(),
+                    "-".to_string(),
+                    "-".to_string(),
+                    "-".to_string(),
+                    "-".to_string(),
+                ),
+            };
+            let overruns = match &rec.budget {
+                Some(b) => format!("{}", b.overruns),
+                None => "-".to_string(),
+            };
+            let params = format!("{}", rec.params.len());
+            let age = format!("{}", rec.age_ms(now_ms));
+            rows.push([
+                id.clone(),
+                status.to_string(),
+                fps,
+                p50,
+                p95,
+                p99,
+                heap_k,
+                overruns,
+                params,
+                age,
+            ]);
+        }
+
+        let mut widths = HEADERS.map(str::len);
+        for row in &rows {
+            for (w, cell) in widths.iter_mut().zip(row.iter()) {
+                *w = (*w).max(cell.len());
+            }
+        }
+
+        let mut out = String::new();
+        write_row(&mut out, &HEADERS, &widths);
+        for row in &rows {
+            let refs = [
+                row[0].as_str(),
+                row[1].as_str(),
+                row[2].as_str(),
+                row[3].as_str(),
+                row[4].as_str(),
+                row[5].as_str(),
+                row[6].as_str(),
+                row[7].as_str(),
+                row[8].as_str(),
+                row[9].as_str(),
+            ];
+            write_row(&mut out, &refs, &widths);
+        }
+        out
+    }
+}
+
+fn fmt_tenths(value_x10: u32) -> String {
+    format!("{}.{}", value_x10 / 10, value_x10 % 10)
+}
+
+fn fmt_ms_tenths(us: u32) -> String {
+    fmt_tenths(us.saturating_add(50) / 100)
+}
+
+fn write_row(out: &mut String, cells: &[&str; 10], widths: &[usize; 10]) {
+    for (idx, (&cell, &width)) in cells.iter().zip(widths.iter()).enumerate() {
+        if idx > 0 {
+            out.push_str("  ");
+        }
+        let _ = write!(out, "{cell:<width$}");
+    }
+    let trimmed_len = out.trim_end_matches(' ').len();
+    out.truncate(trimmed_len);
+    out.push('\n');
+}
