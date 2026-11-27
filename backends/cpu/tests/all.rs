@@ -39,6 +39,9 @@ mod chip_fleet_json;
 #[cfg(all(feature = "std", feature = "chip-params"))]
 #[path = "chip_fleet_log.rs"]
 mod chip_fleet_log;
+#[cfg(all(feature = "std", feature = "chip-params"))]
+#[path = "chip_html_report.rs"]
+mod chip_html_report;
 #[cfg(feature = "chip")]
 #[path = "chip_jitter.rs"]
 mod chip_jitter;

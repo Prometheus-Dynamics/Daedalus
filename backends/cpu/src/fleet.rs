@@ -365,6 +365,14 @@ impl FleetTelemetry {
         crate::fleet_dashboard::render_terminal_dashboard(self, now_ms, stale_after_ms, use_color)
     }
 
+    /// Renders a self-contained single-file dark-mode HTML+SVG fleet report (zero external
+    /// assets/CDNs) with responsive per-board cards, inline SVG latency sparklines, per-core
+    /// CPU/SRAM/PSRAM/temperature bars, Stretch-Ladder badges, HTML-escaped identifiers, and
+    /// `AVG / P50 / P90 / P99 / MAX` latency (strictly omitting `min`).
+    pub fn render_html_report(&self, now_ms: u64, stale_after_ms: u64) -> String {
+        crate::fleet_html::render_html_report(self, now_ms, stale_after_ms)
+    }
+
     /// Computes a concise `total / online / stale / healthy / warn / crit` rollup across all
     /// known boards at host timestamp `now_ms`.
     pub fn board_count_summary(
