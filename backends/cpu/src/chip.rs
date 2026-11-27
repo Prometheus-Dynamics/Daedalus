@@ -10,6 +10,7 @@ mod fault_log;
 mod governor;
 mod health;
 mod jitter;
+mod link;
 mod log_linear_hist;
 mod memory;
 mod metrics;
@@ -37,7 +38,9 @@ use daedalus_abi::{FixedError, StepCx};
 #[cfg(feature = "chip-params")]
 pub use crate::scalar_kind::ScalarKind;
 pub use bench::{BenchSummary, DEFAULT_BENCH_BASE_SHIFT, run_bench, run_bench_with_shift};
-pub use chip_telemetry::{ChipTelemetry, DEFAULT_HDR_OCTAVES, DEFAULT_HIST_BUCKETS, DeviceContext};
+pub use chip_telemetry::{
+    ChipTelemetry, DEFAULT_HDR_OCTAVES, DEFAULT_HIST_BUCKETS, DeviceContext, TelemetryExtras,
+};
 pub use clock::Clock;
 pub use daedalus_runner::{FixedQueue as Queue, Overflow, QueueFull};
 pub use drop_stats::DropReasonStats;
@@ -49,6 +52,7 @@ pub use fault_log::{FaultLogReport, decode_fault_log};
 pub use governor::{GovernorConfig, GovernorDecision, GovernorState, ThermalGovernor};
 pub use health::{DeadlinePacer, HealthMonitor};
 pub use jitter::JitterTracker;
+pub use link::LinkMetrics;
 pub use log_linear_hist::{LogLinearHist, RollingLogLinearHist, SUB_BUCKETS_PER_OCTAVE};
 pub use memory::MemoryBreakdown;
 pub use metrics::{

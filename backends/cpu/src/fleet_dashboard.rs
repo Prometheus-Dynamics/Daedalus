@@ -59,6 +59,7 @@ pub(crate) fn render_terminal_dashboard(
         write_latency_line(&mut out, rec, use_color);
         write_cpu_temp_line(&mut out, rec, use_color);
         write_mem_power_line(&mut out, rec, use_color);
+        write_link_line(&mut out, rec, use_color);
     }
     out
 }
@@ -258,6 +259,47 @@ fn write_mem_power_line(out: &mut String, rec: &DeviceRecord, use_color: bool) {
     }
 
     let _ = writeln!(out, "  D:{drops} F:{faults}");
+}
+
+fn write_link_line(out: &mut String, rec: &DeviceRecord, use_color: bool) {
+    let Some(l) = rec.link_metrics else {
+        return;
+    };
+    out.push_str("  ");
+    push_ansi(out, use_color, CYAN);
+    out.push_str("LNK");
+    push_ansi(out, use_color, RESET);
+    out.push_str("  TX:");
+    write_bps(out, l.tx_bps);
+    out.push_str(" RX:");
+    write_bps(out, l.rx_bps);
+    let _ = write!(
+        out,
+        " ERR:{} DRP:{} RC:{}",
+        l.rx_errors, l.busy_drops, l.reconnects
+    );
+    if l.rtt_us > 0 {
+        out.push_str(" RTT:");
+        write_ms_tenths(out, l.rtt_us);
+        out.push_str("ms");
+    }
+    out.push('\n');
+}
+
+fn write_bps(out: &mut String, bps: u32) {
+    if bps >= 1_000_000 {
+        write_tenths(out, bps.saturating_add(50_000) / 100_000);
+        out.push_str("MB/s");
+    } else if bps >= 1_000 {
+        let kb = bps.saturating_add(500) / 1_000;
+        if kb >= 1_000 {
+            out.push_str("1.0MB/s");
+        } else {
+            let _ = write!(out, "{kb}KB/s");
+        }
+    } else {
+        let _ = write!(out, "{bps}B/s");
+    }
 }
 
 fn write_bar_colored(out: &mut String, permille: u16, width: usize, use_color: bool) {

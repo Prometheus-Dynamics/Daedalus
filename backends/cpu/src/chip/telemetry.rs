@@ -4,7 +4,11 @@
 //! and/or immediately on budget overrun) and a `0x03` parameter snapshot (only when parameters
 //! changed or on an optional heartbeat cadence), keeping serial/network bandwidth minimal.
 
+use super::link::LinkMetrics;
 use super::metrics::BudgetStatus;
+use super::power::PowerMetrics;
+use super::stats::DeviceStats;
+use super::system_metrics::{StreamInfo, SystemMetrics};
 
 /// Cadence and trigger configuration for [`TelemetryScheduler`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,5 +160,83 @@ impl TelemetryScheduler {
         self.frames_since_params = 0;
         self.params_dirty = self.config.emit_params_on_start;
         self.budget_dirty = false;
+    }
+}
+
+/// System metadata snapshot supplied by firmware when building [`DeviceStats`] (`0x05`) or HUD
+/// lines without coupling [`super::ChipTelemetry`] to board-specific HALs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct DeviceContext {
+    /// Used heap memory in bytes (`0` on heapless firmware).
+    pub heap_used_bytes: u32,
+    /// Free heap memory in bytes (`0` when unknown).
+    pub heap_free_bytes: u32,
+    /// Device uptime in seconds.
+    pub uptime_s: u32,
+    /// Die or board temperature in tenths of degrees Celsius ([`DeviceStats::TEMP_NA`] = N/A).
+    pub temp_c_x10: i16,
+    /// Active CPU frequency in MHz (`0` when unknown).
+    pub cpu_mhz: u16,
+    /// Active processing core count (`1` for single-core, `2` for dual-core, etc.).
+    pub active_cores: u8,
+}
+
+impl Default for DeviceContext {
+    fn default() -> Self {
+        Self::EMPTY
+    }
+}
+
+impl DeviceContext {
+    /// Default system context (`0` heap, `0 s` uptime, [`DeviceStats::TEMP_NA`], `1` active core).
+    pub const EMPTY: Self = Self {
+        heap_used_bytes: 0,
+        heap_free_bytes: 0,
+        uptime_s: 0,
+        temp_c_x10: DeviceStats::TEMP_NA,
+        cpu_mhz: 0,
+        active_cores: 1,
+    };
+}
+
+/// Optional auxiliary telemetry snapshots (`0x07` [`SystemMetrics`], `0x08` [`StreamInfo`],
+/// `0x09` [`PowerMetrics`], `0x0A` [`LinkMetrics`]) passed to
+/// [`super::ChipTelemetry::poll_next_device_frame_extras`] and
+/// [`super::ChipTelemetry::poll_next_wire_frame_extras`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TelemetryExtras<'a> {
+    pub system: Option<&'a SystemMetrics>,
+    pub stream: Option<&'a StreamInfo>,
+    pub power: Option<&'a PowerMetrics>,
+    pub link: Option<&'a LinkMetrics>,
+}
+
+impl<'a> TelemetryExtras<'a> {
+    pub const EMPTY: Self = Self {
+        system: None,
+        stream: None,
+        power: None,
+        link: None,
+    };
+
+    pub const fn with_system(mut self, system: &'a SystemMetrics) -> Self {
+        self.system = Some(system);
+        self
+    }
+
+    pub const fn with_stream(mut self, stream: &'a StreamInfo) -> Self {
+        self.stream = Some(stream);
+        self
+    }
+
+    pub const fn with_power(mut self, power: &'a PowerMetrics) -> Self {
+        self.power = Some(power);
+        self
+    }
+
+    pub const fn with_link(mut self, link: &'a LinkMetrics) -> Self {
+        self.link = Some(link);
+        self
     }
 }

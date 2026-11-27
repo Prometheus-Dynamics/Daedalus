@@ -28,6 +28,8 @@ pub const TAG_SYSTEM_METRICS: u8 = 0x07;
 pub const TAG_STREAM_INFO: u8 = 0x08;
 /// Frame tag for [`super::PowerMetrics`] fixed-point bus power & cumulative energy telemetry.
 pub const TAG_POWER_METRICS: u8 = 0x09;
+/// Frame tag for [`super::LinkMetrics`] transport throughput, errors, drops, reconnects, and RTT.
+pub const TAG_LINK_METRICS: u8 = 0x0A;
 
 /// Malformed or truncated input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

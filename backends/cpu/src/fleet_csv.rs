@@ -11,7 +11,7 @@ use crate::chip::StreamInfo;
 use crate::fleet::FleetTelemetry;
 use crate::fleet_bench::FleetBenchTable;
 
-const FLEET_CSV_HEADER: &str = "device_id,status,age_ms,stream_width,stream_height,stream_fourcc,detected_count,fps,avg_us,p50_us,p90_us,p99_us,max_us,cpu_pct,sram_used_kb,sram_total_kb,psram_used_kb,psram_total_kb,power_mw,energy_uwh,chip_temp_c,heap_used_bytes,overruns,fault_total,param_count\r\n";
+const FLEET_CSV_HEADER: &str = "device_id,status,age_ms,stream_width,stream_height,stream_fourcc,detected_count,fps,avg_us,p50_us,p90_us,p99_us,max_us,cpu_pct,sram_used_kb,sram_total_kb,psram_used_kb,psram_total_kb,power_mw,energy_uwh,link_tx_bps,link_rx_bps,link_rx_errors,link_busy_drops,link_reconnects,link_rtt_us,chip_temp_c,heap_used_bytes,overruns,fault_total,param_count\r\n";
 
 const BENCH_CSV_HEADER: &str = "device_id,width,height,fourcc,samples,fps,avg_us,p50_us,p90_us,p99_us,max_us,tier_met_fps,core0_pct,core1_pct,core2_pct,core3_pct,peak_chip_temp_c,peak_sensor_temp_c,sram_used_kb,sram_total_kb,sram_headroom_kb,psram_used_kb,psram_total_kb,psram_headroom_kb\r\n";
 
@@ -71,6 +71,17 @@ pub(crate) fn fleet_to_csv(fleet: &FleetTelemetry, now_ms: u64, stale_after_ms: 
                 let _ = write!(out, ",{},{}", pwr.power_mw, pwr.energy_uwh);
             }
             None => out.push_str(",,"),
+        }
+
+        match rec.link_metrics {
+            Some(l) => {
+                let _ = write!(
+                    out,
+                    ",{},{},{},{},{},{}",
+                    l.tx_bps, l.rx_bps, l.rx_errors, l.busy_drops, l.reconnects, l.rtt_us
+                );
+            }
+            None => out.push_str(",,,,,,"),
         }
 
         out.push(',');

@@ -182,6 +182,53 @@ fn render(fleet: &FleetTelemetry, openmetrics: bool) -> String {
         }
     }
 
+    // 9. LinkMetrics families (emitted only when at least one device reports tag 0x0A)
+    if devices.iter().any(|(_, r)| r.link_metrics.is_some()) {
+        out.push_str("# HELP mcu_link_tx_bps Smoothed link transmit throughput in bytes/s.\n");
+        out.push_str("# TYPE mcu_link_tx_bps gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(l) = rec.link_metrics {
+                out.push_str("mcu_link_tx_bps{device=\"");
+                write_escaped_label(&mut out, id);
+                let _ = writeln!(out, "\"}} {}", l.tx_bps);
+            }
+        }
+        out.push_str("# HELP mcu_link_rx_bps Smoothed link receive throughput in bytes/s.\n");
+        out.push_str("# TYPE mcu_link_rx_bps gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(l) = rec.link_metrics {
+                out.push_str("mcu_link_rx_bps{device=\"");
+                write_escaped_label(&mut out, id);
+                let _ = writeln!(out, "\"}} {}", l.rx_bps);
+            }
+        }
+        if openmetrics {
+            out.push_str("# HELP mcu_link_rx_errors Total link receive framing/CRC errors.\n");
+            out.push_str("# TYPE mcu_link_rx_errors counter\n");
+        } else {
+            out.push_str(
+                "# HELP mcu_link_rx_errors_total Total link receive framing/CRC errors.\n",
+            );
+            out.push_str("# TYPE mcu_link_rx_errors_total counter\n");
+        }
+        for &(id, rec) in &devices {
+            if let Some(l) = rec.link_metrics {
+                out.push_str("mcu_link_rx_errors_total{device=\"");
+                write_escaped_label(&mut out, id);
+                let _ = writeln!(out, "\"}} {}", l.rx_errors);
+            }
+        }
+        out.push_str("# HELP mcu_link_rtt_us Link round-trip latency in microseconds.\n");
+        out.push_str("# TYPE mcu_link_rtt_us gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(l) = rec.link_metrics {
+                out.push_str("mcu_link_rtt_us{device=\"");
+                write_escaped_label(&mut out, id);
+                let _ = writeln!(out, "\"}} {}", l.rtt_us);
+            }
+        }
+    }
+
     if openmetrics {
         out.push_str("# EOF\n");
     }

@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use core::fmt::Write as _;
 
 use crate::chip::{
-    DeviceStats, FaultEvent, ParamError, PipelineBudgetReport, PowerMetrics, Scalar,
+    DeviceStats, FaultEvent, LinkMetrics, ParamError, PipelineBudgetReport, PowerMetrics, Scalar,
     StageMetricsReport, StageStat, StreamInfo, SystemMetrics, ratio_to_permille,
 };
 use crate::param_host::{ChipWireFrame, decode_chip_frame};
@@ -23,6 +23,7 @@ pub struct DeviceRecord {
     pub system_metrics: Option<SystemMetrics>,
     pub stream_info: Option<StreamInfo>,
     pub power_metrics: Option<PowerMetrics>,
+    pub link_metrics: Option<LinkMetrics>,
     pub budget: Option<PipelineBudgetReport>,
     pub stage_metrics: Option<StageMetricsReport>,
     pub params: BTreeMap<u16, Scalar>,
@@ -41,6 +42,7 @@ impl DeviceRecord {
             system_metrics: None,
             stream_info: None,
             power_metrics: None,
+            link_metrics: None,
             budget: None,
             stage_metrics: None,
             params: BTreeMap::new(),
@@ -122,6 +124,7 @@ impl FleetTelemetry {
             ChipWireFrame::SystemMetrics(sys) => rec.system_metrics = Some(sys),
             ChipWireFrame::StreamInfo(info) => rec.stream_info = Some(info),
             ChipWireFrame::PowerMetrics(pwr) => rec.power_metrics = Some(pwr),
+            ChipWireFrame::LinkMetrics(link) => rec.link_metrics = Some(link),
             ChipWireFrame::ParamSnapshot(entries) => {
                 rec.params.clear();
                 for u in entries {
@@ -169,8 +172,8 @@ impl FleetTelemetry {
             .collect()
     }
 
-    fn table_rows(&self, now_ms: u64, stale_after_ms: u64) -> Vec<[String; 19]> {
-        let mut rows: Vec<[String; 19]> = Vec::with_capacity(self.devices.len());
+    fn table_rows(&self, now_ms: u64, stale_after_ms: u64) -> Vec<[String; 20]> {
+        let mut rows: Vec<[String; 20]> = Vec::with_capacity(self.devices.len());
         for (id, rec) in &self.devices {
             let status = if rec.is_stale(now_ms, stale_after_ms) {
                 "STALE"
@@ -216,6 +219,14 @@ impl FleetTelemetry {
                 Some(p) => format!("{}", p.power_mw),
                 None => "-".to_string(),
             };
+            let link_kb = match rec.link_metrics {
+                Some(l) => format!(
+                    "{}/{}",
+                    l.tx_bps.saturating_add(500) / 1_000,
+                    l.rx_bps.saturating_add(500) / 1_000
+                ),
+                None => "-".to_string(),
+            };
             let temp_c = match rec
                 .system_metrics
                 .and_then(|s| s.chip_temp_c_x10())
@@ -245,6 +256,7 @@ impl FleetTelemetry {
                 sram_k,
                 psram_k,
                 pwr_mw,
+                link_kb,
                 temp_c,
                 heap_k,
                 overruns,
@@ -402,6 +414,11 @@ fn write_device_json(
         Some(pwr) => write_power_metrics_json(out, pwr),
         None => out.push_str("null"),
     }
+    out.push_str(",\"link_metrics\":");
+    match &rec.link_metrics {
+        Some(link) => write_link_metrics_json(out, link),
+        None => out.push_str("null"),
+    }
     out.push_str(",\"budget\":");
     match &rec.budget {
         Some(b) => write_budget_json(out, b),
@@ -540,6 +557,24 @@ fn write_power_metrics_json(out: &mut String, p: &PowerMetrics) {
     );
 }
 
+fn write_link_metrics_json(out: &mut String, l: &LinkMetrics) {
+    let _ = write!(
+        out,
+        "{{\"tx_bps\":{},\"rx_bps\":{},\"tx_frames\":{},\"rx_frames\":{},\"rx_errors\":{},\"busy_drops\":{},\"reconnects\":{},\"flags\":{},\"rtt_us\":{},\"connected\":{},\"degraded\":{}}}",
+        l.tx_bps,
+        l.rx_bps,
+        l.tx_frames,
+        l.rx_frames,
+        l.rx_errors,
+        l.busy_drops,
+        l.reconnects,
+        l.flags,
+        l.rtt_us,
+        l.is_connected(),
+        l.is_degraded()
+    );
+}
+
 fn write_stage_stat_json(out: &mut String, s: &StageStat) {
     let _ = write!(
         out,
@@ -675,12 +710,13 @@ fn fmt_ms_tenths(us: u32) -> String {
     fmt_tenths(us.saturating_add(50) / 100)
 }
 
-const TABLE_HEADERS: [&str; 19] = [
+const TABLE_HEADERS: [&str; 20] = [
     "DEVICE", "STATUS", "STREAM", "FPS", "AVGms", "P50ms", "P90ms", "P99ms", "MAXms", "CPU%",
-    "SRAM_K", "PSRAM_K", "PWR_mW", "TEMP_C", "HEAP_K", "OVERRUNS", "FAULTS", "PARAMS", "AGE_ms",
+    "SRAM_K", "PSRAM_K", "PWR_mW", "LINK_KB", "TEMP_C", "HEAP_K", "OVERRUNS", "FAULTS", "PARAMS",
+    "AGE_ms",
 ];
 
-fn write_row(out: &mut String, cells: &[&str; 19], widths: &[usize; 19]) {
+fn write_row(out: &mut String, cells: &[&str; 20], widths: &[usize; 20]) {
     for (idx, (&cell, &width)) in cells.iter().zip(widths.iter()).enumerate() {
         if idx > 0 {
             out.push_str("  ");

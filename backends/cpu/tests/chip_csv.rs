@@ -153,7 +153,7 @@ fn fleet_and_bench_to_csv_follow_rfc4180_quoting_sorting_and_omit_min() {
     let f_rows = parse_rfc4180(&fleet_csv);
     assert_eq!(f_rows.len(), 3); // header + 2 devices
     let col_count = f_rows[0].len();
-    assert_eq!(col_count, 25);
+    assert_eq!(col_count, 31);
     assert!(f_rows.iter().all(|r| r.len() == col_count));
     // Strictly AVG/P50/P90/P99/MAX, no min.
     assert_eq!(
@@ -176,15 +176,16 @@ fn fleet_and_bench_to_csv_follow_rfc4180_quoting_sorting_and_omit_min() {
     assert_eq!(f_rows[1][14], "128");
     assert_eq!(f_rows[1][18], "2108");
     assert_eq!(f_rows[1][19], "12400");
-    assert_eq!(f_rows[1][20], "42.5");
+    assert_eq!(f_rows[1][20], ""); // no link_metrics
+    assert_eq!(f_rows[1][26], "42.5");
 
-    // Row 2: board-z is STALE (age 3999 > 2000), absent system/power columns are empty strings.
+    // Row 2: board-z is STALE (age 3999 > 2000), absent system/power/link columns are empty strings.
     assert_eq!(f_rows[2][0], "board-z");
     assert_eq!(f_rows[2][1], "STALE");
     assert_eq!(f_rows[2][7], "125.0");
     assert_eq!(f_rows[2][14], ""); // no system_metrics
     assert_eq!(f_rows[2][18], ""); // no power_metrics
-    assert_eq!(f_rows[2][20], "-4.5");
+    assert_eq!(f_rows[2][26], "-4.5");
 
     // 2. FleetBenchTable::to_csv
     let bench = FleetBenchTable::from_fleet(&fleet);
