@@ -543,6 +543,13 @@ impl FleetTelemetry {
             thresholds,
         )
     }
+
+    /// Generates a compact (`< 16 KiB`), zero-dependency, self-contained single-file dark-mode
+    /// live web dashboard connecting via native `EventSource(sse_endpoint)` to
+    /// [`Self::to_sse_frame`].
+    pub fn render_live_web_app_html(sse_endpoint: &str) -> String {
+        crate::fleet_web::render_live_web_app_html(sse_endpoint)
+    }
 }
 
 fn fmt_tenths(value_x10: u32) -> String {

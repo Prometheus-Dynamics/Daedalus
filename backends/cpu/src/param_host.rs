@@ -49,7 +49,9 @@ pub use crate::fleet_serial::{
     SerialCaptureRecord, SerialIngestSummary, ingest_serial_jsonl, parse_serial_jsonl_line,
     parse_telemetry_line,
 };
-pub use crate::fleet_web::{DEFAULT_SSE_EVENT, DEFAULT_SSE_RETRY_MS};
+pub use crate::fleet_web::{
+    DEFAULT_SSE_EVENT, DEFAULT_SSE_RETRY_MS, MAX_LIVE_WEB_APP_BYTES, render_live_web_app_html,
+};
 
 fn checked_update(
     names: &[&str],

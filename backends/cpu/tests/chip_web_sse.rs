@@ -6,6 +6,7 @@ use daedalus_cpu::chip::{
 };
 use daedalus_cpu::param_host::{
     AlertThresholds, ChipWireFrame, DEFAULT_SSE_EVENT, DEFAULT_SSE_RETRY_MS, FleetTelemetry,
+    MAX_LIVE_WEB_APP_BYTES, render_live_web_app_html,
 };
 
 #[test]
@@ -178,4 +179,56 @@ fn fleet_to_web_status_json_and_sse_frame_include_live_metrics_pose_stages_flow_
     assert!(clines[2].contains(
         "\"summary\":{\"total\":2,\"online\":0,\"stale\":2,\"healthy\":0,\"warn\":0,\"crit\":2}"
     ));
+}
+
+#[test]
+fn render_live_web_app_html_is_under_16kib_zero_cdn_sse_wired_xss_safe_and_omits_min() {
+    let html = render_live_web_app_html("/api/fleet/events");
+    assert_eq!(
+        html,
+        FleetTelemetry::render_live_web_app_html("/api/fleet/events")
+    );
+
+    // Compact size budget (< 16 KiB for embedded flash bundles).
+    assert!(
+        html.len() < MAX_LIVE_WEB_APP_BYTES,
+        "live web app exceeded 16 KiB budget: {} bytes",
+        html.len()
+    );
+    assert!(html.starts_with("<!DOCTYPE html>"));
+    assert!(html.ends_with("</html>"));
+
+    // Zero external CDNs or network imports.
+    assert!(!html.contains("http://"));
+    assert!(!html.contains("https://"));
+    assert!(!html.contains("cdn."));
+
+    // Native EventSource wiring & all live panels present.
+    assert!(html.contains("new EventSource(EP)"));
+    assert!(html.contains("EP=\"/api/fleet/events\""));
+    assert!(html.contains("fleet_status"));
+    assert!(html.contains("['AVG',l.avg"));
+    assert!(html.contains("['P50',l.p50"));
+    assert!(html.contains("['P90',l.p90"));
+    assert!(html.contains("['P99',l.p99"));
+    assert!(html.contains("['MAX',l.max"));
+    assert!(html.contains("STAGES"));
+    assert!(html.contains("POSE"));
+    assert!(html.contains("DISP"));
+    assert!(html.contains("FLOW"));
+
+    // Strictly no min latency anywhere and no unsafe innerHTML.
+    assert!(!html.contains("min_us"));
+    assert!(!html.contains("'MIN'"));
+    assert!(!html.contains("\"MIN\""));
+    assert!(!html.contains("innerHTML"));
+
+    // Script-breakout / XSS neutralization on untrusted sse_endpoint.
+    let hostile = render_live_web_app_html("/ev</script><script>alert(1)</script>");
+    assert!(!hostile.contains("</script><script>"));
+    assert!(hostile.contains("\\u003c/script\\u003e"));
+
+    // Empty endpoint falls back safely to "/events".
+    let fallback = render_live_web_app_html("");
+    assert!(fallback.contains("EP=\"/events\""));
 }
