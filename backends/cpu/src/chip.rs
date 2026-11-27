@@ -41,6 +41,7 @@ mod telemetry;
 mod throughput;
 mod triple_slot;
 mod vision;
+pub mod web_frame;
 pub mod wire;
 
 use daedalus_abi::{FixedError, StepCx};
