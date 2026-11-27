@@ -11,8 +11,10 @@ use super::fault_log::{FaultEvent, FaultLog};
 use super::metrics::{BudgetStatus, PipelineBudget};
 #[cfg(feature = "chip-params")]
 use super::param::{ParamTable, Tunable};
+use super::rolling_hist::RollingLatencyHist;
 use super::stats::{CpuLoadMeter, DeviceStats, FpsMeter, LatencyHist};
 use super::str_buf::StrBuf;
+use super::system_metrics::SystemMetrics;
 use super::telemetry::{TelemetryConfig, TelemetryScheduler};
 
 /// Default bucket count for [`ChipTelemetry`]'s embedded [`LatencyHist`] (`base_shift = 4`:
@@ -65,28 +67,37 @@ impl DeviceContext {
 pub struct ChipTelemetry<const STAGES: usize, const FAULTS: usize> {
     budget: PipelineBudget<STAGES>,
     fps: FpsMeter,
-    latency: LatencyHist<DEFAULT_HIST_BUCKETS>,
+    latency: RollingLatencyHist<DEFAULT_HIST_BUCKETS>,
     cpu_load: CpuLoadMeter,
     scheduler: TelemetryScheduler,
     faults: FaultLog<FAULTS>,
     drop_count: u32,
+    emit_system_metrics: bool,
     pending_stats: bool,
+    pending_sys: bool,
     pending_budget: bool,
     pending_param_snapshot: bool,
 }
 
 impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
     /// Creates a new telemetry facade for a `target_us` frame budget and `config` cadence.
+    ///
+    /// By default, latency stats accumulate across the session (`window_samples = u32::MAX`);
+    /// chain [`Self::with_window`] (e.g. `60` or `120` frames) for double-buffered rolling
+    /// windows that drop boot spikes automatically, and [`Self::with_system_metrics`] to schedule
+    /// tag `0x07` [`SystemMetrics`] frames alongside `DeviceStats`.
     pub const fn new(target_us: u32, config: TelemetryConfig) -> Self {
         Self {
             budget: PipelineBudget::new(target_us),
             fps: FpsMeter::new(),
-            latency: LatencyHist::with_base_shift(DEFAULT_HIST_BASE_SHIFT),
+            latency: RollingLatencyHist::with_base_shift(u32::MAX, DEFAULT_HIST_BASE_SHIFT),
             cpu_load: CpuLoadMeter::new(),
             scheduler: TelemetryScheduler::new(config),
             faults: FaultLog::new(),
             drop_count: 0,
+            emit_system_metrics: false,
             pending_stats: false,
+            pending_sys: false,
             pending_budget: false,
             pending_param_snapshot: config.emit_params_on_start,
         }
@@ -104,6 +115,37 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
             target_us,
             TelemetryConfig::new(report_every_frames, param_heartbeat_frames),
         )
+    }
+
+    /// Enables double-buffered rolling latency windows of `window_samples` frames (`>= 1`) so
+    /// live dashboards report steady recent `AVG / P50 / P90 / P99 / MAX` without sticking on a
+    /// one-time boot glitch.
+    pub const fn with_window(mut self, window_samples: u32) -> Self {
+        self.latency = RollingLatencyHist::with_base_shift(window_samples, DEFAULT_HIST_BASE_SHIFT);
+        self
+    }
+
+    /// Updates the rolling latency window size (`0` clamps to `1`) at runtime.
+    #[inline]
+    pub fn set_latency_window(&mut self, window_samples: u32) {
+        self.latency.set_window_samples(window_samples);
+    }
+
+    /// Opts into scheduling tag `0x07` [`SystemMetrics`] frames on the same cadence as `0x05`
+    /// [`DeviceStats`] (emitted via [`Self::poll_next_wire_frame_with_sys`] or
+    /// [`Self::poll_next_device_frame_with_sys`]).
+    pub const fn with_system_metrics(mut self) -> Self {
+        self.emit_system_metrics = true;
+        self
+    }
+
+    /// Enables or disables automatic tag `0x07` [`SystemMetrics`] scheduling at runtime.
+    #[inline]
+    pub fn set_emit_system_metrics(&mut self, enable: bool) {
+        self.emit_system_metrics = enable;
+        if !enable {
+            self.pending_sys = false;
+        }
     }
 
     /// Records one pipeline stage duration in microseconds (`0..STAGES`).
@@ -148,6 +190,9 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         let due = self.scheduler.on_frame(status);
         if due.budget {
             self.pending_stats = true;
+            if self.emit_system_metrics {
+                self.pending_sys = true;
+            }
             self.pending_budget = true;
         }
         if due.params {
@@ -188,6 +233,12 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         self.pending_stats = true;
     }
 
+    /// Queues an immediate `0x07` `SystemMetrics` frame on the next `_with_sys` poll.
+    #[inline]
+    pub fn request_system_metrics(&mut self) {
+        self.pending_sys = true;
+    }
+
     /// Queues an immediate `0x02` `PipelineBudget` frame on the next poll.
     #[inline]
     pub fn request_budget(&mut self) {
@@ -200,18 +251,21 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         self.pending_param_snapshot = true;
     }
 
-    /// Queues a full telemetry resync (`0x05` stats, `0x02` budget, `0x03` param snapshot, plus
-    /// any retained `0x06` faults) — call when a transport link reconnects.
+    /// Queues a full telemetry resync (`0x05` stats, optional `0x07` system metrics, `0x02`
+    /// budget, `0x03` param snapshot, plus any retained `0x06` faults) — call on reconnect.
     #[inline]
     pub fn request_reconnect_sync(&mut self) {
         self.pending_stats = true;
+        if self.emit_system_metrics {
+            self.pending_sys = true;
+        }
         self.pending_budget = true;
         self.pending_param_snapshot = true;
     }
 
     /// Builds a [`DeviceStats`] (`0x05`) snapshot from live meters and `ctx`.
     pub fn device_stats(&self, ctx: &DeviceContext) -> DeviceStats {
-        let mut stats = DeviceStats::from_meters(&self.fps, &self.latency);
+        let mut stats = DeviceStats::from_meters(&self.fps, self.latency.current());
         stats.frame_count = self.budget.frame().count;
         stats.drop_count = self.drop_count;
         stats.heap_used_bytes = ctx.heap_used_bytes;
@@ -261,6 +315,27 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         self.try_emit_budget(out_buf)
     }
 
+    /// Emits the highest-priority pending device telemetry frame (`0x06` fault drain -> `0x05`
+    /// `DeviceStats` -> `0x07` `SystemMetrics` -> `0x02` `PipelineBudget`) into `out_buf` without
+    /// requiring a parameter table.
+    pub fn poll_next_device_frame_with_sys(
+        &mut self,
+        ctx: &DeviceContext,
+        sys: Option<&SystemMetrics>,
+        out_buf: &mut [u8],
+    ) -> Option<usize> {
+        if let Some(n) = self.try_emit_faults(out_buf) {
+            return Some(n);
+        }
+        if let Some(n) = self.try_emit_stats(ctx, out_buf) {
+            return Some(n);
+        }
+        if let Some(n) = self.try_emit_sys(sys, out_buf) {
+            return Some(n);
+        }
+        self.try_emit_budget(out_buf)
+    }
+
     /// Prioritizes and emits whichever LE wire frame is due next directly into `out_buf`:
     /// 1. `0x06` [`FaultLog`] MTU-chunked drain (while retained faults exist)
     /// 2. `0x04` [`ParamTable`] dirty delta patch (while any parameter is dirty)
@@ -274,6 +349,19 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
     pub fn poll_next_wire_frame<const P: usize>(
         &mut self,
         ctx: &DeviceContext,
+        params: Option<&mut ParamTable<P>>,
+        out_buf: &mut [u8],
+    ) -> Option<usize> {
+        self.poll_next_wire_frame_with_sys(ctx, None, params, out_buf)
+    }
+
+    /// Like [`Self::poll_next_wire_frame`], additionally emitting scheduled tag `0x07`
+    /// [`SystemMetrics`] frames right after `0x05` [`DeviceStats`] when `sys` is `Some`.
+    #[cfg(feature = "chip-params")]
+    pub fn poll_next_wire_frame_with_sys<const P: usize>(
+        &mut self,
+        ctx: &DeviceContext,
+        sys: Option<&SystemMetrics>,
         mut params: Option<&mut ParamTable<P>>,
         out_buf: &mut [u8],
     ) -> Option<usize> {
@@ -287,6 +375,9 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
             return Some(n);
         }
         if let Some(n) = self.try_emit_stats(ctx, out_buf) {
+            return Some(n);
+        }
+        if let Some(n) = self.try_emit_sys(sys, out_buf) {
             return Some(n);
         }
         if let Some(n) = self.try_emit_budget(out_buf) {
@@ -321,6 +412,17 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         None
     }
 
+    fn try_emit_sys(&mut self, sys: Option<&SystemMetrics>, out_buf: &mut [u8]) -> Option<usize> {
+        if self.pending_sys
+            && let Some(metrics) = sys
+            && let Ok(n) = metrics.encode(out_buf)
+        {
+            self.pending_sys = false;
+            return Some(n);
+        }
+        None
+    }
+
     fn try_emit_budget(&mut self, out_buf: &mut [u8]) -> Option<usize> {
         if self.pending_budget
             && let Ok(n) = self.budget.encode(out_buf)
@@ -331,11 +433,12 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         None
     }
 
-    /// Returns `true` when at least one device telemetry frame (faults, stats, budget, or param
-    /// snapshot) is queued for emission.
+    /// Returns `true` when at least one device telemetry frame (faults, stats, system metrics,
+    /// budget, or param snapshot) is queued for emission.
     pub const fn has_pending_frame(&self) -> bool {
         !self.faults.is_empty()
             || self.pending_stats
+            || self.pending_sys
             || self.pending_budget
             || self.pending_param_snapshot
     }
@@ -352,7 +455,14 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         &self.fps
     }
 
+    /// Active or most recently published latency histogram window.
     pub const fn latency(&self) -> &LatencyHist<DEFAULT_HIST_BUCKETS> {
+        self.latency.current()
+    }
+
+    /// Underlying double-buffered [`RollingLatencyHist`] (exposes `lifetime_max_us()` and window
+    /// status).
+    pub const fn rolling_latency(&self) -> &RollingLatencyHist<DEFAULT_HIST_BUCKETS> {
         &self.latency
     }
 
@@ -390,6 +500,7 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         self.faults.reset();
         self.drop_count = 0;
         self.pending_stats = false;
+        self.pending_sys = false;
         self.pending_budget = false;
         self.pending_param_snapshot = self.scheduler.config().emit_params_on_start;
     }

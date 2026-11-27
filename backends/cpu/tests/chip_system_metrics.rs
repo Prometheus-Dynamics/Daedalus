@@ -198,3 +198,89 @@ fn host_wire_dispatch_and_fleet_telemetry_ingest_system_metrics_table_and_json()
     assert!(json.contains("\"system_metrics\":{\"core_count\":2,\"core_permille\":[784,421],\"sram_used_kb\":128,\"sram_total_kb\":512,\"psram_used_kb\":2048,\"psram_total_kb\":8192,\"chip_temp_c_x10\":415,\"sensor_temp_c_x10\":null}"));
     assert_eq!(json, fleet.to_json(5_500, 2_000));
 }
+
+#[cfg(all(feature = "std", feature = "chip-params"))]
+#[test]
+fn chip_telemetry_windowed_mode_and_system_metrics_cadence_allocate_nothing() {
+    use daedalus_cpu::chip::wire::{
+        TAG_DEVICE_STATS, TAG_FAULT_LOG, TAG_PARAM_PATCH, TAG_PARAM_SNAPSHOT, TAG_PIPELINE_BUDGET,
+    };
+    use daedalus_cpu::chip::{
+        ChipTelemetry, DeviceContext, FaultEvent, ParamSpec, ParamTable, Scalar, ScalarKind,
+    };
+
+    const SPECS: [ParamSpec; 1] = [ParamSpec::full(ScalarKind::U8)];
+
+    let mut tel = ChipTelemetry::<2, 4>::with_cadence(33_333, 4, 0)
+        .with_window(4)
+        .with_system_metrics();
+    let mut params = ParamTable::new(&SPECS, [Scalar::U8(10)]);
+    let ctx = DeviceContext::EMPTY;
+    let sys = SystemMetrics {
+        core_count: 2,
+        core_permille: [500, 250, 0, 0],
+        sram_used_kb: 64,
+        sram_total_kb: 256,
+        psram_used_kb: 0,
+        psram_total_kb: 0,
+        chip_temp_c_x10: 400,
+        sensor_temp_c_x10: SystemMetrics::TEMP_NA,
+    };
+    let mut tx = [0u8; 160];
+    let mut tags = [0u8; 8];
+    let mut emitted = 0usize;
+
+    let ((w1_max, w2_max, lifetime_max), allocated) = counted(|| {
+        // Window 1 (4 frames): frame 0 has a 90 ms boot spike, frames 1..3 are clean 10 ms.
+        tel.record_frame(90_000, 33_333);
+        // Drain overrun + start snapshot frames so window 2 starts clean.
+        while tel
+            .poll_next_wire_frame_with_sys(&ctx, Some(&sys), Some(&mut params), &mut tx)
+            .is_some()
+        {}
+        for _ in 0..3 {
+            tel.record_frame(10_000, 33_333);
+        }
+        let w1_max = tel.device_stats(&ctx).max_us;
+
+        // Window 2 (4 clean 10 ms frames): boot spike rolls off while lifetime_max keeps 90_000!
+        for _ in 0..4 {
+            tel.record_frame(10_000, 33_333);
+        }
+        tel.record_fault(123, 1, FaultEvent::SEVERITY_WARN, 5, 0);
+        params.set(0, 20u8).unwrap();
+        tel.request_param_snapshot();
+
+        while let Some(len) =
+            tel.poll_next_wire_frame_with_sys(&ctx, Some(&sys), Some(&mut params), &mut tx)
+        {
+            tags[emitted] = tx[0];
+            emitted += 1;
+            assert!(len >= 4);
+        }
+        (
+            w1_max,
+            tel.device_stats(&ctx).max_us,
+            tel.rolling_latency().lifetime_max_us(),
+        )
+    });
+
+    assert_eq!(allocated, 0);
+    assert_eq!(w1_max, 90_000);
+    assert_eq!(w2_max, 10_000);
+    assert_eq!(lifetime_max, 90_000);
+    // Exact 6-way priority: 0x06 fault -> 0x04 dirty patch -> 0x05 stats -> 0x07 sys -> 0x02 budget -> 0x03 snapshot.
+    assert_eq!(emitted, 6);
+    assert_eq!(
+        &tags[..6],
+        &[
+            TAG_FAULT_LOG,
+            TAG_PARAM_PATCH,
+            TAG_DEVICE_STATS,
+            TAG_SYSTEM_METRICS,
+            TAG_PIPELINE_BUDGET,
+            TAG_PARAM_SNAPSHOT,
+        ]
+    );
+    assert!(!tel.has_pending_frame());
+}
