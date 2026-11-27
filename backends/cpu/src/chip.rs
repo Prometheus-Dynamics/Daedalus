@@ -7,6 +7,7 @@ mod errors;
 mod fault_log;
 mod health;
 mod metrics;
+mod nv_blob;
 #[cfg(feature = "chip-params")]
 mod param;
 mod sample_ring;
@@ -40,6 +41,12 @@ pub use metrics::{
 pub use metrics::{
     PipelineBudgetReport, StageMetricsReport, decode_pipeline_budget, decode_stage_metrics,
 };
+pub use nv_blob::{
+    NV_BLOB_HEADER_LEN, NV_BLOB_MAGIC, NV_BLOB_OVERHEAD, NV_BLOB_TRAILER_LEN, NV_BLOB_VERSION,
+    crc32c, crc32c_update,
+};
+#[cfg(feature = "chip-params")]
+pub use nv_blob::{NvBlobError, param_schema_hash};
 #[cfg(feature = "chip-params")]
 pub use param::{
     PARAM_ENTRY_MAX_LEN, PARAM_FRAME_HEADER_LEN, ParamError, ParamFrameKind, ParamSpec, ParamTable,
