@@ -2,10 +2,17 @@
 //! power ingestion (ASCII, Markdown, and RFC 8259 JSON).
 
 use daedalus_abi::counting::counted;
-use daedalus_cpu::chip::wire::{TAG_POWER_METRICS, WIRE_VERSION, WireError};
-use daedalus_cpu::chip::{EnergyMeter, PowerMetrics, StrBuf};
+use daedalus_cpu::chip::wire::{
+    TAG_DEVICE_STATS, TAG_FAULT_LOG, TAG_PARAM_PATCH, TAG_PARAM_SNAPSHOT, TAG_PIPELINE_BUDGET,
+    TAG_POWER_METRICS, TAG_STREAM_INFO, TAG_SYSTEM_METRICS, WIRE_VERSION, WireError,
+};
+use daedalus_cpu::chip::{
+    ChipTelemetry, DeviceContext, DropReasonStats, EnergyMeter, FaultEvent, PowerMetrics, StrBuf,
+    StreamInfo, SystemMetrics,
+};
 
 static STATIC_ENERGY: EnergyMeter = EnergyMeter::new();
+static STATIC_DROPS: DropReasonStats<4> = DropReasonStats::new();
 
 #[test]
 fn power_metrics_wire_0x09_round_trips_24_bytes_formats_hud_and_allocates_nothing() {
@@ -204,4 +211,180 @@ fn power_metrics_0x09_flows_through_chip_wire_frame_and_fleet_ascii_markdown_jso
     assert!(json.contains("\"power_metrics\":{\"bus_mv\":5050,\"current_ma\":620,\"power_mw\":3131,\"energy_uwh\":45600,\"energy_mwh\":46,\"peak_power_mw\":4200,\"flags\":0,\"charging\":false,\"overcurrent\":false,\"undervolt\":false}"));
     assert!(json.contains("\"device_id\":\"board-b\""));
     assert!(json.contains("\"power_metrics\":null"));
+}
+
+#[test]
+fn drop_reason_stats_tracks_per_reason_rates_bursts_and_formats_hud_with_zero_alloc() {
+    assert_eq!(core::mem::size_of::<DropReasonStats<4>>(), 36);
+    assert_eq!(STATIC_DROPS.reason_count(), 4);
+    assert_eq!(STATIC_DROPS.total_drops(), 0);
+    assert_eq!(STATIC_DROPS.rate_permille(), 0);
+    assert_eq!(STATIC_DROPS.top_reason(), None);
+    assert_eq!(STATIC_DROPS.last_reason(), None);
+
+    const LABELS: [&str; 4] = ["CSI", "DMA", "DEC", "LNK"];
+    let mut stats = DropReasonStats::<4>::new();
+    let mut hud_empty = StrBuf::<32>::new();
+    let mut hud = StrBuf::<64>::new();
+    let mut hud_fallback = StrBuf::<64>::new();
+    let mut hud_short = StrBuf::<10>::new();
+
+    let ((oob, ok_empty, ok_hud, ok_fb, ok_short), allocated) = counted(|| {
+        let ok_empty = stats.format_hud(&LABELS, &mut hud_empty);
+
+        // 35 clean deliveries interspersed with a 3-frame CSI/DMA burst and a 2-frame LNK burst:
+        // total_drops = 5, delivered = 35, total_events = 40 -> rate = 5/40 = 12.5% (125 permille).
+        stats.add_ok(20);
+        assert!(stats.record_drop(0)); // CSI
+        assert!(stats.add_drops(0, 2)); // CSI burst = 3
+        stats.record_ok(); // ends burst of 3
+        stats.add_ok(14);
+        assert!(stats.add_drops(1, 2)); // DMA burst = 2 (peak remains 3)
+
+        let ok_hud = stats.format_hud(&LABELS, &mut hud);
+        let ok_fb = stats.format_hud(&["CSI"], &mut hud_fallback);
+        let ok_short = stats.format_hud(&LABELS, &mut hud_short);
+
+        // Out-of-bounds reason returns false but still accounts for drop & burst cleanly.
+        let oob = stats.record_drop(9);
+        (oob, ok_empty, ok_hud, ok_fb, ok_short)
+    });
+
+    assert_eq!(allocated, 0);
+    assert!(!oob);
+    assert!(ok_empty);
+    assert_eq!(hud_empty.as_str(), "DROP:0(0.0%)");
+    assert!(ok_hud);
+    assert_eq!(hud.as_str(), "DROP:5(12.5%) B:3 CSI:3 DMA:2");
+    assert!(ok_fb);
+    assert_eq!(hud_fallback.as_str(), "DROP:5(12.5%) B:3 CSI:3 R1:2");
+    assert!(!ok_short);
+    assert!(hud_short.is_truncated());
+
+    assert_eq!(stats.count(0), 3);
+    assert_eq!(stats.count(1), 2);
+    assert_eq!(stats.count(2), 0);
+    assert_eq!(stats.count(9), 0);
+    assert_eq!(stats.total_drops(), 6);
+    assert_eq!(stats.delivered(), 35);
+    assert_eq!(stats.total_events(), 41);
+    assert_eq!(stats.current_burst(), 3); // 2 DMA + 1 OOB without intervening record_ok
+    assert_eq!(stats.peak_burst(), 3);
+    assert_eq!(stats.last_reason(), Some(1));
+    assert_eq!(stats.top_reason(), Some((0, 3)));
+    assert_eq!(stats.rate_permille(), 146); // 6/41 = 14.63% -> 146
+    assert_eq!(stats.reason_rate_permille(0), 73); // 3/41 = 7.31% -> 73
+    assert_eq!(stats.reason_share_permille(0), 500); // 3/6 = 50.0%
+    assert_eq!(stats.reason_share_permille(1), 333); // 2/6 = 33.3%
+
+    stats.reset();
+    assert_eq!(stats.total_drops(), 0);
+    assert_eq!(stats.delivered(), 0);
+    assert_eq!(stats.peak_burst(), 0);
+    assert_eq!(stats.top_reason(), None);
+}
+
+#[cfg(feature = "chip-params")]
+#[test]
+fn chip_telemetry_schedules_power_metrics_0x09_in_full_priority_order_with_zero_alloc() {
+    use daedalus_cpu::chip::{ParamSpec, ParamTable, Scalar, ScalarKind};
+
+    const SPECS: [ParamSpec; 1] = [ParamSpec {
+        kind: ScalarKind::U8,
+        min: Scalar::U8(0),
+        max: Scalar::U8(100),
+    }];
+    let mut params = ParamTable::new(&SPECS, [Scalar::U8(10)]);
+    let mut tel = ChipTelemetry::<2, 4>::with_cadence(33_333, 1, 0)
+        .with_system_metrics()
+        .with_stream_info()
+        .with_power_metrics();
+    let ctx = DeviceContext::EMPTY;
+    let sys = SystemMetrics::EMPTY;
+    let stream = StreamInfo {
+        width: 640,
+        height: 480,
+        fourcc: *b"RAW8",
+        detected_count: 1,
+        flags: StreamInfo::FLAG_LIVE_CAMERA,
+        tier_met_fps: 60,
+    };
+    let pwr = PowerMetrics {
+        bus_mv: 5_000,
+        current_ma: 400,
+        power_mw: 2_000,
+        energy_uwh: 10_000,
+        peak_power_mw: 2_400,
+        flags: 0,
+    };
+
+    let mut tx = [0u8; 256];
+    let mut tags = [0u8; 10];
+    let mut emitted = 0usize;
+
+    let ((), allocated) = counted(|| {
+        tel.record_stage(0, 4_000);
+        tel.record_stage(1, 6_000);
+        tel.record_frame(10_000, 33_333);
+        tel.record_fault(500, 1, FaultEvent::SEVERITY_WARN, 1, 0);
+        params.set(0, 42u8).unwrap();
+
+        while let Some(len) = tel.poll_next_wire_frame_all(
+            &ctx,
+            Some(&sys),
+            Some(&stream),
+            Some(&pwr),
+            Some(&mut params),
+            &mut tx,
+        ) {
+            tags[emitted] = tx[0];
+            emitted += 1;
+            assert!(len >= 4);
+        }
+    });
+
+    assert_eq!(allocated, 0);
+    assert_eq!(emitted, 8);
+    assert_eq!(
+        &tags[..8],
+        &[
+            TAG_FAULT_LOG,
+            TAG_PARAM_PATCH,
+            TAG_DEVICE_STATS,
+            TAG_SYSTEM_METRICS,
+            TAG_STREAM_INFO,
+            TAG_POWER_METRICS,
+            TAG_PIPELINE_BUDGET,
+            TAG_PARAM_SNAPSHOT,
+        ]
+    );
+    assert!(!tel.has_pending_frame());
+
+    // Reconnect resync and manual request_power_metrics emit 0x09 via poll_next_device_frame_all.
+    tel.request_power_metrics();
+    let n = tel
+        .poll_next_device_frame_all(&ctx, Some(&sys), Some(&stream), Some(&pwr), &mut tx)
+        .unwrap();
+    assert_eq!(n, PowerMetrics::WIRE_LEN);
+    assert_eq!(PowerMetrics::decode(&tx[..n]).unwrap(), pwr);
+
+    tel.set_emit_power_metrics(false);
+    tel.request_reconnect_sync();
+    let mut saw_power = false;
+    while tel
+        .poll_next_wire_frame_all(
+            &ctx,
+            Some(&sys),
+            Some(&stream),
+            Some(&pwr),
+            Some(&mut params),
+            &mut tx,
+        )
+        .is_some()
+    {
+        if tx[0] == TAG_POWER_METRICS {
+            saw_power = true;
+        }
+    }
+    assert!(!saw_power);
 }

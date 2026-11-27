@@ -12,6 +12,7 @@ use super::log_linear_hist::{LogLinearHist, RollingLogLinearHist};
 use super::metrics::{BudgetStatus, PipelineBudget};
 #[cfg(feature = "chip-params")]
 use super::param::{ParamTable, Tunable};
+use super::power::PowerMetrics;
 use super::rolling_hist::RollingLatencyHist;
 use super::stats::{CpuLoadMeter, DeviceStats, FpsMeter, LatencyHist};
 use super::str_buf::StrBuf;
@@ -80,9 +81,11 @@ pub struct ChipTelemetry<const STAGES: usize, const FAULTS: usize> {
     drop_count: u32,
     emit_system_metrics: bool,
     emit_stream_info: bool,
+    emit_power_metrics: bool,
     pending_stats: bool,
     pending_sys: bool,
     pending_stream: bool,
+    pending_power: bool,
     pending_budget: bool,
     pending_param_snapshot: bool,
 }
@@ -94,7 +97,8 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
     /// chain [`Self::with_window`] (e.g. `60` or `120` frames) for double-buffered rolling
     /// windows that drop boot spikes automatically, [`Self::with_hdr_latency`] for `<= 6.25%`
     /// sub-octave `P50 / P90 / P99` precision, [`Self::with_system_metrics`] for tag `0x07`
-    /// [`SystemMetrics`], and [`Self::with_stream_info`] for tag `0x08` [`StreamInfo`].
+    /// [`SystemMetrics`], [`Self::with_stream_info`] for tag `0x08` [`StreamInfo`], and
+    /// [`Self::with_power_metrics`] for tag `0x09` [`PowerMetrics`].
     pub const fn new(target_us: u32, config: TelemetryConfig) -> Self {
         Self {
             budget: PipelineBudget::new(target_us),
@@ -107,9 +111,11 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
             drop_count: 0,
             emit_system_metrics: false,
             emit_stream_info: false,
+            emit_power_metrics: false,
             pending_stats: false,
             pending_sys: false,
             pending_stream: false,
+            pending_power: false,
             pending_budget: false,
             pending_param_snapshot: config.emit_params_on_start,
         }
@@ -223,6 +229,23 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         }
     }
 
+    /// Opts into scheduling tag `0x09` [`PowerMetrics`] frames on the same cadence as `0x05`
+    /// [`DeviceStats`] (emitted via [`Self::poll_next_wire_frame_all`] or
+    /// [`Self::poll_next_device_frame_all`]).
+    pub const fn with_power_metrics(mut self) -> Self {
+        self.emit_power_metrics = true;
+        self
+    }
+
+    /// Enables or disables automatic tag `0x09` [`PowerMetrics`] scheduling at runtime.
+    #[inline]
+    pub fn set_emit_power_metrics(&mut self, enable: bool) {
+        self.emit_power_metrics = enable;
+        if !enable {
+            self.pending_power = false;
+        }
+    }
+
     /// Records one pipeline stage duration in microseconds (`0..STAGES`).
     #[inline]
     pub fn record_stage(&mut self, stage: usize, duration_us: u32) -> bool {
@@ -277,6 +300,9 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
             if self.emit_stream_info {
                 self.pending_stream = true;
             }
+            if self.emit_power_metrics {
+                self.pending_power = true;
+            }
             self.pending_budget = true;
         }
         if due.params {
@@ -323,10 +349,16 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         self.pending_sys = true;
     }
 
-    /// Queues an immediate `0x08` `StreamInfo` frame on the next `_full` poll.
+    /// Queues an immediate `0x08` `StreamInfo` frame on the next `_full` / `_all` poll.
     #[inline]
     pub fn request_stream_info(&mut self) {
         self.pending_stream = true;
+    }
+
+    /// Queues an immediate `0x09` `PowerMetrics` frame on the next `_all` poll.
+    #[inline]
+    pub fn request_power_metrics(&mut self) {
+        self.pending_power = true;
     }
 
     /// Queues an immediate `0x02` `PipelineBudget` frame on the next poll.
@@ -351,6 +383,9 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         }
         if self.emit_stream_info {
             self.pending_stream = true;
+        }
+        if self.emit_power_metrics {
+            self.pending_power = true;
         }
         self.pending_budget = true;
         self.pending_param_snapshot = true;
@@ -433,6 +468,20 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         stream: Option<&StreamInfo>,
         out_buf: &mut [u8],
     ) -> Option<usize> {
+        self.poll_next_device_frame_all(ctx, sys, stream, None, out_buf)
+    }
+
+    /// Emits the highest-priority pending device telemetry frame (`0x06` fault drain -> `0x05`
+    /// `DeviceStats` -> `0x07` `SystemMetrics` -> `0x08` `StreamInfo` -> `0x09` `PowerMetrics` ->
+    /// `0x02` `PipelineBudget`) into `out_buf` without requiring a parameter table.
+    pub fn poll_next_device_frame_all(
+        &mut self,
+        ctx: &DeviceContext,
+        sys: Option<&SystemMetrics>,
+        stream: Option<&StreamInfo>,
+        power: Option<&PowerMetrics>,
+        out_buf: &mut [u8],
+    ) -> Option<usize> {
         if let Some(n) = self.try_emit_faults(out_buf) {
             return Some(n);
         }
@@ -443,6 +492,9 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
             return Some(n);
         }
         if let Some(n) = self.try_emit_stream(stream, out_buf) {
+            return Some(n);
+        }
+        if let Some(n) = self.try_emit_power(power, out_buf) {
             return Some(n);
         }
         self.try_emit_budget(out_buf)
@@ -480,15 +532,32 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         self.poll_next_wire_frame_full(ctx, sys, None, params, out_buf)
     }
 
-    /// Unified wire-frame emitter covering every chip telemetry tag (`0x02..=0x08`) in priority
-    /// order: `0x06` fault drain -> `0x04` dirty param patch -> `0x05` `DeviceStats` -> `0x07`
-    /// `SystemMetrics` -> `0x08` `StreamInfo` -> `0x02` `PipelineBudget` -> `0x03` param snapshot.
+    /// Unified wire-frame emitter covering tags `0x02..=0x08` (`0x06` fault drain -> `0x04` dirty
+    /// param patch -> `0x05` `DeviceStats` -> `0x07` `SystemMetrics` -> `0x08` `StreamInfo` ->
+    /// `0x02` `PipelineBudget` -> `0x03` param snapshot).
     #[cfg(feature = "chip-params")]
     pub fn poll_next_wire_frame_full<const P: usize>(
         &mut self,
         ctx: &DeviceContext,
         sys: Option<&SystemMetrics>,
         stream: Option<&StreamInfo>,
+        params: Option<&mut ParamTable<P>>,
+        out_buf: &mut [u8],
+    ) -> Option<usize> {
+        self.poll_next_wire_frame_all(ctx, sys, stream, None, params, out_buf)
+    }
+
+    /// Complete wire-frame emitter covering every chip telemetry tag (`0x02..=0x09`) in priority
+    /// order: `0x06` fault drain -> `0x04` dirty param patch -> `0x05` `DeviceStats` -> `0x07`
+    /// `SystemMetrics` -> `0x08` `StreamInfo` -> `0x09` `PowerMetrics` -> `0x02` `PipelineBudget`
+    /// -> `0x03` param snapshot.
+    #[cfg(feature = "chip-params")]
+    pub fn poll_next_wire_frame_all<const P: usize>(
+        &mut self,
+        ctx: &DeviceContext,
+        sys: Option<&SystemMetrics>,
+        stream: Option<&StreamInfo>,
+        power: Option<&PowerMetrics>,
         mut params: Option<&mut ParamTable<P>>,
         out_buf: &mut [u8],
     ) -> Option<usize> {
@@ -508,6 +577,9 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
             return Some(n);
         }
         if let Some(n) = self.try_emit_stream(stream, out_buf) {
+            return Some(n);
+        }
+        if let Some(n) = self.try_emit_power(power, out_buf) {
             return Some(n);
         }
         if let Some(n) = self.try_emit_budget(out_buf) {
@@ -568,6 +640,21 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         None
     }
 
+    fn try_emit_power(
+        &mut self,
+        power: Option<&PowerMetrics>,
+        out_buf: &mut [u8],
+    ) -> Option<usize> {
+        if self.pending_power
+            && let Some(pwr) = power
+            && let Ok(n) = pwr.encode(out_buf)
+        {
+            self.pending_power = false;
+            return Some(n);
+        }
+        None
+    }
+
     fn try_emit_budget(&mut self, out_buf: &mut [u8]) -> Option<usize> {
         if self.pending_budget
             && let Ok(n) = self.budget.encode(out_buf)
@@ -579,12 +666,13 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
     }
 
     /// Returns `true` when at least one device telemetry frame (faults, stats, system metrics,
-    /// stream info, budget, or param snapshot) is queued for emission.
+    /// stream info, power metrics, budget, or param snapshot) is queued for emission.
     pub const fn has_pending_frame(&self) -> bool {
         !self.faults.is_empty()
             || self.pending_stats
             || self.pending_sys
             || self.pending_stream
+            || self.pending_power
             || self.pending_budget
             || self.pending_param_snapshot
     }
@@ -666,6 +754,7 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         self.pending_stats = false;
         self.pending_sys = false;
         self.pending_stream = false;
+        self.pending_power = false;
         self.pending_budget = false;
         self.pending_param_snapshot = self.scheduler.config().emit_params_on_start;
     }

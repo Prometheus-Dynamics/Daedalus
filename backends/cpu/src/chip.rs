@@ -3,6 +3,7 @@
 mod bench;
 mod chip_telemetry;
 mod clock;
+mod drop_stats;
 mod epoch_dispatch;
 mod errors;
 mod fault_log;
@@ -35,6 +36,7 @@ pub use bench::{BenchSummary, DEFAULT_BENCH_BASE_SHIFT, run_bench, run_bench_wit
 pub use chip_telemetry::{ChipTelemetry, DEFAULT_HDR_OCTAVES, DEFAULT_HIST_BUCKETS, DeviceContext};
 pub use clock::Clock;
 pub use daedalus_runner::{FixedQueue as Queue, Overflow, QueueFull};
+pub use drop_stats::DropReasonStats;
 pub use epoch_dispatch::{EpochDispatch, PollEpoch};
 pub use errors::ChipError;
 pub use fault_log::{FaultEvent, FaultLog, FaultLogIter};
