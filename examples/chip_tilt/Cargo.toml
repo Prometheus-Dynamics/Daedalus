@@ -29,6 +29,12 @@ path = "src/main.rs"
 test = false
 bench = false
 
+[[bin]]
+name = "daedalus-chip-tilt-budget"
+path = "src/bin/budget.rs"
+test = false
+bench = false
+
 [[example]]
 name = "generate"
 path = "examples/generate.rs"
