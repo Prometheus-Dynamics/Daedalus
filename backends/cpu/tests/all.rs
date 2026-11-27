@@ -12,6 +12,9 @@ mod blob_library;
 #[cfg(all(feature = "blob", feature = "receive"))]
 #[path = "blob_receive.rs"]
 mod blob_receive;
+#[cfg(all(feature = "std", feature = "chip-params"))]
+#[path = "chip_anomalies.rs"]
+mod chip_anomalies;
 #[cfg(feature = "chip")]
 #[path = "chip_bench.rs"]
 mod chip_bench;

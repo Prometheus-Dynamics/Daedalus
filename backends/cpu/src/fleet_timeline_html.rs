@@ -11,6 +11,9 @@ use alloc::vec::Vec;
 use core::fmt::Write as _;
 
 use crate::chip::ratio_to_permille;
+use crate::fleet_anomalies::{
+    AnomalyConfig, AnomalyEvent, AnomalyReport, AnomalySeverity, detect_anomalies_with_config,
+};
 use crate::fleet_log::{FleetLogEntry, FleetLogError};
 use crate::param_host::{ChipWireFrame, decode_chip_frame};
 
@@ -35,6 +38,11 @@ color:var(--text);display:flex;justify-content:space-between;align-items:center;
 .badge{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;\
 font:600 11px/1.2 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;border:1px solid var(--border);\
 background:var(--panel);color:var(--text)}\
+.badge.ok{color:#3fb950;border-color:rgba(63,185,80,.45)}\
+.badge.warn{color:#d29922;border-color:rgba(210,153,34,.45)}\
+.badge.crit{color:#f85149;border-color:rgba(248,81,73,.45)}\
+.anom-panel{margin-bottom:18px}\
+.anom-list{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}\
 .swatch{width:10px;height:10px;border-radius:999px;display:inline-block}\
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(460px,1fr));gap:16px;\
 margin-bottom:18px}\
@@ -133,6 +141,14 @@ pub(crate) fn export_html_timeline(entries: &[FleetLogEntry]) -> Result<String, 
         _ => (0, 0),
     };
     let span_ms = t1.saturating_sub(t0);
+    let anomalies = detect_anomalies_with_config(entries, &AnomalyConfig::DEFAULT)?;
+    let anom_class = if anomalies.crit_count() > 0 {
+        "crit"
+    } else if anomalies.warn_count() > 0 {
+        "warn"
+    } else {
+        "ok"
+    };
 
     let mut out = String::with_capacity(4096 + boards.len() * 2048);
     out.push_str("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">");
@@ -148,9 +164,11 @@ pub(crate) fn export_html_timeline(entries: &[FleetLogEntry]) -> Result<String, 
     let _ = write!(
         out,
         "<div class=\"badges\"><span class=\"badge\">BOARDS {}</span>\
-         <span class=\"badge\">PACKETS {}</span></div></header>",
+         <span class=\"badge\">PACKETS {}</span>\
+         <span class=\"badge {anom_class}\">ANOMALIES {}</span></div></header>",
         boards.len(),
-        sorted.len()
+        sorted.len(),
+        anomalies.events.len()
     );
 
     if sorted.is_empty() {
@@ -176,6 +194,9 @@ pub(crate) fn export_html_timeline(entries: &[FleetLogEntry]) -> Result<String, 
     }
     out.push_str("</div>");
 
+    write_anomaly_panel(&mut out, &anomalies, t0);
+    let all_markers: Vec<&AnomalyEvent> = anomalies.events.iter().collect();
+
     // Multi-board metric comparison charts
     out.push_str("<main class=\"grid\">");
 
@@ -193,6 +214,7 @@ pub(crate) fn export_html_timeline(entries: &[FleetLogEntry]) -> Result<String, 
         "Sustained FPS Over Time",
         "FPS",
         &fps_series,
+        &all_markers,
         t0,
         t1,
         AxisFmt::Tenths,
@@ -232,6 +254,7 @@ pub(crate) fn export_html_timeline(entries: &[FleetLogEntry]) -> Result<String, 
         "Fleet Latency Overview (AVG solid / P99 dashed)",
         "ms",
         &lat_overview,
+        &all_markers,
         t0,
         t1,
         AxisFmt::MsTenths,
@@ -252,6 +275,7 @@ pub(crate) fn export_html_timeline(entries: &[FleetLogEntry]) -> Result<String, 
         "CPU Utilization Over Time",
         "%",
         &cpu_series,
+        &all_markers,
         t0,
         t1,
         AxisFmt::Tenths,
@@ -272,6 +296,7 @@ pub(crate) fn export_html_timeline(entries: &[FleetLogEntry]) -> Result<String, 
         "Chip Temperature Over Time",
         "C",
         &temp_series,
+        &all_markers,
         t0,
         t1,
         AxisFmt::SignedTenths,
@@ -292,6 +317,7 @@ pub(crate) fn export_html_timeline(entries: &[FleetLogEntry]) -> Result<String, 
         "Internal SRAM Used Over Time",
         "KiB",
         &sram_series,
+        &all_markers,
         t0,
         t1,
         AxisFmt::Integer,
@@ -310,7 +336,8 @@ pub(crate) fn export_html_timeline(entries: &[FleetLogEntry]) -> Result<String, 
     if !boards_with_lat.is_empty() {
         out.push_str("<section class=\"grid\">");
         for (id, s) in boards_with_lat {
-            write_board_latency_card(&mut out, id, &s.latency, t0, t1);
+            let dev_markers: Vec<&AnomalyEvent> = anomalies.for_device(id).collect();
+            write_board_latency_card(&mut out, id, &s.latency, &dev_markers, t0, t1);
         }
         out.push_str("</section>");
     }
@@ -319,12 +346,44 @@ pub(crate) fn export_html_timeline(entries: &[FleetLogEntry]) -> Result<String, 
     Ok(out)
 }
 
+fn write_anomaly_panel(out: &mut String, report: &AnomalyReport, t0: u64) {
+    if report.is_clean() {
+        return;
+    }
+    let _ = write!(
+        out,
+        "<section class=\"card anom-panel\"><h2><span>Detected Anomalies</span>\
+         <span class=\"meta\">CRIT:{} &middot; WARN:{}</span></h2><div class=\"anom-list\">",
+        report.crit_count(),
+        report.warn_count()
+    );
+    for ev in &report.events {
+        let cls = match ev.severity {
+            AnomalySeverity::Crit => "crit",
+            AnomalySeverity::Warn => "warn",
+        };
+        let dt = ev.now_ms.saturating_sub(t0);
+        let _ = write!(out, "<span class=\"badge {cls}\" title=\"",);
+        write_html_escaped(out, &ev.detail);
+        let _ = write!(
+            out,
+            "\">[{}] {} &middot; ",
+            ev.severity.as_str(),
+            ev.kind.badge_label()
+        );
+        write_html_escaped(out, &ev.device_id);
+        let _ = write!(out, " (+{dt}ms)</span>");
+    }
+    out.push_str("</div></section>");
+}
+
 #[allow(clippy::too_many_arguments)]
 fn write_chart_card(
     out: &mut String,
     title: &str,
     unit: &str,
     series: &[SeriesRef<'_>],
+    markers: &[&AnomalyEvent],
     t0: u64,
     t1: u64,
     fmt: AxisFmt,
@@ -337,7 +396,7 @@ fn write_chart_card(
         out.push_str("<div class=\"meta\">No samples in timeline.</div></section>");
         return;
     }
-    write_timeseries_svg(out, title, series, t0, t1, fmt, bounds_override);
+    write_timeseries_svg(out, title, series, markers, t0, t1, fmt, bounds_override);
     out.push_str("</section>");
 }
 
@@ -345,6 +404,7 @@ fn write_board_latency_card(
     out: &mut String,
     id: &str,
     samples: &[(u64, [u32; 5])],
+    markers: &[&AnomalyEvent],
     t0: u64,
     t1: u64,
 ) {
@@ -377,6 +437,7 @@ fn write_board_latency_card(
         out,
         "Board latency AVG P50 P90 P99 MAX",
         &series,
+        markers,
         t0,
         t1,
         AxisFmt::MsTenths,
@@ -399,10 +460,12 @@ fn write_board_latency_card(
     out.push_str("</section>");
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_timeseries_svg(
     out: &mut String,
     aria_label: &str,
     series: &[SeriesRef<'_>],
+    markers: &[&AnomalyEvent],
     t0: u64,
     t1: u64,
     fmt: AxisFmt,
@@ -525,6 +588,26 @@ fn write_timeseries_svg(
                 s.color
             );
         }
+    }
+
+    // Overlay anomaly vertical dashed markers + badge dots
+    for ev in markers {
+        let x = if t_span == 0 {
+            LEFT + PLOT_W / 2
+        } else {
+            let dt = i128::from(ev.now_ms.saturating_sub(t0));
+            (LEFT + ((dt * i128::from(PLOT_W) + t_span / 2) / t_span) as i64).clamp(LEFT, RIGHT)
+        };
+        let stroke = match ev.severity {
+            AnomalySeverity::Crit => "#f85149",
+            AnomalySeverity::Warn => "#d29922",
+        };
+        let _ = write!(
+            out,
+            "<line class=\"anom-marker\" x1=\"{x}\" y1=\"{TOP}\" x2=\"{x}\" y2=\"{BOTTOM}\" \
+             stroke=\"{stroke}\" stroke-width=\"1\" stroke-dasharray=\"2 2\" opacity=\"0.75\"/>\
+             <circle cx=\"{x}\" cy=\"{TOP}\" r=\"3\" fill=\"{stroke}\"/>"
+        );
     }
 
     out.push_str("</svg>");

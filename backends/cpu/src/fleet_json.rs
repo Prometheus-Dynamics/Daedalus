@@ -398,7 +398,7 @@ fn write_scalar_json(out: &mut String, value: Scalar) {
     }
 }
 
-fn write_json_str(out: &mut String, text: &str) {
+pub(crate) fn write_json_str(out: &mut String, text: &str) {
     out.push('"');
     for ch in text.chars() {
         match ch {

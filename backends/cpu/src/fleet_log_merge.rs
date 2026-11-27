@@ -8,6 +8,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use std::io::{BufRead, Write};
 
+use crate::fleet_anomalies::{AnomalyConfig, AnomalyReport};
 use crate::fleet_log::{FleetLogEntry, FleetLogError, FleetLogWriter, read_fleet_log};
 
 /// Namespace for multi-stream fleet log timeline operations.
@@ -84,6 +85,40 @@ impl FleetLog {
         let entries = Self::merge_readers(readers)?;
         Self::export_html_timeline(&entries)
     }
+
+    /// Scans `entries` with [`AnomalyConfig::DEFAULT`] for deterministic pure-integer anomalies
+    /// (FPS drops, P99/MAX latency spikes omitting `min`, thermal throttle onset, SRAM leak slope,
+    /// CSI/display drop bursts, and reboot/crash/watchdog events).
+    pub fn detect_anomalies(entries: &[FleetLogEntry]) -> Result<AnomalyReport, FleetLogError> {
+        Self::detect_anomalies_with_config(entries, &AnomalyConfig::DEFAULT)
+    }
+
+    /// Scans `entries` with an explicit [`AnomalyConfig`] and returns a deterministic
+    /// [`AnomalyReport`].
+    pub fn detect_anomalies_with_config(
+        entries: &[FleetLogEntry],
+        config: &AnomalyConfig,
+    ) -> Result<AnomalyReport, FleetLogError> {
+        crate::fleet_anomalies::detect_anomalies_with_config(entries, config)
+    }
+
+    /// Reads an NDJSON fleet log stream from `reader` and detects anomalies with default
+    /// thresholds.
+    pub fn detect_anomalies_reader<R: BufRead>(reader: R) -> Result<AnomalyReport, FleetLogError> {
+        let entries = read_fleet_log(reader)?;
+        Self::detect_anomalies(&entries)
+    }
+
+    /// Merges multiple NDJSON streams from `readers` and detects anomalies across the combined
+    /// timeline.
+    pub fn detect_anomalies_readers<R, I>(readers: I) -> Result<AnomalyReport, FleetLogError>
+    where
+        R: BufRead,
+        I: IntoIterator<Item = R>,
+    {
+        let entries = Self::merge_readers(readers)?;
+        Self::detect_anomalies(&entries)
+    }
 }
 
 /// Free-function alias for [`FleetLog::merge_readers`].
@@ -98,6 +133,11 @@ where
 /// Free-function alias for [`FleetLog::export_html_timeline`].
 pub fn export_html_timeline(entries: &[FleetLogEntry]) -> Result<String, FleetLogError> {
     FleetLog::export_html_timeline(entries)
+}
+
+/// Free-function alias for [`FleetLog::detect_anomalies`].
+pub fn detect_anomalies(entries: &[FleetLogEntry]) -> Result<AnomalyReport, FleetLogError> {
+    FleetLog::detect_anomalies(entries)
 }
 
 fn sort_timeline(entries: &mut [FleetLogEntry]) {

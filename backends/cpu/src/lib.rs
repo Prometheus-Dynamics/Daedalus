@@ -15,6 +15,8 @@ mod fleet;
 #[cfg(all(feature = "std", feature = "chip-params"))]
 mod fleet_alerts;
 #[cfg(all(feature = "std", feature = "chip-params"))]
+mod fleet_anomalies;
+#[cfg(all(feature = "std", feature = "chip-params"))]
 mod fleet_bench;
 #[cfg(all(feature = "std", feature = "chip-params"))]
 mod fleet_bench_diff;
