@@ -6,6 +6,7 @@ mod clock;
 mod epoch_dispatch;
 mod errors;
 mod fault_log;
+mod governor;
 mod health;
 mod metrics;
 mod nv_blob;
@@ -36,6 +37,7 @@ pub use errors::ChipError;
 pub use fault_log::{FaultEvent, FaultLog, FaultLogIter};
 #[cfg(feature = "alloc")]
 pub use fault_log::{FaultLogReport, decode_fault_log};
+pub use governor::{GovernorConfig, GovernorDecision, GovernorState, ThermalGovernor};
 pub use health::{DeadlinePacer, HealthMonitor};
 pub use metrics::{
     BudgetStatus, FrameTimer, PipelineBudget, PipelineRunner, STAGE_STAT_WIRE_LEN, StageClock,

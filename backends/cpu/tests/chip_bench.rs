@@ -4,11 +4,12 @@ use core::cell::Cell;
 
 use daedalus_abi::counting::counted;
 use daedalus_cpu::chip::{
-    BenchSummary, DeviceStats, FpsMeter, PerfTier, RollingLatencyHist, StageClock, StrBuf,
-    run_bench, run_bench_with_shift,
+    BenchSummary, DeviceStats, FpsMeter, GovernorConfig, GovernorState, PerfTier,
+    RollingLatencyHist, StageClock, StrBuf, ThermalGovernor, run_bench, run_bench_with_shift,
 };
 
 static STATIC_ROLLING: RollingLatencyHist<14> = RollingLatencyHist::with_base_shift(60, 4);
+static STATIC_GOV: ThermalGovernor = ThermalGovernor::new(GovernorConfig::DEFAULT);
 
 #[test]
 fn rolling_latency_hist_rotates_windows_drops_boot_glitches_and_allocates_nothing() {
@@ -238,4 +239,126 @@ fn run_bench_measures_warmup_wraparound_percentiles_tiers_and_formats_report_wit
     // Zero measured iterations returns BenchSummary::EMPTY cleanly.
     let zero = run_bench(&clock, 2, 0, || {});
     assert_eq!(zero, BenchSummary::EMPTY);
+}
+
+#[test]
+fn thermal_governor_enforces_hysteresis_sustained_misses_and_zero_alloc() {
+    assert_eq!(STATIC_GOV.state(), GovernorState::Normal);
+    assert_eq!(STATIC_GOV.cadence_divisor(), 1);
+
+    let cfg = GovernorConfig {
+        warm_temp_c_x10: 650,
+        throttle_temp_c_x10: 750,
+        critical_temp_c_x10: 850,
+        temp_hysteresis_c_x10: 50,
+        warm_misses: 2,
+        throttle_misses: 4,
+        critical_misses: 6,
+        recover_frames: 3,
+        divisors: [0, 1, 2, 4], // 0 must clamp safely to 1
+    };
+    let mut gov = ThermalGovernor::new(cfg);
+    let mut hud = StrBuf::<32>::new();
+
+    let ((d_norm, d_warm, d_thrt, d_crit, d_step1, d_step2, d_step3, hud_ok), allocated) =
+        counted(|| {
+            // Normal below warm threshold (divisor 0 clamps to 1).
+            let d_norm = gov.update(550, false);
+
+            // Escalate via temperature: 65.0 C -> Warm, 75.0 C -> Throttle, 86.0 C -> Critical.
+            let d_warm = gov.update(650, false);
+            let d_thrt = gov.update(750, false);
+            let hud_ok = gov.format_hud(&mut hud);
+            let d_crit = gov.update(860, false);
+
+            // Hysteresis prevents premature step-down: 80.1 C is still above 85.0 - 5.0 = 80.0 C!
+            for _ in 0..5 {
+                let d = gov.update(801, false);
+                assert_eq!(d.state, GovernorState::Critical);
+                assert!(!d.transitioned);
+            }
+
+            // Cooling to 80.0 C (850 - 50) requires 3 consecutive on-time frames to step down to Throttle.
+            assert!(!gov.update(800, false).transitioned);
+            assert!(!gov.update(800, false).transitioned);
+            let d_step1 = gov.update(800, false); // Critical -> Throttle
+
+            // Cool to 60.0 C (below both Throttle 70.0 C and Warm 60.0 C hysteresis):
+            // steps down one level per 3 clean frames (no sudden jump).
+            let _ = gov.update(600, false);
+            let _ = gov.update(600, false);
+            let d_step2 = gov.update(600, false); // Throttle -> Warm
+            let _ = gov.update(600, false);
+            let _ = gov.update(600, false);
+            let d_step3 = gov.update(600, false); // Warm -> Normal
+
+            (
+                d_norm, d_warm, d_thrt, d_crit, d_step1, d_step2, d_step3, hud_ok,
+            )
+        });
+
+    assert_eq!(allocated, 0);
+    assert_eq!(
+        (d_norm.state, d_norm.cadence_divisor),
+        (GovernorState::Normal, 1)
+    );
+    assert_eq!(
+        (d_warm.state, d_warm.cadence_divisor),
+        (GovernorState::Warm, 1)
+    );
+    assert_eq!(
+        (d_thrt.state, d_thrt.cadence_divisor),
+        (GovernorState::Throttle, 2)
+    );
+    assert_eq!(d_thrt.recommended_period_us(16_667), 33_334);
+    assert_eq!(
+        (d_crit.state, d_crit.cadence_divisor),
+        (GovernorState::Critical, 4)
+    );
+    assert_eq!(d_crit.recommended_period_us(16_667), 66_668);
+    assert_eq!(
+        (d_step1.state, d_step1.transitioned),
+        (GovernorState::Throttle, true)
+    );
+    assert_eq!(
+        (d_step2.state, d_step2.transitioned),
+        (GovernorState::Warm, true)
+    );
+    assert_eq!(
+        (d_step3.state, d_step3.transitioned),
+        (GovernorState::Normal, true)
+    );
+    assert!(hud_ok);
+    assert_eq!(hud.as_str(), "GOV:THRT /2");
+
+    // Sensorless board (TEMP_NA): sustained deadline misses still escalate cleanly and recover.
+    gov.reset();
+    assert_eq!(
+        gov.update(DeviceStats::TEMP_NA, true).state,
+        GovernorState::Normal
+    );
+    assert_eq!(
+        gov.update(DeviceStats::TEMP_NA, true).state,
+        GovernorState::Warm
+    );
+    assert_eq!(
+        gov.update(DeviceStats::TEMP_NA, true).state,
+        GovernorState::Warm
+    );
+    assert_eq!(
+        gov.update(DeviceStats::TEMP_NA, true).state,
+        GovernorState::Throttle
+    );
+    // Single on-time frame resets miss streak without immediately dropping Throttle.
+    assert_eq!(
+        gov.update(DeviceStats::TEMP_NA, false).state,
+        GovernorState::Throttle
+    );
+    assert_eq!(gov.miss_streak(), 0);
+    // 2 more on-time frames (3 total) step Throttle -> Warm.
+    let _ = gov.update(DeviceStats::TEMP_NA, false);
+    assert_eq!(
+        gov.update(DeviceStats::TEMP_NA, false).state,
+        GovernorState::Warm
+    );
 }
