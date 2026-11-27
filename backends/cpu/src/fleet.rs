@@ -1,7 +1,7 @@
 //! Host-side multi-device telemetry aggregator ([`FleetTelemetry`]) consuming decoded
 //! [`ChipWireFrame`] reports (`0x01..=0x0C`) keyed by `device_id`.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -17,6 +17,19 @@ use crate::fleet_alerts::AlertThresholds;
 pub use crate::fleet_alerts::BoardCountSummary;
 use crate::param_host::{ChipWireFrame, decode_chip_frame};
 
+/// Maximum bounded historical telemetry samples retained per board for live sparkline graphs.
+pub const TELEMETRY_HISTORY_CAP: usize = 60;
+
+/// Compact historical telemetry sample retained in [`DeviceRecord::history`] for live FPS and
+/// `AVG / P99` latency sparkline graphs (strictly omitting `min`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TelemetrySample {
+    pub now_ms: u64,
+    pub fps_x10: u32,
+    pub avg_us: u32,
+    pub p99_us: u32,
+}
+
 /// Latest observed telemetry, parameter state, and drained fault history for one remote device.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DeviceRecord {
@@ -24,6 +37,7 @@ pub struct DeviceRecord {
     pub last_seen_ms: u64,
     pub frames_received: u64,
     pub device_stats: Option<DeviceStats>,
+    pub history: VecDeque<TelemetrySample>,
     pub system_metrics: Option<SystemMetrics>,
     pub stream_info: Option<StreamInfo>,
     pub power_metrics: Option<PowerMetrics>,
@@ -54,6 +68,7 @@ impl DeviceRecord {
             last_seen_ms: now_ms,
             frames_received: 0,
             device_stats: None,
+            history: VecDeque::new(),
             system_metrics: None,
             stream_info: None,
             power_metrics: None,
@@ -146,7 +161,18 @@ impl FleetTelemetry {
         match frame {
             ChipWireFrame::StageMetrics(report) => rec.stage_metrics = Some(report),
             ChipWireFrame::PipelineBudget(report) => rec.budget = Some(report),
-            ChipWireFrame::DeviceStats(stats) => rec.device_stats = Some(stats),
+            ChipWireFrame::DeviceStats(stats) => {
+                rec.device_stats = Some(stats);
+                if rec.history.len() >= TELEMETRY_HISTORY_CAP {
+                    rec.history.pop_front();
+                }
+                rec.history.push_back(TelemetrySample {
+                    now_ms,
+                    fps_x10: stats.fps_x10,
+                    avg_us: stats.avg_us,
+                    p99_us: stats.p99_us,
+                });
+            }
             ChipWireFrame::SystemMetrics(sys) => rec.system_metrics = Some(sys),
             ChipWireFrame::StreamInfo(info) => rec.stream_info = Some(info),
             ChipWireFrame::PowerMetrics(pwr) => rec.power_metrics = Some(pwr),

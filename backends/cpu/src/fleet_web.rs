@@ -111,6 +111,10 @@ const LIVE_APP_PREFIX: &str = concat!(
     ".ctrl input{width:76px;padding:5px 7px;border-radius:6px;border:1px solid var(--bd);background:var(--pan);color:var(--tx);font:inherit}",
     ".btn{padding:5px 9px;border-radius:6px;border:1px solid var(--bd);background:var(--pan);color:var(--tx);font:600 11px/1.2 ui-monospace,monospace;cursor:pointer}",
     ".btn:hover{border-color:var(--ac)}.btn.go{background:#1f6feb;border-color:#388bfd;color:#fff}",
+    ".spkg{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}",
+    ".spk{background:var(--pan);border:1px solid var(--bd);border-radius:6px;padding:4px 6px}",
+    ".sh{display:flex;justify-content:space-between;font:600 10px/1.1 ui-monospace,monospace;color:var(--mu);margin-bottom:2px}",
+    ".spks{display:block;width:100%;height:26px}",
     "a.ch{text-decoration:none}",
     ".empty{padding:28px;text-align:center;color:var(--mu);border:1px dashed var(--bd);border-radius:10px}",
     "</style></head><body><div class=\"top\"><div class=\"ttl\">FLEET LIVE</div>",
@@ -135,6 +139,16 @@ const LIVE_APP_SUFFIX: &str = concat!(
     "function barRow(lbl,pct,val,cls){const r=el('div','row');r.appendChild(el('span','rl',lbl));",
     "const t=el('div','trk'),f=el('div','fil '+(cls||''));f.style.width=Math.max(0,Math.min(100,pct))+'%';",
     "t.appendChild(f);r.appendChild(t);r.appendChild(el('span','rv',val));return r;}",
+    "function sparkCard(lbl,arr,col,fmt){const d=el('div','spk'),h=el('div','sh');",
+    "h.appendChild(el('span','',lbl));h.appendChild(el('span','',arr.length?fmt(arr[arr.length-1]):'-'));d.appendChild(h);",
+    "const ns=['http:','','www.w3.org','2000','svg'].join('/'),svg=document.createElementNS(ns,'svg');",
+    "svg.setAttribute('class','spks');svg.setAttribute('viewBox','0 0 120 26');svg.setAttribute('preserveAspectRatio','none');",
+    "if(arr.length){let lo=arr[0],hi=arr[0];for(let i=1;i<arr.length;i++){if(arr[i]<lo)lo=arr[i];if(arr[i]>hi)hi=arr[i];}",
+    "const sp=Math.max(1e-6,hi-lo),n=arr.length,pts=[];",
+    "for(let i=0;i<n;i++){const x=n===1?60:(i*116)/(n-1)+2,y=23-((arr[i]-lo)/sp)*20;pts.push(x.toFixed(1)+','+y.toFixed(1));}",
+    "const pl=document.createElementNS(ns,'polyline');pl.setAttribute('fill','none');pl.setAttribute('stroke',col);",
+    "pl.setAttribute('stroke-width','1.6');pl.setAttribute('points',pts.join(' '));svg.appendChild(pl);}",
+    "d.appendChild(svg);return d;}",
     "function lvlCls(l){return l==='CRIT'?'cr':l==='WARN'?'wn':'ok';}",
     "function render(d){const s=d.summary||{},sum=$('sum');const conn=$('conn');sum.textContent='';sum.appendChild(conn);",
     "[['TOT',s.total||0,'ac'],['ON',s.online||0,'ok'],['STALE',s.stale||0,s.stale?'cr':''],",
@@ -156,6 +170,10 @@ const LIVE_APP_SUFFIX: &str = concat!(
     "if(b.psram_kb&&b.psram_kb.total)c.appendChild(barRow('PSRAM',(100*b.psram_kb.used)/b.psram_kb.total,b.psram_kb.used+'/'+b.psram_kb.total+'K',''));",
     "if(b.latency_us){const l=b.latency_us,mx=Math.max(1,l.max||1);",
     "[['AVG',l.avg,'ok'],['P50',l.p50,''],['P90',l.p90,''],['P99',l.p99,'wn'],['MAX',l.max,'cr']].forEach(k=>c.appendChild(barRow(k[0],(100*k[1])/mx,ms(k[1]),k[2])));}",
+    "if(b.history&&b.history.fps&&b.history.fps.length){const sg=el('div','spkg');",
+    "sg.appendChild(sparkCard('FPS',b.history.fps,'#3fb950',v=>v.toFixed(1)));",
+    "sg.appendChild(sparkCard('AVG',b.history.avg_us||[],'#58a6ff',ms));",
+    "sg.appendChild(sparkCard('P99',b.history.p99_us||[],'#d29922',ms));c.appendChild(sg);}",
     "if(b.stages&&b.stages.items&&b.stages.items.length){const bx=el('div','box'),bar=el('div','stg-bar'),leg=el('div','stg-leg');",
     "bx.appendChild(el('b','', 'STAGES '+ms(b.stages.total_us)));",
     "b.stages.items.forEach((it,i)=>{const col=SC[i%SC.length],seg=el('div','');seg.style.width=(it.share_permille/10)+'%';seg.style.background=col;bar.appendChild(seg);",
@@ -402,6 +420,10 @@ fn write_board_status(
         None => out.push_str("null"),
     }
 
+    // Bounded history ring (last TELEMETRY_HISTORY_CAP samples: FPS, AVG, P99; strictly no min).
+    out.push_str(",\"history\":");
+    write_history(out, rec);
+
     out.push('}');
 }
 
@@ -615,6 +637,31 @@ fn write_color_blob(out: &mut String, c: &ColorBlobMetrics) {
         c.is_saturated(),
         c.is_roi_active()
     );
+}
+
+fn write_history(out: &mut String, rec: &DeviceRecord) {
+    out.push_str("{\"fps\":[");
+    for (i, sample) in rec.history.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        write_tenths(out, sample.fps_x10);
+    }
+    out.push_str("],\"avg_us\":[");
+    for (i, sample) in rec.history.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let _ = write!(out, "{}", sample.avg_us);
+    }
+    out.push_str("],\"p99_us\":[");
+    for (i, sample) in rec.history.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let _ = write!(out, "{}", sample.p99_us);
+    }
+    out.push_str("]}");
 }
 
 fn write_tenths(out: &mut String, value_x10: u32) {

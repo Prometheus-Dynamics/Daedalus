@@ -11,8 +11,8 @@ use daedalus_cpu::chip::{
 };
 use daedalus_cpu::param_host::{
     AlertThresholds, ChipWireFrame, DEFAULT_SSE_EVENT, DEFAULT_SSE_RETRY_MS, FleetLogError,
-    FleetTelemetry, MAX_LIVE_WEB_APP_BYTES, MAX_WEB_BUNDLE_BYTES, WEB_BUNDLE_APP_CSS,
-    WEB_BUNDLE_APP_JS, WEB_BUNDLE_INDEX_HTML, render_live_web_app_html,
+    FleetTelemetry, MAX_LIVE_WEB_APP_BYTES, MAX_WEB_BUNDLE_BYTES, TELEMETRY_HISTORY_CAP,
+    WEB_BUNDLE_APP_CSS, WEB_BUNDLE_APP_JS, WEB_BUNDLE_INDEX_HTML, render_live_web_app_html,
 };
 
 #[test]
@@ -225,6 +225,10 @@ fn render_live_web_app_html_is_under_16kib_zero_cdn_sse_wired_xss_safe_and_omits
     assert!(html.contains("href=\"/metrics\""));
     assert!(html.contains("/api/param?id="));
     assert!(html.contains("id=\"psend\""));
+    assert!(html.contains("sparkCard"));
+    assert!(html.contains("viewBox"));
+    assert!(html.contains("polyline"));
+    assert!(html.contains("b.history"));
 
     // Strictly no min latency anywhere and no unsafe innerHTML.
     assert!(!html.contains("min_us"));
@@ -295,6 +299,10 @@ fn write_web_bundle_assets_exports_under_16kib_valid_js_and_rejects_symlinks_and
     assert!(js.contains("new EventSource(sseEp)"));
     assert!(js.contains("fetch(stEp)"));
     assert!(js.contains("/api/param?id="));
+    assert!(js.contains("sparkCard"));
+    assert!(js.contains("viewBox"));
+    assert!(js.contains("polyline"));
+    assert!(js.contains("b.history"));
     assert!(js.contains("['AVG',l.avg"));
     assert!(js.contains("['MAX',l.max"));
 
@@ -368,4 +376,43 @@ fn write_web_bundle_assets_exports_under_16kib_valid_js_and_rejects_symlinks_and
         ));
         assert_eq!(fs::read_to_string(&outside).unwrap(), "keep");
     }
+}
+
+#[test]
+fn fleet_telemetry_retains_bounded_60_sample_history_ring_in_web_json_without_min() {
+    let mut fleet = FleetTelemetry::new();
+    for i in 0..(TELEMETRY_HISTORY_CAP + 15) {
+        let idx = i as u32;
+        fleet.ingest(
+            "cam-hist",
+            1_000 + u64::from(idx) * 100,
+            ChipWireFrame::DeviceStats(DeviceStats {
+                fps_x10: 500 + idx,
+                avg_us: 10_000 + idx * 10,
+                p50_us: 9_900 + idx * 10,
+                p90_us: 10_500 + idx * 10,
+                p99_us: 12_000 + idx * 20,
+                max_us: 13_000 + idx * 20,
+                ..DeviceStats::EMPTY
+            }),
+        );
+    }
+
+    let rec = fleet.device("cam-hist").expect("device present");
+    assert_eq!(rec.history.len(), TELEMETRY_HISTORY_CAP);
+    // Oldest 15 samples evicted -> first retained is idx=15, last is idx=74.
+    assert_eq!(rec.history.front().unwrap().fps_x10, 515);
+    assert_eq!(rec.history.front().unwrap().avg_us, 10_150);
+    assert_eq!(rec.history.front().unwrap().p99_us, 12_300);
+    assert_eq!(rec.history.back().unwrap().fps_x10, 574);
+    assert_eq!(rec.history.back().unwrap().avg_us, 10_740);
+    assert_eq!(rec.history.back().unwrap().p99_us, 13_480);
+
+    let json = fleet.to_web_status_json(9_000, 5_000, None);
+    assert!(json.contains("\"history\":{\"fps\":[51.5,"));
+    assert!(json.contains(",57.4],\"avg_us\":[10150,"));
+    assert!(json.contains(",10740],\"p99_us\":[12300,"));
+    assert!(json.contains(",13480]}"));
+    assert!(!json.contains("\"min\""));
+    assert!(!json.contains("min_us"));
 }

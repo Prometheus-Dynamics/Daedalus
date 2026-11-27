@@ -22,7 +22,9 @@ pub use crate::chip::{
     FaultLogReport, PipelineBudgetReport, StageMetricsReport, decode_fault_log,
     decode_pipeline_budget, decode_stage_metrics,
 };
-pub use crate::fleet::{BoardCountSummary, DeviceRecord, FleetTelemetry};
+pub use crate::fleet::{
+    BoardCountSummary, DeviceRecord, FleetTelemetry, TELEMETRY_HISTORY_CAP, TelemetrySample,
+};
 pub use crate::fleet_alerts::{
     AlertRule, AlertSeverity, AlertThresholds, AlertViolation, DeviceHealth, FleetAlertEvaluator,
     FleetHealthReport,

@@ -14,7 +14,7 @@ use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::chip::ParamError;
 use crate::chip::web_frame::{
@@ -23,6 +23,8 @@ use crate::chip::web_frame::{
 };
 use crate::fleet::FleetTelemetry;
 use crate::fleet_alerts::AlertThresholds;
+use crate::fleet_log::FleetLogError;
+use crate::fleet_serial::{parse_serial_jsonl_line, parse_telemetry_line};
 use crate::fleet_web::render_live_web_app_html;
 
 const MAX_CONCURRENT_CLIENTS: usize = 32;
@@ -93,6 +95,7 @@ struct SharedState {
 struct ServerCore {
     state: Mutex<SharedState>,
     cvar: Condvar,
+    started_at: Instant,
     stale_after_ms: u64,
     thresholds: Option<AlertThresholds>,
     keepalive_ms: u64,
@@ -179,6 +182,7 @@ impl FleetWebServer {
                 shutdown: false,
             }),
             cvar: Condvar::new(),
+            started_at: Instant::now(),
             stale_after_ms: config.stale_after_ms,
             thresholds: config.thresholds,
             keepalive_ms: config.sse_keepalive_ms.max(50),
@@ -250,6 +254,98 @@ impl FleetWebServer {
         let event_id = guard.generation;
         self.core.cvar.notify_all();
         Ok(event_id)
+    }
+
+    /// Parses one live USB-serial JSONL envelope (`{"ts_ms":...,"line":"..."}`) or raw structured
+    /// MCU heartbeat/`BENCH` telemetry line, ingests every decoded frame into the live
+    /// [`FleetTelemetry`], and immediately wakes connected `GET /events` SSE clients when at least
+    /// one frame is decoded.
+    ///
+    /// Returns the number of telemetry frames ingested (`Ok(0)` for blank or non-telemetry log
+    /// lines). Strictly ignores any `min` latency tokens.
+    pub fn ingest_jsonl_line(&self, board_id: &str, line: &str) -> Result<usize, FleetLogError> {
+        self.ingest_jsonl_inner(board_id, None, line)
+    }
+
+    /// Variant of [`Self::ingest_jsonl_line`] with an explicit host timestamp `now_ms` used when
+    /// the incoming line is a raw structured serial line without an embedded `ts_ms` field.
+    pub fn ingest_jsonl_line_at(
+        &self,
+        board_id: &str,
+        now_ms: u64,
+        line: &str,
+    ) -> Result<usize, FleetLogError> {
+        self.ingest_jsonl_inner(board_id, Some(now_ms), line)
+    }
+
+    fn ingest_jsonl_inner(
+        &self,
+        board_id: &str,
+        explicit_now_ms: Option<u64>,
+        line: &str,
+    ) -> Result<usize, FleetLogError> {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            return Ok(0);
+        }
+
+        let (effective_id, parsed_ts, frames) = if trimmed.starts_with('{') {
+            match parse_serial_jsonl_line(trimmed) {
+                Ok(rec) => {
+                    let id = if !board_id.is_empty() {
+                        board_id.to_owned()
+                    } else {
+                        rec.device_id().to_owned()
+                    };
+                    let frames = parse_telemetry_line(&rec.line);
+                    (id, Some(rec.ts_ms), frames)
+                }
+                Err(reason) => {
+                    let fallback = parse_telemetry_line(trimmed);
+                    if fallback.is_empty() {
+                        return Err(FleetLogError::Parse { line: 1, reason });
+                    }
+                    let id = if !board_id.is_empty() {
+                        board_id.to_owned()
+                    } else {
+                        String::from("serial-0")
+                    };
+                    (id, explicit_now_ms, fallback)
+                }
+            }
+        } else {
+            let id = if !board_id.is_empty() {
+                board_id.to_owned()
+            } else {
+                String::from("serial-0")
+            };
+            (id, explicit_now_ms, parse_telemetry_line(trimmed))
+        };
+
+        if frames.is_empty() {
+            return Ok(0);
+        }
+
+        let count = frames.len();
+        let mut guard = match self.core.state.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let ts_ms = parsed_ts.unwrap_or_else(|| {
+            let elapsed = self.core.started_at.elapsed().as_millis() as u64;
+            if elapsed > guard.now_ms {
+                elapsed
+            } else {
+                guard.now_ms.saturating_add(1)
+            }
+        });
+        for frame in frames {
+            guard.fleet.ingest(&effective_id, ts_ms, frame);
+        }
+        guard.now_ms = guard.now_ms.max(ts_ms);
+        guard.generation = guard.generation.saturating_add(1);
+        self.core.cvar.notify_all();
+        Ok(count)
     }
 
     /// Installs or replaces the live `POST /api/param?id=<u16>&val=<i32>` handler at runtime.

@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use daedalus_cpu::chip::DeviceStats;
-use daedalus_cpu::param_host::{ChipWireFrame, FleetTelemetry, FleetWebServer, ParamCommand};
+use daedalus_cpu::param_host::{
+    ChipWireFrame, FleetLogError, FleetTelemetry, FleetWebServer, ParamCommand,
+};
 
 fn http_get(addr: SocketAddr, req: &str) -> String {
     let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).expect("connect");
@@ -180,7 +182,59 @@ fn fleet_web_server_serves_html_json_openmetrics_live_sse_and_shuts_down_cleanly
         ]
     );
 
-    // 6. Clean shutdown even while SSE client is still connected!
+    // 6. Live USB-serial JSONL bridge -> immediate Condvar SSE push + history sparkline ring!
+    let jsonl_line = r#"{"ts_ms":2000,"seq":1,"port":"/dev/ttyACM0","serial":"MCU-01","line":"BENCH 640x480 RAW8 fps=58.5 min=9.1ms avg=14.2ms p50=13.9ms p90=15.0ms p99=16.1ms max=17.4ms"}"#;
+    let n1 = server
+        .ingest_jsonl_line("serial-cam", jsonl_line)
+        .expect("ingest jsonl envelope");
+    assert!(n1 >= 1);
+    assert_eq!(server.event_generation(), 3);
+
+    let ev3 = read_sse_event(&mut reader);
+    assert!(ev3.contains("id: 3\n"));
+    assert!(ev3.contains("\"id\":\"serial-cam\""));
+    assert!(ev3.contains("\"fps\":58.5"));
+    assert!(ev3.contains("\"history\":{\"fps\":[58.5],\"avg_us\":[14200],\"p99_us\":[16100]}"));
+    assert!(!ev3.contains("\"min\""));
+    assert!(!ev3.contains("min_us"));
+
+    // Second raw structured serial line appends to the board's sparkline history ring.
+    let raw_serial = "BENCH 640x480 RAW8 fps=60.0 min=8.5ms avg=13.5ms p50=13.1ms p90=14.0ms p99=15.2ms max=16.0ms";
+    let n2 = server
+        .ingest_jsonl_line("serial-cam", raw_serial)
+        .expect("ingest raw serial line");
+    assert!(n2 >= 1);
+    assert_eq!(server.event_generation(), 4);
+
+    let ev4 = read_sse_event(&mut reader);
+    assert!(ev4.contains("id: 4\n"));
+    assert!(ev4.contains(
+        "\"history\":{\"fps\":[58.5,60.0],\"avg_us\":[14200,13500],\"p99_us\":[16100,15200]}"
+    ));
+
+    // Blank / non-telemetry lines return Ok(0) without bumping SSE generation; malformed JSON errors.
+    assert_eq!(server.ingest_jsonl_line("serial-cam", "   ").unwrap(), 0);
+    assert_eq!(
+        server
+            .ingest_jsonl_line("serial-cam", "[BOOT] ready ok")
+            .unwrap(),
+        0
+    );
+    assert_eq!(server.event_generation(), 4);
+    assert!(matches!(
+        server.ingest_jsonl_line("serial-cam", "{not valid json"),
+        Err(FleetLogError::Parse { .. })
+    ));
+
+    // GET /api/status also reflects the 2-point history ring and strictly omits min.
+    let status2 = http_get(addr, "GET /api/status HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    assert!(status2.contains(
+        "\"history\":{\"fps\":[58.5,60.0],\"avg_us\":[14200,13500],\"p99_us\":[16100,15200]}"
+    ));
+    assert!(!status2.contains("\"min\""));
+    assert!(!status2.contains("min_us"));
+
+    // 7. Clean shutdown even while SSE client is still connected!
     server.shutdown();
     drop(reader);
 }
