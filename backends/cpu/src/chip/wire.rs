@@ -20,6 +20,8 @@ pub const TAG_PARAM_SNAPSHOT: u8 = 0x03;
 pub const TAG_PARAM_PATCH: u8 = 0x04;
 /// Frame tag for [`super::DeviceStats`] telemetry reports.
 pub const TAG_DEVICE_STATS: u8 = 0x05;
+/// Frame tag for [`super::FaultLog`] diagnostic fault-event drains.
+pub const TAG_FAULT_LOG: u8 = 0x06;
 
 /// Malformed or truncated input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,5 +1,5 @@
 //! Host-side multi-device telemetry aggregator ([`FleetTelemetry`]) consuming decoded
-//! [`ChipWireFrame`] reports (`0x01..=0x05`) keyed by `device_id`.
+//! [`ChipWireFrame`] reports (`0x01..=0x06`) keyed by `device_id`.
 
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -7,10 +7,12 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt::Write as _;
 
-use crate::chip::{DeviceStats, ParamError, PipelineBudgetReport, Scalar, StageMetricsReport};
+use crate::chip::{
+    DeviceStats, FaultEvent, ParamError, PipelineBudgetReport, Scalar, StageMetricsReport,
+};
 use crate::param_host::{ChipWireFrame, decode_chip_frame};
 
-/// Latest observed telemetry and parameter state for one remote device.
+/// Latest observed telemetry, parameter state, and drained fault history for one remote device.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DeviceRecord {
     pub device_id: String,
@@ -20,6 +22,9 @@ pub struct DeviceRecord {
     pub budget: Option<PipelineBudgetReport>,
     pub stage_metrics: Option<StageMetricsReport>,
     pub params: BTreeMap<u16, Scalar>,
+    pub fault_total: u32,
+    pub fault_dropped: u32,
+    pub faults: Vec<FaultEvent>,
 }
 
 impl DeviceRecord {
@@ -32,6 +37,9 @@ impl DeviceRecord {
             budget: None,
             stage_metrics: None,
             params: BTreeMap::new(),
+            fault_total: 0,
+            fault_dropped: 0,
+            faults: Vec::new(),
         }
     }
 
@@ -78,7 +86,7 @@ impl FleetTelemetry {
         self.devices.remove(device_id)
     }
 
-    /// Records a decoded [`ChipWireFrame`] (`0x01..=0x05`) for `device_id` at host time `now_ms`.
+    /// Records a decoded [`ChipWireFrame`] (`0x01..=0x06`) for `device_id` at host time `now_ms`.
     pub fn ingest(&mut self, device_id: &str, now_ms: u64, frame: ChipWireFrame) {
         let rec = self
             .devices
@@ -99,6 +107,18 @@ impl FleetTelemetry {
             ChipWireFrame::ParamPatch(entries) => {
                 for u in entries {
                     rec.params.insert(u.id, u.value);
+                }
+            }
+            ChipWireFrame::FaultLog(report) => {
+                if report.total_recorded < rec.fault_total {
+                    rec.faults.clear();
+                }
+                rec.fault_total = report.total_recorded;
+                rec.fault_dropped = report.dropped;
+                for event in report.events {
+                    if !rec.faults.iter().any(|seen| seen.seq == event.seq) {
+                        rec.faults.push(event);
+                    }
                 }
             }
         }
@@ -127,12 +147,12 @@ impl FleetTelemetry {
 
     /// Renders a deterministic, column-aligned status table sorted by `device_id`.
     pub fn format_table(&self, now_ms: u64, stale_after_ms: u64) -> String {
-        const HEADERS: [&str; 10] = [
-            "DEVICE", "STATUS", "FPS", "P50ms", "P95ms", "P99ms", "HEAP_K", "OVERRUNS", "PARAMS",
-            "AGE_ms",
+        const HEADERS: [&str; 11] = [
+            "DEVICE", "STATUS", "FPS", "P50ms", "P95ms", "P99ms", "HEAP_K", "OVERRUNS", "FAULTS",
+            "PARAMS", "AGE_ms",
         ];
 
-        let mut rows: Vec<[String; 10]> = Vec::with_capacity(self.devices.len());
+        let mut rows: Vec<[String; 11]> = Vec::with_capacity(self.devices.len());
         for (id, rec) in &self.devices {
             let status = if rec.is_stale(now_ms, stale_after_ms) {
                 "STALE"
@@ -159,6 +179,7 @@ impl FleetTelemetry {
                 Some(b) => format!("{}", b.overruns),
                 None => "-".to_string(),
             };
+            let faults = format!("{}", rec.fault_total);
             let params = format!("{}", rec.params.len());
             let age = format!("{}", rec.age_ms(now_ms));
             rows.push([
@@ -170,6 +191,7 @@ impl FleetTelemetry {
                 p99,
                 heap_k,
                 overruns,
+                faults,
                 params,
                 age,
             ]);
@@ -196,6 +218,7 @@ impl FleetTelemetry {
                 row[7].as_str(),
                 row[8].as_str(),
                 row[9].as_str(),
+                row[10].as_str(),
             ];
             write_row(&mut out, &refs, &widths);
         }
@@ -211,7 +234,7 @@ fn fmt_ms_tenths(us: u32) -> String {
     fmt_tenths(us.saturating_add(50) / 100)
 }
 
-fn write_row(out: &mut String, cells: &[&str; 10], widths: &[usize; 10]) {
+fn write_row(out: &mut String, cells: &[&str; 11], widths: &[usize; 11]) {
     for (idx, (&cell, &width)) in cells.iter().zip(widths.iter()).enumerate() {
         if idx > 0 {
             out.push_str("  ");

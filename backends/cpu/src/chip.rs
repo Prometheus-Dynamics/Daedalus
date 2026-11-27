@@ -3,6 +3,7 @@
 mod clock;
 mod epoch_dispatch;
 mod errors;
+mod fault_log;
 mod health;
 mod metrics;
 #[cfg(feature = "chip-params")]
@@ -24,6 +25,9 @@ pub use clock::Clock;
 pub use daedalus_runner::{FixedQueue as Queue, Overflow, QueueFull};
 pub use epoch_dispatch::{EpochDispatch, PollEpoch};
 pub use errors::ChipError;
+pub use fault_log::{FaultEvent, FaultLog, FaultLogIter};
+#[cfg(feature = "alloc")]
+pub use fault_log::{FaultLogReport, decode_fault_log};
 pub use health::{DeadlinePacer, HealthMonitor};
 pub use metrics::{
     BudgetStatus, FrameTimer, PipelineBudget, PipelineRunner, STAGE_STAT_WIRE_LEN, StageClock,
