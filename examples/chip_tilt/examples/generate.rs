@@ -23,6 +23,15 @@ fn float_range(low: f64, high: f64) -> Lit {
 
 /// Plans `graph.json` with its four tunable parameters marked.
 pub fn generate_source() -> String {
+    generate_with(false)
+}
+
+/// Plans `graph.json` with opt-in per-node stage timing (`STAGE_COUNT`, `step_timed`, `tick_at_timed`).
+pub fn generate_timed_source() -> String {
+    generate_with(true)
+}
+
+fn generate_with(timed: bool) -> String {
     let mut graph: GraphBody = GraphDoc::parse(include_str!("../graph.json"))
         .expect("graph.json parses")
         .graph;
@@ -51,12 +60,21 @@ pub fn generate_source() -> String {
         form: Form::Source,
         ..Config::default()
     };
-    plan(&graph, &registry, &[&backend], &config)
-        .and_then(|planned| planned.source())
-        .expect("graph plans to source")
+    if timed {
+        let timed_backend = backend.timed();
+        plan(&graph, &registry, &[&timed_backend], &config)
+            .and_then(|planned| planned.source())
+            .expect("graph plans to timed source")
+    } else {
+        plan(&graph, &registry, &[&backend], &config)
+            .and_then(|planned| planned.source())
+            .expect("graph plans to source")
+    }
 }
 
 fn main() {
     let out = concat!(env!("CARGO_MANIFEST_DIR"), "/generated/tilt.rs");
     std::fs::write(out, generate_source()).expect("write generated/tilt.rs");
+    let timed_out = concat!(env!("CARGO_MANIFEST_DIR"), "/generated/tilt_timed.rs");
+    std::fs::write(timed_out, generate_timed_source()).expect("write generated/tilt_timed.rs");
 }

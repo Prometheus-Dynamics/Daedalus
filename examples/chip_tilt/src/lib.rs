@@ -18,4 +18,9 @@ pub mod tilt {
     include!("../generated/tilt.rs");
 }
 
+/// The same graph generated with `SourceBackend::timed()` (`STAGE_COUNT`, `step_timed`).
+pub mod tilt_timed {
+    include!("../generated/tilt_timed.rs");
+}
+
 pub use tilt::{Graph, PARAM_NAMES, PARAMS};

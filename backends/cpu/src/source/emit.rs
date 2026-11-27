@@ -445,7 +445,7 @@ impl NodeEmit<'_> {
             .ok_or_else(|| refuse(format!("input `{}`: the constant doesn't fit", param.port)))
     }
 
-    fn body(&self, out: &mut String) -> Result<(), Refusal> {
+    fn body(&self, out: &mut String, timed: bool) -> Result<(), Refusal> {
         let required = |role: Role| matches!(role, Role::Read | Role::Take | Role::Modify);
         let port_at = |param: &ParamShape| self.feed(param.at);
         let label = self.step;
@@ -498,6 +498,9 @@ impl NodeEmit<'_> {
             let _ = writeln!(out, "{check}");
         }
         let path = call_path(self.shape.path, self.root);
+        if timed {
+            super::timed::timed_stage_start(out);
+        }
         let _ = writeln!(out, "            let r = {path}({});", args.join(", "));
         if self.shape.fallible {
             let _ = writeln!(
@@ -507,6 +510,9 @@ impl NodeEmit<'_> {
             );
         }
         self.outputs(out);
+        if timed {
+            super::timed::timed_stage_end(out, self.step);
+        }
         Ok(())
     }
 
@@ -641,42 +647,54 @@ fn tick_text(
     root: Option<&(String, String)>,
     fires_all: &[bool],
     params: &[Param],
+    timed: bool,
 ) -> Result<String, Refusal> {
     let mut out = String::new();
     let uses_cx = region.nodes.iter().try_fold(false, |any, node| {
         let shape = shape_for(cx, *node)?;
         Ok::<_, Refusal>(any || shape.params.iter().any(|p| p.role == Role::Context))
     })?;
-    let _ = writeln!(
-        out,
-        "    /// Runs every node once, in order, at time `now_ns`.\n    pub fn tick_at(&mut self, now_ns: u64) -> Result<(), {CHIP}::ChipError> {{"
-    );
-    if uses_cx {
-        let _ = writeln!(out, "        let mut cx = {CHIP}::context(now_ns);");
-    } else {
-        out.push_str("        let _ = now_ns;\n");
+    let modes: &[bool] = if timed { &[false, true] } else { &[false] };
+    for &is_timed in modes {
+        if is_timed {
+            super::timed::timed_header(&mut out);
+        } else {
+            let _ = writeln!(
+                out,
+                "    /// Runs every node once, in order, at time `now_ns`.\n    pub fn tick_at(&mut self, now_ns: u64) -> Result<(), {CHIP}::ChipError> {{"
+            );
+        }
+        if uses_cx {
+            let _ = writeln!(out, "        let mut cx = {CHIP}::context(now_ns);");
+        } else {
+            out.push_str("        let _ = now_ns;\n");
+        }
+        for (local, ty) in wires.locals.iter().enumerate() {
+            let _ = writeln!(out, "        let mut l{local}: Option<{ty}> = None;");
+        }
+        for (step, &node) in region.nodes.iter().enumerate() {
+            let body = body_of(node, cx)?;
+            let emit = NodeEmit {
+                step,
+                node,
+                all: fires_all[step],
+                shape: shape_of(body)?,
+                inputs: body.inputs,
+                wires,
+                params,
+                cx,
+                root,
+            };
+            let _ = writeln!(out, "        'n{step}: {{");
+            emit.body(&mut out, is_timed)?;
+            out.push_str("        }\n");
+        }
+        if is_timed {
+            super::timed::timed_footer(&mut out);
+        } else {
+            out.push_str("        Ok(())\n    }\n");
+        }
     }
-    for (local, ty) in wires.locals.iter().enumerate() {
-        let _ = writeln!(out, "        let mut l{local}: Option<{ty}> = None;");
-    }
-    for (step, &node) in region.nodes.iter().enumerate() {
-        let body = body_of(node, cx)?;
-        let emit = NodeEmit {
-            step,
-            node,
-            all: fires_all[step],
-            shape: shape_of(body)?,
-            inputs: body.inputs,
-            wires,
-            params,
-            cx,
-            root,
-        };
-        let _ = writeln!(out, "        'n{step}: {{");
-        emit.body(&mut out)?;
-        out.push_str("        }\n");
-    }
-    out.push_str("        Ok(())\n    }\n");
     Ok(out)
 }
 
@@ -686,7 +704,17 @@ fn module_root(shape: &BodyShape, root: Option<&str>) -> Option<(String, String)
 }
 
 impl SourceBackend {
-    fn generate(&self, region: &Region<'_>, cx: &CompileCx<'_>) -> Result<String, Refusal> {
+    /// Returns a backend wrapper that also emits `STAGE_COUNT`, `step_timed`, and `tick_at_timed`.
+    pub const fn timed(self) -> super::TimedSourceBackend {
+        super::TimedSourceBackend { inner: self }
+    }
+
+    pub(super) fn generate_with(
+        &self,
+        region: &Region<'_>,
+        cx: &CompileCx<'_>,
+        timed: bool,
+    ) -> Result<String, Refusal> {
         let first = region
             .nodes
             .first()
@@ -707,7 +735,15 @@ impl SourceBackend {
             ids.push(body.id.to_string());
         }
         let params = tunable::collect(region, cx)?;
-        let tick = tick_text(region, cx, &wires, root.as_ref(), &fires_all, &params)?;
+        let tick = tick_text(
+            region,
+            cx,
+            &wires,
+            root.as_ref(),
+            &fires_all,
+            &params,
+            timed,
+        )?;
         let module = Module {
             name: self.name.to_string(),
             queues: wires.queues,
@@ -717,7 +753,7 @@ impl SourceBackend {
             outputs: hosts.1,
             params,
         };
-        Ok(graph_struct(&module, &tick))
+        Ok(graph_struct(&module, &tick, timed))
     }
 }
 
@@ -739,7 +775,7 @@ impl Backend for SourceBackend {
     }
 
     fn compile(&self, region: &Region<'_>, cx: &CompileCx<'_>) -> Result<Compiled, Refusal> {
-        let text = self.generate(region, cx)?;
+        let text = self.generate_with(region, cx, false)?;
         Ok(Compiled::Source {
             code: GeneratedCode {
                 file: format!("{}.rs", self.name.to_lowercase()),

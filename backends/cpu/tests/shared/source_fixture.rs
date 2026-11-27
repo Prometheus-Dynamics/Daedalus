@@ -349,18 +349,24 @@ pub fn generate(graph: &GraphBody) -> Result<String, PlanError> {
 }
 
 pub fn generate_with(graph: &GraphBody, fifo_capacity: u32) -> Result<String, PlanError> {
-    generate_full(graph, fifo_capacity, false)
+    generate_full(graph, fifo_capacity, false, false)
 }
 
 /// With every marked parameter fixed.
 pub fn generate_frozen(graph: &GraphBody) -> Result<String, PlanError> {
-    generate_full(graph, Config::default().fifo_capacity, true)
+    generate_full(graph, Config::default().fifo_capacity, true, false)
+}
+
+/// With opt-in per-stage timing instrumentation enabled.
+pub fn generate_timed(graph: &GraphBody) -> Result<String, PlanError> {
+    generate_full(graph, Config::default().fifo_capacity, false, true)
 }
 
 fn generate_full(
     graph: &GraphBody,
     fifo_capacity: u32,
     freeze_params: bool,
+    timed: bool,
 ) -> Result<String, PlanError> {
     let mut registry = Registry::new();
     registry
@@ -390,5 +396,10 @@ fn generate_full(
         freeze_params,
         ..Config::default()
     };
-    plan(graph, &registry, &[&backend], &config)?.source()
+    if timed {
+        let timed_backend = backend.timed();
+        plan(graph, &registry, &[&timed_backend], &config)?.source()
+    } else {
+        plan(graph, &registry, &[&backend], &config)?.source()
+    }
 }

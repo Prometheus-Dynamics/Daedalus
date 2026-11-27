@@ -2,7 +2,9 @@
 
 mod emit;
 mod graph_struct;
+mod timed;
 #[cfg(feature = "tunable")]
 mod tunable;
 
 pub use emit::SourceBackend;
+pub use timed::TimedSourceBackend;

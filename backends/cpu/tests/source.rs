@@ -220,3 +220,32 @@ fn a_port_that_needs_the_heap_is_refused_by_name() {
         "{error}"
     );
 }
+
+#[test]
+fn timed_backend_emits_stage_timing_without_changing_default_codegen() {
+    let graph = nodes::graph();
+    let plain = nodes::generate(&graph).unwrap();
+    assert!(!plain.contains("STAGE_COUNT"));
+    assert!(!plain.contains("step_timed"));
+    assert!(!plain.contains("tick_at_timed"));
+    assert!(!plain.contains("StageClock"));
+
+    let timed = nodes::generate_timed(&graph).unwrap();
+    assert!(
+        timed.contains("pub const STAGE_COUNT: usize = 5;"),
+        "{timed}"
+    );
+    assert!(timed.contains("pub fn step_timed("), "{timed}");
+    assert!(timed.contains("pub fn tick_at_timed("), "{timed}");
+    assert!(
+        timed.contains("pub fn tick_at(&mut self, now_ns: u64)"),
+        "{timed}"
+    );
+    for step in 0..5 {
+        assert!(
+            timed.contains(&format!("budget.record_stage({step}, ")),
+            "missing record_stage({step}) in:\n{timed}"
+        );
+    }
+    assert!(timed.contains("budget.finish_frame_with("), "{timed}");
+}
