@@ -41,7 +41,10 @@ pub use param::{
 #[cfg(feature = "chip-params")]
 pub use scalar::{Scalar, ScalarType};
 pub use slot_ring::SlotRing;
-pub use stats::{DeviceStats, FpsMeter, LatencyHist, PerfTier, period_us_to_fps_x10};
+pub use stats::{
+    CpuLoadMeter, DeviceStats, FpsMeter, LatencyHist, PerfTier, period_us_to_fps_x10,
+    ratio_to_permille,
+};
 pub use str_buf::StrBuf;
 pub use telemetry::{TelemetryConfig, TelemetryDue, TelemetryScheduler};
 pub use triple_slot::{TripleReader, TripleSlot, TripleWriter};

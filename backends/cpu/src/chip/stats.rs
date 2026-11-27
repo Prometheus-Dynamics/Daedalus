@@ -1,12 +1,32 @@
-//! Zero-float, zero-alloc frame-rate metering ([`FpsMeter`]), compact power-of-two microsecond
-//! latency histograms ([`LatencyHist`]), and fixed-width [`DeviceStats`] telemetry (`tag = 0x05`)
-//! for bare-metal device-stats dashboards.
+//! Zero-float, zero-alloc frame-rate metering ([`FpsMeter`]), CPU utilization metering
+//! ([`CpuLoadMeter`]), compact power-of-two microsecond latency histograms ([`LatencyHist`]), and
+//! fixed-width [`DeviceStats`] telemetry (`tag = 0x05`) for bare-metal device-stats dashboards.
 
 use super::str_buf::StrBuf;
 use super::wire::{Reader, SliceWriter, TAG_DEVICE_STATS, WIRE_VERSION, WireError, Write};
 
 const MAX_EMA_SHIFT: u8 = 15;
 const MAX_BASE_SHIFT: u8 = 24;
+
+/// Converts `(active_us, period_us)` into rounded permille (`0..=1000`, where `642` = `64.2%`).
+///
+/// Uses pure 32-bit unsigned arithmetic (zero floats, zero 64-bit division). Returns `0` when
+/// `period_us == 0` and clamps to `1000` when `active_us >= period_us`.
+#[inline]
+pub const fn ratio_to_permille(active_us: u32, period_us: u32) -> u16 {
+    if period_us == 0 {
+        return 0;
+    }
+    if active_us >= period_us {
+        return 1000;
+    }
+    let bits = 32 - period_us.leading_zeros();
+    let shift = bits.saturating_sub(22);
+    let a = active_us >> shift;
+    let p = period_us >> shift;
+    let rounded = (a * 1000 + (p >> 1)) / p;
+    if rounded > 1000 { 1000 } else { rounded as u16 }
+}
 
 /// Converts a microsecond frame period to rounded tenths of frames per second (`fps_x10`, e.g.
 /// `33_333 us` -> `300` = `30.0 FPS`, `8_333 us` -> `1200` = `120.0 FPS`).
@@ -138,6 +158,154 @@ impl FpsMeter {
         self.last_period_us = 0;
         self.ema_period_us = 0;
         self.frames = 0;
+    }
+}
+
+/// Zero-float, zero-alloc CPU utilization meter tracking active work time vs total frame/loop
+/// period in integer permille (`0..=1000`, i.e. tenths of a percent: `642` = `64.2%`).
+///
+/// Uses pure 32-bit unsigned arithmetic (zero floats, zero 64-bit division), occupies 12 bytes
+/// of RAM, and is `const fn` constructible for `static` storage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct CpuLoadMeter {
+    ema_shift: u8,
+    last_permille: u16,
+    ema_permille: u16,
+    peak_permille: u16,
+    samples: u32,
+}
+
+impl Default for CpuLoadMeter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CpuLoadMeter {
+    /// Default EMA shift (`3` -> `alpha = 1/8`).
+    pub const DEFAULT_EMA_SHIFT: u8 = 3;
+
+    /// Creates an empty load meter with [`Self::DEFAULT_EMA_SHIFT`].
+    pub const fn new() -> Self {
+        Self::with_ema_shift(Self::DEFAULT_EMA_SHIFT)
+    }
+
+    /// Creates an empty load meter with a custom EMA shift (`0..=15`; values above `15` clamp).
+    pub const fn with_ema_shift(ema_shift: u8) -> Self {
+        let shift = if ema_shift > MAX_EMA_SHIFT {
+            MAX_EMA_SHIFT
+        } else {
+            ema_shift
+        };
+        Self {
+            ema_shift: shift,
+            last_permille: 0,
+            ema_permille: 0,
+            peak_permille: 0,
+            samples: 0,
+        }
+    }
+
+    /// Records one `(active_us, period_us)` measurement and returns the updated smoothed
+    /// `busy_permille` (`0..=1000`).
+    ///
+    /// Ignores zero-period samples (`period_us == 0`) without altering the EMA or peak.
+    #[inline]
+    pub fn record(&mut self, active_us: u32, period_us: u32) -> u16 {
+        if period_us == 0 {
+            return self.ema_permille;
+        }
+        self.record_permille(ratio_to_permille(active_us, period_us))
+    }
+
+    /// Records a precomputed utilization sample in permille (clamped to `0..=1000`) and returns
+    /// the updated smoothed `busy_permille`.
+    #[inline]
+    pub fn record_permille(&mut self, permille: u16) -> u16 {
+        let clamped = if permille > 1000 { 1000 } else { permille };
+        self.last_permille = clamped;
+        if clamped > self.peak_permille {
+            self.peak_permille = clamped;
+        }
+        if self.samples == 0 {
+            self.ema_permille = clamped;
+            self.samples = 1;
+            return self.ema_permille;
+        }
+        if clamped > self.ema_permille {
+            let step = ((clamped - self.ema_permille) >> self.ema_shift).max(1);
+            self.ema_permille = self.ema_permille.saturating_add(step).min(1000);
+        } else if clamped < self.ema_permille {
+            let step = ((self.ema_permille - clamped) >> self.ema_shift).max(1);
+            self.ema_permille = self.ema_permille.saturating_sub(step);
+        }
+        self.samples = self.samples.saturating_add(1);
+        self.ema_permille
+    }
+
+    /// Smoothed CPU utilization in permille (`0..=1000`, e.g. `642` = `64.2%`).
+    #[inline]
+    pub const fn busy_permille(&self) -> u16 {
+        self.ema_permille
+    }
+
+    /// Smoothed CPU utilization in tenths of a percent (`642` = `64.2%`; alias for
+    /// [`Self::busy_permille`]).
+    #[inline]
+    pub const fn busy_pct_x10(&self) -> u16 {
+        self.ema_permille
+    }
+
+    /// Remaining smoothed headroom in permille (`1000 - busy_permille`, `0..=1000`).
+    #[inline]
+    pub const fn headroom_permille(&self) -> u16 {
+        1000 - self.ema_permille
+    }
+
+    /// Instantaneous CPU utilization in permille from the most recent sample (`0..=1000`).
+    #[inline]
+    pub const fn last_permille(&self) -> u16 {
+        self.last_permille
+    }
+
+    /// Peak observed CPU utilization in permille since creation, [`Self::clear_peak`], or
+    /// [`Self::reset`].
+    #[inline]
+    pub const fn peak_permille(&self) -> u16 {
+        self.peak_permille
+    }
+
+    #[inline]
+    pub const fn samples(&self) -> u32 {
+        self.samples
+    }
+
+    #[inline]
+    pub const fn ema_shift(&self) -> u8 {
+        self.ema_shift
+    }
+
+    /// Resets the tracked peak to the current smoothed utilization.
+    pub fn clear_peak(&mut self) {
+        self.peak_permille = self.ema_permille;
+    }
+
+    /// Clears all recorded samples, EMA, and peak while keeping `ema_shift`.
+    pub fn reset(&mut self) {
+        self.last_permille = 0;
+        self.ema_permille = 0;
+        self.peak_permille = 0;
+        self.samples = 0;
+    }
+
+    /// Formats a compact zero-`core::fmt`, zero-float CPU load label into `out`, e.g.
+    /// `"CPU:64.2%"`. Returns `true` if the full label fit without truncation.
+    pub fn format_hud<const N: usize>(&self, out: &mut StrBuf<N>) -> bool {
+        let mut ok = out.push_str("CPU:");
+        ok &= out.push_tenths(u32::from(self.ema_permille));
+        ok &= out.push_byte(b'%');
+        ok
     }
 }
 
