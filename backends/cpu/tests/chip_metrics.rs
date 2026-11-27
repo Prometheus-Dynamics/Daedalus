@@ -11,9 +11,9 @@ use daedalus_cpu::chip::wire::{
     TAG_DEVICE_STATS, TAG_PIPELINE_BUDGET, TAG_STAGE_METRICS, WIRE_VERSION, WireError,
 };
 use daedalus_cpu::chip::{
-    BudgetStatus, DeviceStats, FpsMeter, LatencyHist, PipelineBudget, PipelineRunner, StageClock,
-    StageMetrics, StageStat, StrBuf, TelemetryConfig, TelemetryDue, TelemetryScheduler,
-    decode_pipeline_budget, decode_stage_metrics, period_us_to_fps_x10,
+    BudgetStatus, DeviceStats, FpsMeter, HealthMonitor, LatencyHist, PerfTier, PipelineBudget,
+    PipelineRunner, StageClock, StageMetrics, StageStat, StrBuf, TelemetryConfig, TelemetryDue,
+    TelemetryScheduler, decode_pipeline_budget, decode_stage_metrics, period_us_to_fps_x10,
 };
 
 #[test]
@@ -569,6 +569,114 @@ fn str_buf_formats_device_hud_edge_cases_and_truncates_utf8_with_zero_alloc() {
         assert!(!tiny_utf8.push_str("ab\u{00e9}")); // 'é' doesn't fit in 1 byte -> cuts cleanly to "ab"
         assert!(tiny_utf8.is_truncated());
         assert_eq!(tiny_utf8.as_str(), "ab");
+    });
+    assert_eq!(allocated, 0);
+}
+
+#[test]
+fn perf_tier_device_stats_hud_and_health_monitor_work_with_zero_alloc() {
+    const LADDER: [PerfTier; 7] = [
+        PerfTier::new(640, 480, 120),
+        PerfTier::new(640, 480, 240),
+        PerfTier::new(1280, 720, 30),
+        PerfTier::new(1280, 720, 60),
+        PerfTier::new(1280, 720, 120),
+        PerfTier::new(1920, 1080, 30),
+        PerfTier::new(1920, 1080, 60),
+    ];
+
+    assert_eq!(LADDER[0].budget_us(), 8_333);
+    assert_eq!(LADDER[1].budget_us(), 4_166);
+    assert_eq!(LADDER[2].budget_us(), 33_333);
+    assert_eq!(LADDER[3].budget_us(), 16_666);
+    assert_eq!(PerfTier::new(640, 480, 0).budget_us(), 0);
+    assert!(!LADDER[0].met_by(0));
+
+    assert_eq!(size_of::<HealthMonitor<2>>(), 16);
+    assert_eq!(size_of::<HealthMonitor<5>>(), 28);
+
+    const INIT_HEALTH: HealthMonitor<5> = HealthMonitor::new(100);
+    let mut health = INIT_HEALTH;
+    let stats = DeviceStats {
+        fps_x10: 600,
+        p50_us: 16_400,
+        p95_us: 16_400,
+        p99_us: 32_768,
+        heap_used_bytes: 128 * 1024,
+        heap_free_bytes: 384 * 1024,
+        uptime_s: 120,
+        frame_count: 7200,
+        drop_count: 2,
+        temp_c_x10: 415,
+        cpu_mhz: 240,
+        active_cores: 2,
+    };
+
+    let ((), allocated) = counted(|| {
+        // PerfTier ladder lookups across 480p, 720p, and 1080p.
+        assert_eq!(
+            PerfTier::highest_met(&LADDER, 640, 480, 4_000),
+            Some(PerfTier::new(640, 480, 240))
+        );
+        assert_eq!(
+            PerfTier::highest_met(&LADDER, 640, 480, 7_500),
+            Some(PerfTier::new(640, 480, 120))
+        );
+        assert_eq!(
+            PerfTier::highest_met(&LADDER, 1280, 720, 12_000),
+            Some(PerfTier::new(1280, 720, 60))
+        );
+        assert_eq!(PerfTier::highest_met(&LADDER, 1920, 1080, 40_000), None);
+
+        // DeviceStats::format_hud with temperature and drops, and without either.
+        let mut hud = StrBuf::<64>::new();
+        assert!(stats.format_hud(&mut hud));
+        assert_eq!(
+            hud.as_str(),
+            "60.0 FPS P50:16.4ms P95:16.4ms HEAP:128K 41.5C D:2"
+        );
+        hud.clear();
+        let minimal = DeviceStats {
+            fps_x10: 300,
+            p50_us: 33_300,
+            p95_us: 33_300,
+            heap_used_bytes: 64 * 1024,
+            ..DeviceStats::EMPTY
+        };
+        assert!(minimal.format_hud(&mut hud));
+        assert_eq!(hud.as_str(), "30.0 FPS P50:33.3ms P95:33.3ms HEAP:64K");
+
+        // HealthMonitor across u32 wraparound (5 subsystems: camera, imu, display, link, worker).
+        let t0 = u32::MAX - 50;
+        assert_eq!(health.stale_mask(t0), 0b1_1111);
+        assert!(!health.all_ok(t0));
+        for id in 0..5 {
+            assert!(health.heartbeat(id, t0));
+        }
+        assert!(!health.heartbeat(5, t0));
+
+        // 80 ticks later (crossed u32::MAX -> 29): all 5 still within 100-tick deadline.
+        let t1 = t0.wrapping_add(80);
+        assert!(health.all_ok(t1));
+        assert_eq!(health.ok_mask(t1), 0b1_1111);
+        assert_eq!(health.elapsed(0, t1), Some(80));
+
+        // Refresh 0, 2, 4 at t1; advance 40 more ticks (t0 + 120): subsystems 1 and 3 go stale.
+        health.heartbeat(0, t1);
+        health.heartbeat(2, t1);
+        health.heartbeat(4, t1);
+        let t2 = t1.wrapping_add(40);
+        assert_eq!(health.stale_mask(t2), (1 << 1) | (1 << 3));
+        assert!(health.is_ok(0, t2));
+        assert!(!health.is_ok(1, t2));
+
+        // Per-subsystem custom deadlines (e.g. tight 30-tick camera vs relaxed 200-tick link).
+        let stale_custom = health.stale_mask_per(t2, &[30, 200, 50, 200, 50]);
+        assert_eq!(stale_custom, 1 << 0);
+
+        health.reset();
+        assert_eq!(health.seen_mask(), 0);
+        assert_eq!(health.stale_mask(t2), 0b1_1111);
     });
     assert_eq!(allocated, 0);
 }

@@ -2,6 +2,7 @@
 //! latency histograms ([`LatencyHist`]), and fixed-width [`DeviceStats`] telemetry (`tag = 0x05`)
 //! for bare-metal device-stats dashboards.
 
+use super::str_buf::StrBuf;
 use super::wire::{Reader, SliceWriter, TAG_DEVICE_STATS, WIRE_VERSION, WireError, Write};
 
 const MAX_EMA_SHIFT: u8 = 15;
@@ -448,5 +449,86 @@ impl DeviceStats {
         };
         reader.finish()?;
         Ok(stats)
+    }
+
+    /// Formats a compact zero-`core::fmt`, zero-float status line into `out`, e.g.
+    /// `"60.0 FPS P50:16.4ms P95:16.4ms HEAP:128K 41.5C D:1"`.
+    ///
+    /// Appends temperature only when `temp_c_x10 != TEMP_NA` and drop count only when
+    /// `drop_count > 0`. Returns `true` if the full HUD line fit without truncation.
+    pub fn format_hud<const N: usize>(&self, out: &mut StrBuf<N>) -> bool {
+        let mut ok = out.push_tenths(self.fps_x10);
+        ok &= out.push_str(" FPS P50:");
+        ok &= out.push_ms_tenths(self.p50_us);
+        ok &= out.push_str("ms P95:");
+        ok &= out.push_ms_tenths(self.p95_us);
+        ok &= out.push_str("ms HEAP:");
+        ok &= out.push_kib(self.heap_used_bytes);
+        if let Some(temp) = self.temp_c_x10() {
+            ok &= out.push_byte(b' ');
+            ok &= out.push_signed_tenths(i32::from(temp));
+            ok &= out.push_byte(b'C');
+        }
+        if self.drop_count > 0 {
+            ok &= out.push_str(" D:");
+            ok &= out.push_u32(self.drop_count);
+        }
+        ok
+    }
+}
+
+/// Resolution and target frame-rate rung in a real-time performance ladder (e.g. `640x480@120`,
+/// `1280x720@60`, `1920x1080@30`). Zero floats, zero heap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct PerfTier {
+    pub width: u16,
+    pub height: u16,
+    pub target_fps: u16,
+}
+
+impl PerfTier {
+    pub const fn new(width: u16, height: u16, target_fps: u16) -> Self {
+        Self {
+            width,
+            height,
+            target_fps,
+        }
+    }
+
+    /// Per-frame microsecond budget (`1_000_000 / target_fps`), or `0` if `target_fps == 0`.
+    #[inline]
+    pub const fn budget_us(&self) -> u32 {
+        if self.target_fps == 0 {
+            0
+        } else {
+            1_000_000 / (self.target_fps as u32)
+        }
+    }
+
+    /// Returns `true` when `period_us` is non-zero and meets this tier's frame budget.
+    #[inline]
+    pub const fn met_by(&self, period_us: u32) -> bool {
+        period_us > 0 && self.target_fps > 0 && period_us <= self.budget_us()
+    }
+
+    /// Returns the highest-FPS tier in `tiers` matching `(width, height)` that `period_us` meets.
+    pub fn highest_met(
+        tiers: &[PerfTier],
+        width: u16,
+        height: u16,
+        period_us: u32,
+    ) -> Option<PerfTier> {
+        let mut best: Option<PerfTier> = None;
+        for &tier in tiers {
+            if tier.width == width
+                && tier.height == height
+                && tier.met_by(period_us)
+                && best.is_none_or(|cur| tier.target_fps > cur.target_fps)
+            {
+                best = Some(tier);
+            }
+        }
+        best
     }
 }

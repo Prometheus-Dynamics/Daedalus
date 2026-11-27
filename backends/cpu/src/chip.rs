@@ -3,6 +3,7 @@
 mod clock;
 mod epoch_dispatch;
 mod errors;
+mod health;
 mod metrics;
 #[cfg(feature = "chip-params")]
 mod param;
@@ -23,6 +24,7 @@ pub use clock::Clock;
 pub use daedalus_runner::{FixedQueue as Queue, Overflow, QueueFull};
 pub use epoch_dispatch::{EpochDispatch, PollEpoch};
 pub use errors::ChipError;
+pub use health::HealthMonitor;
 pub use metrics::{
     BudgetStatus, FrameTimer, PipelineBudget, PipelineRunner, STAGE_STAT_WIRE_LEN, StageClock,
     StageMetrics, StageStat,
@@ -39,7 +41,7 @@ pub use param::{
 #[cfg(feature = "chip-params")]
 pub use scalar::{Scalar, ScalarType};
 pub use slot_ring::SlotRing;
-pub use stats::{DeviceStats, FpsMeter, LatencyHist, period_us_to_fps_x10};
+pub use stats::{DeviceStats, FpsMeter, LatencyHist, PerfTier, period_us_to_fps_x10};
 pub use str_buf::StrBuf;
 pub use telemetry::{TelemetryConfig, TelemetryDue, TelemetryScheduler};
 pub use triple_slot::{TripleReader, TripleSlot, TripleWriter};
