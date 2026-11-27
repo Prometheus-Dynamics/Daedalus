@@ -9,6 +9,7 @@ use core::fmt::Write as _;
 
 use crate::chip::{
     DeviceStats, FaultEvent, ParamError, PipelineBudgetReport, Scalar, StageMetricsReport,
+    ratio_to_permille,
 };
 use crate::param_host::{ChipWireFrame, decode_chip_frame};
 
@@ -51,6 +52,16 @@ impl DeviceRecord {
     /// Age in milliseconds since the most recent ingested frame.
     pub fn age_ms(&self, now_ms: u64) -> u64 {
         now_ms.saturating_sub(self.last_seen_ms)
+    }
+
+    /// Smoothed CPU load in permille (`0..=1000`, e.g. `642` = `64.2%`) derived from the latest
+    /// `0x02` [`PipelineBudgetReport`] (`frame.ema_us / target_us`), or `None` when unavailable.
+    pub fn cpu_load_permille(&self) -> Option<u16> {
+        let budget = self.budget.as_ref()?;
+        if budget.target_us == 0 || budget.frame.count == 0 {
+            return None;
+        }
+        Some(ratio_to_permille(budget.frame.ema_us, budget.target_us))
     }
 }
 
@@ -147,12 +158,12 @@ impl FleetTelemetry {
 
     /// Renders a deterministic, column-aligned status table sorted by `device_id`.
     pub fn format_table(&self, now_ms: u64, stale_after_ms: u64) -> String {
-        const HEADERS: [&str; 11] = [
-            "DEVICE", "STATUS", "FPS", "P50ms", "P95ms", "P99ms", "HEAP_K", "OVERRUNS", "FAULTS",
-            "PARAMS", "AGE_ms",
+        const HEADERS: [&str; 12] = [
+            "DEVICE", "STATUS", "FPS", "P50ms", "P95ms", "P99ms", "CPU%", "HEAP_K", "OVERRUNS",
+            "FAULTS", "PARAMS", "AGE_ms",
         ];
 
-        let mut rows: Vec<[String; 11]> = Vec::with_capacity(self.devices.len());
+        let mut rows: Vec<[String; 12]> = Vec::with_capacity(self.devices.len());
         for (id, rec) in &self.devices {
             let status = if rec.is_stale(now_ms, stale_after_ms) {
                 "STALE"
@@ -175,6 +186,10 @@ impl FleetTelemetry {
                     "-".to_string(),
                 ),
             };
+            let cpu = match rec.cpu_load_permille() {
+                Some(pm) => fmt_tenths(u32::from(pm)),
+                None => "-".to_string(),
+            };
             let overruns = match &rec.budget {
                 Some(b) => format!("{}", b.overruns),
                 None => "-".to_string(),
@@ -189,6 +204,7 @@ impl FleetTelemetry {
                 p50,
                 p95,
                 p99,
+                cpu,
                 heap_k,
                 overruns,
                 faults,
@@ -219,6 +235,7 @@ impl FleetTelemetry {
                 row[8].as_str(),
                 row[9].as_str(),
                 row[10].as_str(),
+                row[11].as_str(),
             ];
             write_row(&mut out, &refs, &widths);
         }
@@ -234,7 +251,7 @@ fn fmt_ms_tenths(us: u32) -> String {
     fmt_tenths(us.saturating_add(50) / 100)
 }
 
-fn write_row(out: &mut String, cells: &[&str; 11], widths: &[usize; 11]) {
+fn write_row(out: &mut String, cells: &[&str; 12], widths: &[usize; 12]) {
     for (idx, (&cell, &width)) in cells.iter().zip(widths.iter()).enumerate() {
         if idx > 0 {
             out.push_str("  ");

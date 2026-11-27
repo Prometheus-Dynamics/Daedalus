@@ -1,0 +1,396 @@
+//! Zero-alloc drop-in bare-metal telemetry facade ([`ChipTelemetry`]) combining
+//! [`PipelineBudget`], [`FpsMeter`], [`LatencyHist`], [`CpuLoadMeter`], [`TelemetryScheduler`],
+//! and [`FaultLog`] behind a single per-frame API.
+//!
+//! Feeds compact zero-`core::fmt` HUD lines via [`ChipTelemetry::format_hud_line`] and prioritizes
+//! deterministic little-endian wire frames (`0x06` fault drains, `0x04` dirty parameter patches,
+//! `0x05` device stats, `0x02` pipeline budgets, `0x03` parameter snapshot heartbeats) directly
+//! into a caller-supplied byte slice via [`ChipTelemetry::poll_next_wire_frame`].
+
+use super::fault_log::{FaultEvent, FaultLog};
+use super::metrics::{BudgetStatus, PipelineBudget};
+#[cfg(feature = "chip-params")]
+use super::param::{ParamTable, Tunable};
+use super::stats::{CpuLoadMeter, DeviceStats, FpsMeter, LatencyHist};
+use super::str_buf::StrBuf;
+use super::telemetry::{TelemetryConfig, TelemetryScheduler};
+
+/// Default bucket count for [`ChipTelemetry`]'s embedded [`LatencyHist`] (`base_shift = 4`:
+/// `16 us` resolution up to `131 ms` in 40 B RAM).
+pub const DEFAULT_HIST_BUCKETS: usize = 14;
+const DEFAULT_HIST_BASE_SHIFT: u8 = 4;
+
+/// System metadata snapshot supplied by firmware when building [`DeviceStats`] (`0x05`) or HUD
+/// lines without coupling [`ChipTelemetry`] to board-specific HALs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct DeviceContext {
+    /// Used heap memory in bytes (`0` on heapless firmware).
+    pub heap_used_bytes: u32,
+    /// Free heap memory in bytes (`0` when unknown).
+    pub heap_free_bytes: u32,
+    /// Device uptime in seconds.
+    pub uptime_s: u32,
+    /// Die or board temperature in tenths of degrees Celsius ([`DeviceStats::TEMP_NA`] = N/A).
+    pub temp_c_x10: i16,
+    /// Active CPU frequency in MHz (`0` when unknown).
+    pub cpu_mhz: u16,
+    /// Active processing core count (`1` for single-core, `2` for dual-core, etc.).
+    pub active_cores: u8,
+}
+
+impl Default for DeviceContext {
+    fn default() -> Self {
+        Self::EMPTY
+    }
+}
+
+impl DeviceContext {
+    /// Default system context (`0` heap, `0 s` uptime, [`DeviceStats::TEMP_NA`], `1` active core).
+    pub const EMPTY: Self = Self {
+        heap_used_bytes: 0,
+        heap_free_bytes: 0,
+        uptime_s: 0,
+        temp_c_x10: DeviceStats::TEMP_NA,
+        cpu_mhz: 0,
+        active_cores: 1,
+    };
+}
+
+/// Zero-alloc bare-metal telemetry facade tying together stage budgets, frame-rate metering,
+/// latency percentiles, CPU load, scheduled wire emission, and an offline fault ring.
+///
+/// Constructible in a `const` / `static` with [`Self::new`] or [`Self::with_cadence`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChipTelemetry<const STAGES: usize, const FAULTS: usize> {
+    budget: PipelineBudget<STAGES>,
+    fps: FpsMeter,
+    latency: LatencyHist<DEFAULT_HIST_BUCKETS>,
+    cpu_load: CpuLoadMeter,
+    scheduler: TelemetryScheduler,
+    faults: FaultLog<FAULTS>,
+    drop_count: u32,
+    pending_stats: bool,
+    pending_budget: bool,
+    pending_param_snapshot: bool,
+}
+
+impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
+    /// Creates a new telemetry facade for a `target_us` frame budget and `config` cadence.
+    pub const fn new(target_us: u32, config: TelemetryConfig) -> Self {
+        Self {
+            budget: PipelineBudget::new(target_us),
+            fps: FpsMeter::new(),
+            latency: LatencyHist::with_base_shift(DEFAULT_HIST_BASE_SHIFT),
+            cpu_load: CpuLoadMeter::new(),
+            scheduler: TelemetryScheduler::new(config),
+            faults: FaultLog::new(),
+            drop_count: 0,
+            pending_stats: false,
+            pending_budget: false,
+            pending_param_snapshot: config.emit_params_on_start,
+        }
+    }
+
+    /// Creates a telemetry facade with periodic stats/budget emission every `report_every_frames`
+    /// frames (plus immediate overrun reports) and optional `param_heartbeat_frames` snapshot
+    /// cadence (`0` = dirty-only).
+    pub const fn with_cadence(
+        target_us: u32,
+        report_every_frames: u32,
+        param_heartbeat_frames: u32,
+    ) -> Self {
+        Self::new(
+            target_us,
+            TelemetryConfig::new(report_every_frames, param_heartbeat_frames),
+        )
+    }
+
+    /// Records one pipeline stage duration in microseconds (`0..STAGES`).
+    #[inline]
+    pub fn record_stage(&mut self, stage: usize, duration_us: u32) -> bool {
+        self.budget.record_stage(stage, duration_us)
+    }
+
+    /// Records one completed frame with explicit `active_us` work duration and total `period_us`
+    /// frame-to-frame interval, updating FPS, latency percentiles, CPU load, budget status, and
+    /// scheduled wire emission flags.
+    #[inline]
+    pub fn record_frame(&mut self, active_us: u32, period_us: u32) -> BudgetStatus {
+        let _ = self.fps.tick_period(period_us);
+        self.latency.record(active_us);
+        let _ = self.cpu_load.record(active_us, period_us);
+        let status = self.budget.finish_frame_with(active_us);
+        self.latch_due(status);
+        status
+    }
+
+    /// Records one completed frame using a wrapping `u32` microsecond clock timestamp `now_us` and
+    /// measured `active_us` work duration.
+    ///
+    /// On the very first call (while `FpsMeter` primes its timestamp reference), `cpu_load` uses
+    /// `budget.target_us()` as the reference period when non-zero.
+    #[inline]
+    pub fn record_frame_at(&mut self, now_us: u32, active_us: u32) -> BudgetStatus {
+        let period_us = match self.fps.tick_at(now_us) {
+            Some(_) => self.fps.last_period_us(),
+            None => self.budget.target_us(),
+        };
+        self.latency.record(active_us);
+        let _ = self.cpu_load.record(active_us, period_us);
+        let status = self.budget.finish_frame_with(active_us);
+        self.latch_due(status);
+        status
+    }
+
+    #[inline]
+    fn latch_due(&mut self, status: BudgetStatus) {
+        let due = self.scheduler.on_frame(status);
+        if due.budget {
+            self.pending_stats = true;
+            self.pending_budget = true;
+        }
+        if due.params {
+            self.pending_param_snapshot = true;
+        }
+    }
+
+    /// Increments the frame drop counter by one.
+    #[inline]
+    pub fn record_drop(&mut self) {
+        self.drop_count = self.drop_count.saturating_add(1);
+    }
+
+    /// Adds `count` dropped frames to the drop counter.
+    #[inline]
+    pub fn add_drops(&mut self, count: u32) {
+        self.drop_count = self.drop_count.saturating_add(count);
+    }
+
+    /// Records a timestamped fault event into the offline ring buffer (queued at highest wire
+    /// priority for host drain).
+    #[inline]
+    pub fn record_fault(
+        &mut self,
+        timestamp_us: u32,
+        subsystem: u8,
+        severity: u8,
+        code: u16,
+        detail: u32,
+    ) -> FaultEvent {
+        self.faults
+            .record(timestamp_us, subsystem, severity, code, detail)
+    }
+
+    /// Queues an immediate `0x05` `DeviceStats` frame on the next poll.
+    #[inline]
+    pub fn request_stats(&mut self) {
+        self.pending_stats = true;
+    }
+
+    /// Queues an immediate `0x02` `PipelineBudget` frame on the next poll.
+    #[inline]
+    pub fn request_budget(&mut self) {
+        self.pending_budget = true;
+    }
+
+    /// Queues an immediate `0x03` parameter snapshot frame on the next poll.
+    #[inline]
+    pub fn request_param_snapshot(&mut self) {
+        self.pending_param_snapshot = true;
+    }
+
+    /// Queues a full telemetry resync (`0x05` stats, `0x02` budget, `0x03` param snapshot, plus
+    /// any retained `0x06` faults) — call when a transport link reconnects.
+    #[inline]
+    pub fn request_reconnect_sync(&mut self) {
+        self.pending_stats = true;
+        self.pending_budget = true;
+        self.pending_param_snapshot = true;
+    }
+
+    /// Builds a [`DeviceStats`] (`0x05`) snapshot from live meters and `ctx`.
+    pub fn device_stats(&self, ctx: &DeviceContext) -> DeviceStats {
+        let mut stats = DeviceStats::from_meters(&self.fps, &self.latency);
+        stats.frame_count = self.budget.frame().count;
+        stats.drop_count = self.drop_count;
+        stats.heap_used_bytes = ctx.heap_used_bytes;
+        stats.heap_free_bytes = ctx.heap_free_bytes;
+        stats.uptime_s = ctx.uptime_s;
+        stats.temp_c_x10 = ctx.temp_c_x10;
+        stats.cpu_mhz = ctx.cpu_mhz;
+        stats.active_cores = ctx.active_cores;
+        stats
+    }
+
+    /// Formats a compact zero-`core::fmt`, zero-float live HUD line into `out`, e.g.
+    /// `"30.0 FPS P50:21.5ms P95:21.5ms HEAP:64K 42.0C CPU:64.2% F:2"`.
+    ///
+    /// Returns `true` if the full HUD line fit without truncation.
+    pub fn format_hud_line<const N: usize>(
+        &self,
+        ctx: &DeviceContext,
+        out: &mut StrBuf<N>,
+    ) -> bool {
+        let mut ok = self.device_stats(ctx).format_hud(out);
+        ok &= out.push_byte(b' ');
+        ok &= self.cpu_load.format_hud(out);
+        let faults = self.faults.total_recorded();
+        if faults > 0 {
+            ok &= out.push_str(" F:");
+            ok &= out.push_u32(faults);
+        }
+        ok
+    }
+
+    /// Emits the highest-priority pending device telemetry frame (`0x06` fault drain -> `0x05`
+    /// `DeviceStats` -> `0x02` `PipelineBudget`) into `out_buf` without requiring a parameter
+    /// table. Returns `Some(len)` when a frame was written, or `None` when nothing is due (or
+    /// `out_buf` cannot fit the next frame).
+    pub fn poll_next_device_frame(
+        &mut self,
+        ctx: &DeviceContext,
+        out_buf: &mut [u8],
+    ) -> Option<usize> {
+        if let Some(n) = self.try_emit_faults(out_buf) {
+            return Some(n);
+        }
+        if let Some(n) = self.try_emit_stats(ctx, out_buf) {
+            return Some(n);
+        }
+        self.try_emit_budget(out_buf)
+    }
+
+    /// Prioritizes and emits whichever LE wire frame is due next directly into `out_buf`:
+    /// 1. `0x06` [`FaultLog`] MTU-chunked drain (while retained faults exist)
+    /// 2. `0x04` [`ParamTable`] dirty delta patch (while any parameter is dirty)
+    /// 3. `0x05` [`DeviceStats`] summary
+    /// 4. `0x02` [`PipelineBudget`] stage & overrun report
+    /// 5. `0x03` [`ParamTable`] full snapshot heartbeat / initial sync
+    ///
+    /// Returns `Some(written_len)` ready for zero-alloc transport publish, or `None` when nothing
+    /// is due (or `out_buf` is too small for the next pending frame).
+    #[cfg(feature = "chip-params")]
+    pub fn poll_next_wire_frame<const P: usize>(
+        &mut self,
+        ctx: &DeviceContext,
+        mut params: Option<&mut ParamTable<P>>,
+        out_buf: &mut [u8],
+    ) -> Option<usize> {
+        if let Some(n) = self.try_emit_faults(out_buf) {
+            return Some(n);
+        }
+        if let Some(table) = params.as_deref_mut()
+            && table.has_dirty()
+            && let Ok(Some(n)) = table.take_dirty_patch_frame(out_buf)
+        {
+            return Some(n);
+        }
+        if let Some(n) = self.try_emit_stats(ctx, out_buf) {
+            return Some(n);
+        }
+        if let Some(n) = self.try_emit_budget(out_buf) {
+            return Some(n);
+        }
+        if self.pending_param_snapshot
+            && let Some(table) = params
+            && let Ok(n) = table.encode_snapshot_frame(out_buf)
+        {
+            self.pending_param_snapshot = false;
+            table.clear_dirty();
+            return Some(n);
+        }
+        None
+    }
+
+    fn try_emit_faults(&mut self, out_buf: &mut [u8]) -> Option<usize> {
+        let min_nonempty = FaultLog::<FAULTS>::HEADER_WIRE_LEN + FaultEvent::WIRE_LEN;
+        if !self.faults.is_empty() && out_buf.len() >= min_nonempty {
+            return self.faults.drain_into(out_buf).ok();
+        }
+        None
+    }
+
+    fn try_emit_stats(&mut self, ctx: &DeviceContext, out_buf: &mut [u8]) -> Option<usize> {
+        if self.pending_stats
+            && let Ok(n) = self.device_stats(ctx).encode(out_buf)
+        {
+            self.pending_stats = false;
+            return Some(n);
+        }
+        None
+    }
+
+    fn try_emit_budget(&mut self, out_buf: &mut [u8]) -> Option<usize> {
+        if self.pending_budget
+            && let Ok(n) = self.budget.encode(out_buf)
+        {
+            self.pending_budget = false;
+            return Some(n);
+        }
+        None
+    }
+
+    /// Returns `true` when at least one device telemetry frame (faults, stats, budget, or param
+    /// snapshot) is queued for emission.
+    pub const fn has_pending_frame(&self) -> bool {
+        !self.faults.is_empty()
+            || self.pending_stats
+            || self.pending_budget
+            || self.pending_param_snapshot
+    }
+
+    pub const fn budget(&self) -> &PipelineBudget<STAGES> {
+        &self.budget
+    }
+
+    pub fn budget_mut(&mut self) -> &mut PipelineBudget<STAGES> {
+        &mut self.budget
+    }
+
+    pub const fn fps(&self) -> &FpsMeter {
+        &self.fps
+    }
+
+    pub const fn latency(&self) -> &LatencyHist<DEFAULT_HIST_BUCKETS> {
+        &self.latency
+    }
+
+    pub const fn cpu_load(&self) -> &CpuLoadMeter {
+        &self.cpu_load
+    }
+
+    pub const fn scheduler(&self) -> &TelemetryScheduler {
+        &self.scheduler
+    }
+
+    pub fn scheduler_mut(&mut self) -> &mut TelemetryScheduler {
+        &mut self.scheduler
+    }
+
+    pub const fn faults(&self) -> &FaultLog<FAULTS> {
+        &self.faults
+    }
+
+    pub fn faults_mut(&mut self) -> &mut FaultLog<FAULTS> {
+        &mut self.faults
+    }
+
+    pub const fn drop_count(&self) -> u32 {
+        self.drop_count
+    }
+
+    /// Resets all meters, fault history, drop counter, and scheduler state.
+    pub fn reset(&mut self) {
+        self.budget.reset();
+        self.fps.reset();
+        self.latency.reset();
+        self.cpu_load.reset();
+        self.scheduler.reset();
+        self.faults.reset();
+        self.drop_count = 0;
+        self.pending_stats = false;
+        self.pending_budget = false;
+        self.pending_param_snapshot = self.scheduler.config().emit_params_on_start;
+    }
+}

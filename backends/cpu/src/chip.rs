@@ -1,5 +1,6 @@
 //! What generated firmware runs on. No heap.
 
+mod chip_telemetry;
 mod clock;
 mod epoch_dispatch;
 mod errors;
@@ -21,6 +22,7 @@ use daedalus_abi::{FixedError, StepCx};
 
 #[cfg(feature = "chip-params")]
 pub use crate::scalar_kind::ScalarKind;
+pub use chip_telemetry::{ChipTelemetry, DEFAULT_HIST_BUCKETS, DeviceContext};
 pub use clock::Clock;
 pub use daedalus_runner::{FixedQueue as Queue, Overflow, QueueFull};
 pub use epoch_dispatch::{EpochDispatch, PollEpoch};
