@@ -46,6 +46,8 @@ pub const TAG_POSE_METRICS: u8 = 0x10;
 pub const TAG_CYCLE_PROFILE: u8 = 0x11;
 /// Frame tag for [`super::FlowMetrics`] optical-flow, corner-tracking & blob telemetry (`28` B LE).
 pub const TAG_FLOW_METRICS: u8 = 0x12;
+/// Frame tag for [`super::DisplayMetrics`] display panel, VSYNC, backlight & touch telemetry (`32` B LE).
+pub const TAG_DISPLAY_METRICS: u8 = 0x13;
 
 /// Malformed or truncated input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

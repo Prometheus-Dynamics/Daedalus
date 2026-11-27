@@ -43,6 +43,9 @@ mod chip_cycle_profile;
 #[path = "chip_dashboard.rs"]
 mod chip_dashboard;
 #[cfg(feature = "chip")]
+#[path = "chip_display.rs"]
+mod chip_display;
+#[cfg(feature = "chip")]
 #[path = "chip_epoch_dispatch.rs"]
 mod chip_epoch_dispatch;
 #[cfg(feature = "chip")]

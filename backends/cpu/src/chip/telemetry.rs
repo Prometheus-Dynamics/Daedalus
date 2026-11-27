@@ -7,6 +7,7 @@
 use super::boot::BootMetrics;
 use super::camera::CameraMetrics;
 use super::cycle_profile::CycleProfile;
+use super::display::DisplayMetrics;
 use super::flow::FlowMetrics;
 use super::link::LinkMetrics;
 use super::metrics::BudgetStatus;
@@ -220,12 +221,13 @@ pub(crate) const AUX_STAGE_TIMELINE: u16 = 1 << 8;
 pub(crate) const AUX_POSE: u16 = 1 << 9;
 pub(crate) const AUX_CYCLE_PROFILE: u16 = 1 << 10;
 pub(crate) const AUX_FLOW: u16 = 1 << 11;
+pub(crate) const AUX_DISPLAY: u16 = 1 << 12;
 
 /// Optional auxiliary telemetry snapshots (`0x07` [`SystemMetrics`], `0x08` [`StreamInfo`],
 /// `0x09` [`PowerMetrics`], `0x0A` [`LinkMetrics`], `0x0B` [`SensorMetrics`], `0x0C`
 /// [`BootMetrics`], `0x0D` [`CameraMetrics`], `0x0E` [`VisionMetrics`], `0x0F` [`StageTimeline`],
-/// `0x10` [`PoseMetrics`], `0x11` [`CycleProfile`], `0x12` [`FlowMetrics`]) passed to
-/// [`super::ChipTelemetry::poll_next_device_frame_extras`] and
+/// `0x10` [`PoseMetrics`], `0x11` [`CycleProfile`], `0x12` [`FlowMetrics`], `0x13`
+/// [`DisplayMetrics`]) passed to [`super::ChipTelemetry::poll_next_device_frame_extras`] and
 /// [`super::ChipTelemetry::poll_next_wire_frame_extras`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TelemetryExtras<'a> {
@@ -241,6 +243,7 @@ pub struct TelemetryExtras<'a> {
     pub pose: Option<&'a PoseMetrics>,
     pub cycle_profile: Option<&'a CycleProfile>,
     pub flow: Option<&'a FlowMetrics>,
+    pub display: Option<&'a DisplayMetrics>,
 }
 
 impl<'a> TelemetryExtras<'a> {
@@ -257,6 +260,7 @@ impl<'a> TelemetryExtras<'a> {
         pose: None,
         cycle_profile: None,
         flow: None,
+        display: None,
     };
 
     pub const fn with_system(mut self, system: &'a SystemMetrics) -> Self {
@@ -316,6 +320,11 @@ impl<'a> TelemetryExtras<'a> {
 
     pub const fn with_flow(mut self, flow: &'a FlowMetrics) -> Self {
         self.flow = Some(flow);
+        self
+    }
+
+    pub const fn with_display(mut self, display: &'a DisplayMetrics) -> Self {
+        self.display = Some(display);
         self
     }
 
@@ -402,6 +411,13 @@ impl<'a> TelemetryExtras<'a> {
             && let Ok(n) = f.encode(out_buf)
         {
             *pending_aux &= !AUX_FLOW;
+            return Some(n);
+        }
+        if (*pending_aux & AUX_DISPLAY) != 0
+            && let Some(d) = self.display
+            && let Ok(n) = d.encode(out_buf)
+        {
+            *pending_aux &= !AUX_DISPLAY;
             return Some(n);
         }
         None

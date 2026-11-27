@@ -1,0 +1,292 @@
+//! Extended OpenMetrics / Prometheus exposition families (`0x0F..=0x13`: `StageTimeline`,
+//! `PoseMetrics`, `CycleProfile`, `FlowMetrics`, and `DisplayMetrics`).
+
+use alloc::string::String;
+use core::fmt::Write as _;
+
+use crate::fleet::DeviceRecord;
+use crate::fleet_openmetrics::{
+    write_escaped_label, write_hundredths, write_signed_hundredths, write_signed_tenths,
+    write_tenths,
+};
+
+pub(crate) fn render_ext_families(
+    out: &mut String,
+    devices: &[(&str, &DeviceRecord)],
+    openmetrics: bool,
+) {
+    // 14. StageTimeline families (emitted only when at least one device reports tag 0x0F)
+    if devices
+        .iter()
+        .any(|(_, r)| r.stage_timeline.is_some_and(|t| !t.is_empty()))
+    {
+        out.push_str("# HELP mcu_stage_us Per-stage frame duration in microseconds.\n");
+        out.push_str("# TYPE mcu_stage_us gauge\n");
+        for &(id, rec) in devices {
+            if let Some(tl) = rec.stage_timeline {
+                for i in 0..tl.len() {
+                    out.push_str("mcu_stage_us{device=\"");
+                    write_escaped_label(out, id);
+                    let _ = writeln!(
+                        out,
+                        "\",stage=\"{}\"}} {}",
+                        tl.stage_ids[i].as_str(),
+                        tl.stage_us[i]
+                    );
+                }
+            }
+        }
+        out.push_str("# HELP mcu_stage_total_us Sum of named stage durations in microseconds.\n");
+        out.push_str("# TYPE mcu_stage_total_us gauge\n");
+        for &(id, rec) in devices {
+            if let Some(tl) = rec.stage_timeline
+                && !tl.is_empty()
+            {
+                out.push_str("mcu_stage_total_us{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", tl.total_us());
+            }
+        }
+    }
+
+    // 15. PoseMetrics families (emitted only when at least one device reports tag 0x10)
+    if devices.iter().any(|(_, r)| r.pose_metrics.is_some()) {
+        out.push_str("# HELP mcu_pose_tag_count Visible marker/tag count in current pose.\n");
+        out.push_str("# TYPE mcu_pose_tag_count gauge\n");
+        for &(id, rec) in devices {
+            if let Some(p) = rec.pose_metrics {
+                out.push_str("mcu_pose_tag_count{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\",tag_id=\"{}\"}} {}", p.tag_id, p.tag_count);
+            }
+        }
+        out.push_str("# HELP mcu_pose_translation_mm Camera-frame 6-DOF translation in mm.\n");
+        out.push_str("# TYPE mcu_pose_translation_mm gauge\n");
+        for &(id, rec) in devices {
+            if let Some(p) = rec.pose_metrics {
+                for (axis, v) in [("x", p.tx_mm), ("y", p.ty_mm), ("z", p.tz_mm)] {
+                    out.push_str("mcu_pose_translation_mm{device=\"");
+                    write_escaped_label(out, id);
+                    let _ = writeln!(out, "\",axis=\"{axis}\"}} {v}");
+                }
+            }
+        }
+        out.push_str("# HELP mcu_pose_orientation_deg 6-DOF Euler orientation in degrees.\n");
+        out.push_str("# TYPE mcu_pose_orientation_deg gauge\n");
+        for &(id, rec) in devices {
+            if let Some(p) = rec.pose_metrics {
+                for (axis, v) in [
+                    ("roll", p.roll_cdeg),
+                    ("pitch", p.pitch_cdeg),
+                    ("yaw", p.yaw_cdeg),
+                ] {
+                    out.push_str("mcu_pose_orientation_deg{device=\"");
+                    write_escaped_label(out, id);
+                    let _ = write!(out, "\",axis=\"{axis}\"}} ");
+                    write_signed_hundredths(out, i32::from(v));
+                    out.push('\n');
+                }
+            }
+        }
+        out.push_str("# HELP mcu_pose_reproj_err_px Mean pose reprojection error in pixels.\n");
+        out.push_str("# TYPE mcu_pose_reproj_err_px gauge\n");
+        for &(id, rec) in devices {
+            if let Some(p) = rec.pose_metrics {
+                out.push_str("mcu_pose_reproj_err_px{device=\"");
+                write_escaped_label(out, id);
+                out.push_str("\"} ");
+                write_hundredths(out, u32::from(p.reproj_err_x100));
+                out.push('\n');
+            }
+        }
+        out.push_str("# HELP mcu_pose_solve_us Pose solver execution duration in microseconds.\n");
+        out.push_str("# TYPE mcu_pose_solve_us gauge\n");
+        for &(id, rec) in devices {
+            if let Some(p) = rec.pose_metrics {
+                out.push_str("mcu_pose_solve_us{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", p.solve_us);
+            }
+        }
+    }
+
+    // 16. CycleProfile families (emitted only when at least one device reports tag 0x11)
+    if devices
+        .iter()
+        .any(|(_, r)| r.cycle_profile.is_some_and(|c| !c.is_empty()))
+    {
+        out.push_str("# HELP mcu_cycle_stage_us Sub-stage duration in microseconds.\n");
+        out.push_str("# TYPE mcu_cycle_stage_us gauge\n");
+        for &(id, rec) in devices {
+            if let Some(c) = rec.cycle_profile {
+                for e in c.as_slice() {
+                    out.push_str("mcu_cycle_stage_us{device=\"");
+                    write_escaped_label(out, id);
+                    let _ = writeln!(
+                        out,
+                        "\",stage=\"{}\",core=\"{}\"}} {}",
+                        crate::chip::CycleProfile::stage_name(e.stage_id),
+                        e.core_id,
+                        e.us
+                    );
+                }
+            }
+        }
+        out.push_str("# HELP mcu_cycle_stage_kcycles Sub-stage hardware cycle count in kcycles.\n");
+        out.push_str("# TYPE mcu_cycle_stage_kcycles gauge\n");
+        for &(id, rec) in devices {
+            if let Some(c) = rec.cycle_profile {
+                for e in c.as_slice() {
+                    out.push_str("mcu_cycle_stage_kcycles{device=\"");
+                    write_escaped_label(out, id);
+                    let _ = writeln!(
+                        out,
+                        "\",stage=\"{}\",core=\"{}\"}} {}",
+                        crate::chip::CycleProfile::stage_name(e.stage_id),
+                        e.core_id,
+                        e.cycles_k
+                    );
+                }
+            }
+        }
+        out.push_str("# HELP mcu_cycle_total_us Sum of profiled sub-stage durations in us.\n");
+        out.push_str("# TYPE mcu_cycle_total_us gauge\n");
+        for &(id, rec) in devices {
+            if let Some(c) = rec.cycle_profile
+                && !c.is_empty()
+            {
+                out.push_str("mcu_cycle_total_us{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\",cpu_mhz=\"{}\"}} {}", c.cpu_mhz, c.total_us());
+            }
+        }
+    }
+
+    // 17. FlowMetrics families (emitted only when at least one device reports tag 0x12)
+    if devices.iter().any(|(_, r)| r.flow_metrics.is_some()) {
+        out.push_str("# HELP mcu_flow_features Feature counts (corners/tracks/inliers/blobs).\n");
+        out.push_str("# TYPE mcu_flow_features gauge\n");
+        for &(id, rec) in devices {
+            if let Some(f) = rec.flow_metrics {
+                for (kind, v) in [
+                    ("corners", f.corners_found),
+                    ("tracks_ok", f.tracks_ok),
+                    ("inliers", f.inliers),
+                    ("blobs", f.blobs_found),
+                ] {
+                    out.push_str("mcu_flow_features{device=\"");
+                    write_escaped_label(out, id);
+                    let _ = writeln!(out, "\",kind=\"{kind}\"}} {v}");
+                }
+            }
+        }
+        out.push_str("# HELP mcu_flow_egomotion_px Estimated egomotion shift in pixels.\n");
+        out.push_str("# TYPE mcu_flow_egomotion_px gauge\n");
+        for &(id, rec) in devices {
+            if let Some(f) = rec.flow_metrics {
+                for (axis, tenths) in [("dx", f.ego_dx_tenths_px()), ("dy", f.ego_dy_tenths_px())] {
+                    out.push_str("mcu_flow_egomotion_px{device=\"");
+                    write_escaped_label(out, id);
+                    let _ = write!(out, "\",axis=\"{axis}\"}} ");
+                    write_signed_tenths(out, tenths);
+                    out.push('\n');
+                }
+            }
+        }
+        out.push_str("# HELP mcu_flow_mad_px Flow residual MAD in pixels.\n");
+        out.push_str("# TYPE mcu_flow_mad_px gauge\n");
+        for &(id, rec) in devices {
+            if let Some(f) = rec.flow_metrics {
+                out.push_str("mcu_flow_mad_px{device=\"");
+                write_escaped_label(out, id);
+                out.push_str("\"} ");
+                write_tenths(out, f.mad_tenths_px());
+                out.push('\n');
+            }
+        }
+        out.push_str("# HELP mcu_flow_duration_us Feature detect and track duration in us.\n");
+        out.push_str("# TYPE mcu_flow_duration_us gauge\n");
+        for &(id, rec) in devices {
+            if let Some(f) = rec.flow_metrics {
+                for (stage, us) in [("detect", f.detect_us), ("track", f.track_us)] {
+                    out.push_str("mcu_flow_duration_us{device=\"");
+                    write_escaped_label(out, id);
+                    let _ = writeln!(out, "\",stage=\"{stage}\"}} {us}");
+                }
+            }
+        }
+    }
+
+    // 18. DisplayMetrics families (emitted only when at least one device reports tag 0x13)
+    if devices.iter().any(|(_, r)| r.display_metrics.is_some()) {
+        out.push_str("# HELP mcu_display_refresh_hz Panel refresh rate in Hz.\n");
+        out.push_str("# TYPE mcu_display_refresh_hz gauge\n");
+        for &(id, rec) in devices {
+            if let Some(d) = rec.display_metrics {
+                out.push_str("mcu_display_refresh_hz{device=\"");
+                write_escaped_label(out, id);
+                out.push_str("\"} ");
+                write_tenths(out, u32::from(d.refresh_hz_x10));
+                out.push('\n');
+            }
+        }
+        out.push_str("# HELP mcu_display_backlight_pct Display backlight duty percentage.\n");
+        out.push_str("# TYPE mcu_display_backlight_pct gauge\n");
+        for &(id, rec) in devices {
+            if let Some(d) = rec.display_metrics {
+                out.push_str("mcu_display_backlight_pct{device=\"");
+                write_escaped_label(out, id);
+                out.push_str("\"} ");
+                write_tenths(out, u32::from(d.backlight_permille.min(1_000)));
+                out.push('\n');
+            }
+        }
+        out.push_str("# HELP mcu_display_stage_us Display draw/commit/vsync duration in us.\n");
+        out.push_str("# TYPE mcu_display_stage_us gauge\n");
+        for &(id, rec) in devices {
+            if let Some(d) = rec.display_metrics {
+                for (stage, us) in [
+                    ("draw", d.draw_us),
+                    ("commit", d.commit_us),
+                    ("vsync_wait", d.vsync_wait_us),
+                ] {
+                    out.push_str("mcu_display_stage_us{device=\"");
+                    write_escaped_label(out, id);
+                    let _ = writeln!(out, "\",stage=\"{stage}\"}} {us}");
+                }
+            }
+        }
+        if openmetrics {
+            out.push_str("# HELP mcu_display_underruns Cumulative display underrun events.\n");
+            out.push_str("# TYPE mcu_display_underruns counter\n");
+        } else {
+            out.push_str(
+                "# HELP mcu_display_underruns_total Cumulative display underrun events.\n",
+            );
+            out.push_str("# TYPE mcu_display_underruns_total counter\n");
+        }
+        for &(id, rec) in devices {
+            if let Some(d) = rec.display_metrics {
+                out.push_str("mcu_display_underruns_total{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", d.underruns);
+            }
+        }
+        if openmetrics {
+            out.push_str("# HELP mcu_display_vsync_timeouts Cumulative VSYNC timeout events.\n");
+            out.push_str("# TYPE mcu_display_vsync_timeouts counter\n");
+        } else {
+            out.push_str(
+                "# HELP mcu_display_vsync_timeouts_total Cumulative VSYNC timeout events.\n",
+            );
+            out.push_str("# TYPE mcu_display_vsync_timeouts_total counter\n");
+        }
+        for &(id, rec) in devices {
+            if let Some(d) = rec.display_metrics {
+                out.push_str("mcu_display_vsync_timeouts_total{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", d.vsync_timeouts);
+            }
+        }
+    }
+}

@@ -380,7 +380,8 @@ pub fn summarize(entries: &[FleetLogEntry]) -> Result<FleetLogSummary, FleetLogE
             | ChipWireFrame::StageTimeline(_)
             | ChipWireFrame::PoseMetrics(_)
             | ChipWireFrame::CycleProfile(_)
-            | ChipWireFrame::FlowMetrics(_) => {}
+            | ChipWireFrame::FlowMetrics(_)
+            | ChipWireFrame::DisplayMetrics(_) => {}
         }
     }
 

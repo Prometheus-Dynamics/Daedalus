@@ -4,9 +4,9 @@ use alloc::string::String;
 use core::fmt::Write as _;
 
 use crate::chip::{
-    BootMetrics, CameraMetrics, CycleProfile, DeviceStats, FaultEvent, FlowMetrics, LinkMetrics,
-    PipelineBudgetReport, PoseMetrics, PowerMetrics, Scalar, SensorMetrics, StageMetricsReport,
-    StageStat, StageTimeline, StreamInfo, SystemMetrics, VisionMetrics,
+    BootMetrics, CameraMetrics, CycleProfile, DeviceStats, DisplayMetrics, FaultEvent, FlowMetrics,
+    LinkMetrics, PipelineBudgetReport, PoseMetrics, PowerMetrics, Scalar, SensorMetrics,
+    StageMetricsReport, StageStat, StageTimeline, StreamInfo, SystemMetrics, VisionMetrics,
 };
 use crate::fleet::{DeviceRecord, FleetTelemetry};
 
@@ -122,6 +122,12 @@ fn write_device_json(
         ",\"flow_metrics\":",
         rec.flow_metrics.as_ref(),
         write_flow_metrics_json,
+    );
+    write_opt_obj(
+        out,
+        ",\"display_metrics\":",
+        rec.display_metrics.as_ref(),
+        write_display_metrics_json,
     );
     write_opt_obj(out, ",\"budget\":", rec.budget.as_ref(), write_budget_json);
     write_opt_obj(
@@ -451,6 +457,29 @@ fn write_flow_metrics_json(out: &mut String, f: &FlowMetrics) {
         f.is_blobs_active(),
         f.is_low_texture(),
         f.is_saturated()
+    );
+}
+
+fn write_display_metrics_json(out: &mut String, d: &DisplayMetrics) {
+    let _ = write!(
+        out,
+        "{{\"panel_w\":{},\"panel_h\":{},\"refresh_hz_x10\":{},\"backlight_permille\":{},\"draw_us\":{},\"commit_us\":{},\"vsync_wait_us\":{},\"total_us\":{},\"underruns\":{},\"vsync_timeouts\":{},\"touch_x\":{},\"touch_y\":{},\"flags\":{},\"touch_active\":{},\"triple_buf\":{},\"vsync_locked\":{}}}",
+        d.panel_w,
+        d.panel_h,
+        d.refresh_hz_x10,
+        d.backlight_permille,
+        d.draw_us,
+        d.commit_us,
+        d.vsync_wait_us,
+        d.total_us(),
+        d.underruns,
+        d.vsync_timeouts,
+        d.touch_x,
+        d.touch_y,
+        d.flags,
+        d.is_touch_active(),
+        d.is_triple_buf(),
+        d.is_vsync_locked()
     );
 }
 

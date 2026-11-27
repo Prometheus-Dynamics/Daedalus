@@ -507,6 +507,14 @@ fn write_aux_sections(out: &mut String, rec: &DeviceRecord) {
         write_html_escaped(out, hud.as_str());
         out.push_str("</div>");
     }
+
+    if let Some(d) = rec.display_metrics {
+        let mut hud = StrBuf::<96>::new();
+        let _ = d.format_hud(&mut hud);
+        out.push_str("<div class=\"aux\"><b>DISP</b>");
+        write_html_escaped(out, hud.as_str());
+        out.push_str("</div>");
+    }
 }
 
 fn write_bar_row(out: &mut String, label: &str, permille: u16, class: &str, value: &str) {

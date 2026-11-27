@@ -39,6 +39,8 @@ mod fleet_log_merge;
 #[cfg(all(feature = "std", feature = "chip-params"))]
 mod fleet_openmetrics;
 #[cfg(all(feature = "std", feature = "chip-params"))]
+mod fleet_openmetrics_ext;
+#[cfg(all(feature = "std", feature = "chip-params"))]
 mod fleet_serial;
 #[cfg(all(feature = "std", feature = "chip-params"))]
 mod fleet_serial_parse;

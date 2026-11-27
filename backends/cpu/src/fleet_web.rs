@@ -9,7 +9,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write as _;
 
-use crate::chip::{FlowMetrics, PoseMetrics, StageTimeline, StreamInfo};
+use crate::chip::{DisplayMetrics, FlowMetrics, PoseMetrics, StageTimeline, StreamInfo};
 use crate::fleet::{DeviceRecord, FleetTelemetry};
 use crate::fleet_alerts::{
     AlertSeverity, AlertThresholds, FleetAlertEvaluator, compute_board_count_summary,
@@ -215,6 +215,13 @@ fn write_board_status(
         None => out.push_str("null"),
     }
 
+    // Display panel / VSYNC / touch.
+    out.push_str(",\"display\":");
+    match rec.display_metrics {
+        Some(d) => write_display(out, &d),
+        None => out.push_str("null"),
+    }
+
     out.push('}');
 }
 
@@ -362,6 +369,28 @@ fn write_flow(out: &mut String, f: &FlowMetrics) {
         f.detect_us,
         f.track_us,
         f.flags
+    );
+}
+
+fn write_display(out: &mut String, d: &DisplayMetrics) {
+    let _ = write!(
+        out,
+        "{{\"panel_w\":{},\"panel_h\":{},\"refresh_hz_x10\":{},\"backlight_permille\":{},\"draw_us\":{},\"commit_us\":{},\"vsync_wait_us\":{},\"underruns\":{},\"vsync_timeouts\":{},\"touch_x\":{},\"touch_y\":{},\"flags\":{},\"touch_active\":{},\"triple_buf\":{},\"vsync_locked\":{}}}",
+        d.panel_w,
+        d.panel_h,
+        d.refresh_hz_x10,
+        d.backlight_permille,
+        d.draw_us,
+        d.commit_us,
+        d.vsync_wait_us,
+        d.underruns,
+        d.vsync_timeouts,
+        d.touch_x,
+        d.touch_y,
+        d.flags,
+        d.is_touch_active(),
+        d.is_triple_buf(),
+        d.is_vsync_locked()
     );
 }
 

@@ -68,6 +68,7 @@ pub(crate) fn render_terminal_dashboard(
         write_pose_line(&mut out, rec, use_color);
         write_cycle_profile_line(&mut out, rec, use_color);
         write_flow_line(&mut out, rec, use_color);
+        write_display_line(&mut out, rec, use_color);
     }
     out
 }
@@ -431,6 +432,28 @@ fn write_flow_line(out: &mut String, rec: &DeviceRecord, use_color: bool) {
     out.push_str("  ");
     push_ansi(out, use_color, color);
     out.push_str("FLOW");
+    push_ansi(out, use_color, RESET);
+    out.push_str("  ");
+    out.push_str(hud.as_str());
+    out.push('\n');
+}
+
+fn write_display_line(out: &mut String, rec: &DeviceRecord, use_color: bool) {
+    let Some(d) = rec.display_metrics else {
+        return;
+    };
+    let mut hud = crate::chip::StrBuf::<96>::new();
+    let _ = d.format_hud(&mut hud);
+    let color = if d.underruns > 0 || d.vsync_timeouts > 0 {
+        YELLOW
+    } else if d.is_vsync_locked() {
+        GREEN
+    } else {
+        CYAN
+    };
+    out.push_str("  ");
+    push_ansi(out, use_color, color);
+    out.push_str("DISP");
     push_ansi(out, use_color, RESET);
     out.push_str("  ");
     out.push_str(hud.as_str());
