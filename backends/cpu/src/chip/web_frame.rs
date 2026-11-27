@@ -14,6 +14,7 @@ use super::stats::DeviceStats;
 use super::stereo::StereoMetrics;
 use super::system_metrics::SystemMetrics;
 use super::vision::VisionMetrics;
+use super::vo::VisualOdometryMetrics;
 pub use super::web_frame_metrics::{
     write_openmetrics_no_std, write_openmetrics_with_metrics_no_std,
 };
@@ -271,6 +272,7 @@ pub struct StatusMetrics<'a> {
     pub display: Option<&'a DisplayMetrics>,
     pub stereo: Option<&'a StereoMetrics>,
     pub color_blob: Option<&'a ColorBlobMetrics>,
+    pub vo: Option<&'a VisualOdometryMetrics>,
 }
 
 impl<'a> StatusMetrics<'a> {
@@ -281,6 +283,7 @@ impl<'a> StatusMetrics<'a> {
         display: None,
         stereo: None,
         color_blob: None,
+        vo: None,
     };
 
     pub const fn with_system(mut self, system: &'a SystemMetrics) -> Self {
@@ -312,6 +315,11 @@ impl<'a> StatusMetrics<'a> {
         self.color_blob = Some(color_blob);
         self
     }
+
+    pub const fn with_vo(mut self, vo: &'a VisualOdometryMetrics) -> Self {
+        self.vo = Some(vo);
+        self
+    }
 }
 
 /// Writes a compact single-line RFC 8259 JSON board-status snapshot directly into `out` with zero
@@ -337,6 +345,7 @@ pub fn write_status_json_no_std(
             display,
             stereo: None,
             color_blob: None,
+            vo: None,
         },
     )
 }
@@ -410,6 +419,11 @@ pub fn write_status_json_with_metrics_no_std(
     w.bytes(b",\"color_blob\":")?;
     match metrics.color_blob {
         Some(cb) => super::web_frame_metrics::write_color_blob_json(&mut w, cb)?,
+        None => w.bytes(b"null")?,
+    }
+    w.bytes(b",\"vo\":")?;
+    match metrics.vo {
+        Some(vo) => super::web_frame_metrics::write_vo_json(&mut w, vo)?,
         None => w.bytes(b"null")?,
     }
     w.byte(b'}')?;

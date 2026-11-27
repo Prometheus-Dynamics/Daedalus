@@ -166,6 +166,7 @@ fn encode_frame(frame: &ChipWireFrame, buf: &mut [u8]) -> Option<usize> {
         ChipWireFrame::DisplayMetrics(d) => d.encode(buf).ok(),
         ChipWireFrame::StereoMetrics(s) => s.encode(buf).ok(),
         ChipWireFrame::ColorBlobMetrics(c) => c.encode(buf).ok(),
+        ChipWireFrame::VisualOdometryMetrics(v) => v.encode(buf).ok(),
         _ => None,
     }
 }

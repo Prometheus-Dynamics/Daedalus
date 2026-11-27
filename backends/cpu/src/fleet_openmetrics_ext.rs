@@ -1,6 +1,6 @@
-//! Extended OpenMetrics / Prometheus exposition families (`0x0F..=0x15`: `StageTimeline`,
-//! `PoseMetrics`, `CycleProfile`, `FlowMetrics`, `DisplayMetrics`, `StereoMetrics`, and
-//! `ColorBlobMetrics`).
+//! Extended OpenMetrics / Prometheus exposition families (`0x0F..=0x16`: `StageTimeline`,
+//! `PoseMetrics`, `CycleProfile`, `FlowMetrics`, `DisplayMetrics`, `StereoMetrics`,
+//! `ColorBlobMetrics`, and `VisualOdometryMetrics`).
 
 use alloc::string::String;
 use core::fmt::Write as _;
@@ -385,6 +385,57 @@ pub(crate) fn render_ext_families(
                 out.push_str("mcu_color_blob_largest_area_px{device=\"");
                 write_escaped_label(out, id);
                 let _ = writeln!(out, "\"}} {}", b.largest_area_px);
+            }
+        }
+    }
+
+    // 21. VisualOdometryMetrics families (emitted only when at least one device reports tag 0x16)
+    if devices.iter().any(|(_, r)| r.vo_metrics.is_some()) {
+        out.push_str("# HELP mcu_vo_us Visual-odometry front-end duration in us.\n");
+        out.push_str("# TYPE mcu_vo_us gauge\n");
+        for &(id, rec) in devices {
+            if let Some(v) = rec.vo_metrics {
+                out.push_str("mcu_vo_us{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", v.vo_us);
+            }
+        }
+        out.push_str("# HELP mcu_vo_matches Visual-odometry raw descriptor match count.\n");
+        out.push_str("# TYPE mcu_vo_matches gauge\n");
+        for &(id, rec) in devices {
+            if let Some(v) = rec.vo_metrics {
+                out.push_str("mcu_vo_matches{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", v.matches);
+            }
+        }
+        out.push_str("# HELP mcu_vo_inliers Visual-odometry RANSAC geometric inlier count.\n");
+        out.push_str("# TYPE mcu_vo_inliers gauge\n");
+        for &(id, rec) in devices {
+            if let Some(v) = rec.vo_metrics {
+                out.push_str("mcu_vo_inliers{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", v.inliers);
+            }
+        }
+        out.push_str("# HELP mcu_vo_inlier_ratio_pct Percentage of VO matches surviving RANSAC.\n");
+        out.push_str("# TYPE mcu_vo_inlier_ratio_pct gauge\n");
+        for &(id, rec) in devices {
+            if let Some(v) = rec.vo_metrics {
+                out.push_str("mcu_vo_inlier_ratio_pct{device=\"");
+                write_escaped_label(out, id);
+                out.push_str("\"} ");
+                write_tenths(out, u32::from(v.inlier_permille()));
+                out.push('\n');
+            }
+        }
+        out.push_str("# HELP mcu_vo_yaw_cdeg Estimated frame-to-frame yaw in centidegrees.\n");
+        out.push_str("# TYPE mcu_vo_yaw_cdeg gauge\n");
+        for &(id, rec) in devices {
+            if let Some(v) = rec.vo_metrics {
+                out.push_str("mcu_vo_yaw_cdeg{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", v.yaw_cdeg);
             }
         }
     }

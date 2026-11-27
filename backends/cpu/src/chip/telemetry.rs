@@ -20,6 +20,7 @@ use super::stats::DeviceStats;
 use super::stereo::StereoMetrics;
 use super::system_metrics::{StreamInfo, SystemMetrics};
 use super::vision::VisionMetrics;
+use super::vo::VisualOdometryMetrics;
 
 /// Cadence and trigger configuration for [`TelemetryScheduler`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,12 +227,14 @@ pub(crate) const AUX_FLOW: u16 = 1 << 11;
 pub(crate) const AUX_DISPLAY: u16 = 1 << 12;
 pub(crate) const AUX_STEREO: u16 = 1 << 13;
 pub(crate) const AUX_COLOR_BLOB: u16 = 1 << 14;
+pub(crate) const AUX_VO: u16 = 1 << 15;
 
 /// Optional auxiliary telemetry snapshots (`0x07` [`SystemMetrics`], `0x08` [`StreamInfo`],
 /// `0x09` [`PowerMetrics`], `0x0A` [`LinkMetrics`], `0x0B` [`SensorMetrics`], `0x0C`
 /// [`BootMetrics`], `0x0D` [`CameraMetrics`], `0x0E` [`VisionMetrics`], `0x0F` [`StageTimeline`],
 /// `0x10` [`PoseMetrics`], `0x11` [`CycleProfile`], `0x12` [`FlowMetrics`], `0x13`
-/// [`DisplayMetrics`], `0x14` [`StereoMetrics`], `0x15` [`ColorBlobMetrics`]) passed to
+/// [`DisplayMetrics`], `0x14` [`StereoMetrics`], `0x15` [`ColorBlobMetrics`], `0x16`
+/// [`VisualOdometryMetrics`]) passed to
 /// [`super::ChipTelemetry::poll_next_device_frame_extras`] and
 /// [`super::ChipTelemetry::poll_next_wire_frame_extras`].
 #[derive(Clone, Copy, Debug, Default)]
@@ -251,6 +254,7 @@ pub struct TelemetryExtras<'a> {
     pub display: Option<&'a DisplayMetrics>,
     pub stereo: Option<&'a StereoMetrics>,
     pub color_blob: Option<&'a ColorBlobMetrics>,
+    pub vo: Option<&'a VisualOdometryMetrics>,
 }
 
 impl<'a> TelemetryExtras<'a> {
@@ -270,6 +274,7 @@ impl<'a> TelemetryExtras<'a> {
         display: None,
         stereo: None,
         color_blob: None,
+        vo: None,
     };
 
     pub const fn with_system(mut self, system: &'a SystemMetrics) -> Self {
@@ -344,6 +349,11 @@ impl<'a> TelemetryExtras<'a> {
 
     pub const fn with_color_blob(mut self, color_blob: &'a ColorBlobMetrics) -> Self {
         self.color_blob = Some(color_blob);
+        self
+    }
+
+    pub const fn with_vo(mut self, vo: &'a VisualOdometryMetrics) -> Self {
+        self.vo = Some(vo);
         self
     }
 
@@ -451,6 +461,13 @@ impl<'a> TelemetryExtras<'a> {
             && let Ok(n) = c.encode(out_buf)
         {
             *pending_aux &= !AUX_COLOR_BLOB;
+            return Some(n);
+        }
+        if (*pending_aux & AUX_VO) != 0
+            && let Some(v) = self.vo
+            && let Ok(n) = v.encode(out_buf)
+        {
+            *pending_aux &= !AUX_VO;
             return Some(n);
         }
         None

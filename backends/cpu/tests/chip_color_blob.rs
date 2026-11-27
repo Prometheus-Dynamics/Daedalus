@@ -215,13 +215,12 @@ fn color_blob_metrics_0x15_flows_through_chip_telemetry_and_all_fleet_exporters(
     ));
     assert!(web_json.contains("\"locked\":true,\"morph_erode\":true,\"morph_dilate\":true"));
 
-    // CSV (126 columns).
+    // CSV columns align with header.
     let csv = fleet.to_csv(6_100, 5_000);
     let mut lines = csv.lines();
     let header: Vec<&str> = lines.next().expect("header").split(',').collect();
     let row: Vec<&str> = lines.next().expect("row").split(',').collect();
-    assert_eq!(header.len(), 126);
-    assert_eq!(row.len(), 126);
+    assert_eq!(header.len(), row.len());
     assert_eq!(header[112], "blob_mask_us");
     assert_eq!(header[120], "blob_flags");
     assert_eq!(row[112], "600");

@@ -5,7 +5,7 @@ use super::chip_telemetry::ChipTelemetry;
 use super::telemetry::{
     AUX_BOOT, AUX_CAMERA, AUX_COLOR_BLOB, AUX_CYCLE_PROFILE, AUX_DISPLAY, AUX_FLOW, AUX_LINK,
     AUX_POSE, AUX_POWER, AUX_SENSOR, AUX_STAGE_TIMELINE, AUX_STEREO, AUX_STREAM, AUX_SYS,
-    AUX_VISION,
+    AUX_VISION, AUX_VO,
 };
 
 impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
@@ -169,6 +169,16 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         self.set_emit_aux(AUX_COLOR_BLOB, enable);
     }
 
+    /// Opts into tag `0x16` [`super::VisualOdometryMetrics`] scheduling.
+    pub const fn with_vo_metrics(mut self) -> Self {
+        self.emit_aux |= AUX_VO;
+        self
+    }
+    #[inline]
+    pub fn set_emit_vo_metrics(&mut self, enable: bool) {
+        self.set_emit_aux(AUX_VO, enable);
+    }
+
     /// Queues an immediate `0x07` `SystemMetrics` frame on the next `_with_sys` / `_full` poll.
     #[inline]
     pub fn request_system_metrics(&mut self) {
@@ -257,5 +267,11 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
     #[inline]
     pub fn request_color_blob_metrics(&mut self) {
         self.pending_aux |= AUX_COLOR_BLOB;
+    }
+
+    /// Queues an immediate `0x16` `VisualOdometryMetrics` frame on the next `_extras` poll.
+    #[inline]
+    pub fn request_vo_metrics(&mut self) {
+        self.pending_aux |= AUX_VO;
     }
 }

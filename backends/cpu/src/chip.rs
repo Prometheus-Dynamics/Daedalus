@@ -43,6 +43,7 @@ mod telemetry;
 mod throughput;
 mod triple_slot;
 mod vision;
+mod vo;
 pub mod web_frame;
 mod web_frame_metrics;
 pub mod wire;
@@ -116,6 +117,7 @@ pub use telemetry::{TelemetryConfig, TelemetryDue, TelemetryScheduler};
 pub use throughput::{ThroughputMeter, format_rate_bps, rate_per_sec_from_us};
 pub use triple_slot::{TripleReader, TripleSlot, TripleWriter};
 pub use vision::VisionMetrics;
+pub use vo::VisualOdometryMetrics;
 
 /// Pushes to edge `edge`.
 #[inline]

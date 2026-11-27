@@ -10,13 +10,14 @@ use crate::chip::wire::{
     TAG_DEVICE_STATS, TAG_DISPLAY_METRICS, TAG_FAULT_LOG, TAG_FLOW_METRICS, TAG_LINK_METRICS,
     TAG_PARAM_PATCH, TAG_PARAM_SNAPSHOT, TAG_PIPELINE_BUDGET, TAG_POSE_METRICS, TAG_POWER_METRICS,
     TAG_SENSOR_METRICS, TAG_STAGE_METRICS, TAG_STAGE_TIMELINE, TAG_STEREO_METRICS, TAG_STREAM_INFO,
-    TAG_SYSTEM_METRICS, TAG_VISION_METRICS, WIRE_VERSION,
+    TAG_SYSTEM_METRICS, TAG_VISION_METRICS, TAG_VO_METRICS, WIRE_VERSION,
 };
 use crate::chip::{
     BootMetrics, CameraMetrics, ColorBlobMetrics, CycleProfile, DeviceStats, DisplayMetrics,
     FlowMetrics, LinkMetrics, PARAM_ENTRY_MAX_LEN, PARAM_FRAME_HEADER_LEN, ParamError,
     ParamFrameKind, ParamSpec, ParamUpdate, PoseMetrics, PowerMetrics, Scalar, SensorMetrics,
-    StageTimeline, StereoMetrics, StreamInfo, SystemMetrics, VisionMetrics, encode_param_frame,
+    StageTimeline, StereoMetrics, StreamInfo, SystemMetrics, VisionMetrics, VisualOdometryMetrics,
+    encode_param_frame,
 };
 pub use crate::chip::{
     FaultLogReport, PipelineBudgetReport, StageMetricsReport, decode_fault_log,
@@ -247,9 +248,11 @@ pub enum ChipWireFrame {
     StereoMetrics(StereoMetrics),
     /// Tag `0x15`: color-target segmentation, morph & blob telemetry (`28` B LE).
     ColorBlobMetrics(ColorBlobMetrics),
+    /// Tag `0x16`: 2D similarity visual-odometry telemetry (`20` B LE).
+    VisualOdometryMetrics(VisualOdometryMetrics),
 }
 
-/// Any versioned chip binary wire frame (`0x01..=0x15`), with parameter ids resolved to names.
+/// Any versioned chip binary wire frame (`0x01..=0x16`), with parameter ids resolved to names.
 #[derive(Clone, Debug, PartialEq)]
 pub enum NamedChipWireFrame<'a> {
     /// Tag `0x01`: per-stage integer microsecond timing report.
@@ -294,9 +297,11 @@ pub enum NamedChipWireFrame<'a> {
     StereoMetrics(StereoMetrics),
     /// Tag `0x15`: color-target segmentation, morph & blob telemetry (`28` B LE).
     ColorBlobMetrics(ColorBlobMetrics),
+    /// Tag `0x16`: 2D similarity visual-odometry telemetry (`20` B LE).
+    VisualOdometryMetrics(VisualOdometryMetrics),
 }
 
-/// Dispatches any versioned chip binary wire frame (`0x01..=0x15`) by its leading tag byte.
+/// Dispatches any versioned chip binary wire frame (`0x01..=0x16`) by its leading tag byte.
 pub fn decode_chip_frame(frame: &[u8]) -> Result<ChipWireFrame, ParamError> {
     match frame.first().copied() {
         Some(TAG_STAGE_METRICS) => Ok(ChipWireFrame::StageMetrics(decode_stage_metrics(frame)?)),
@@ -332,11 +337,14 @@ pub fn decode_chip_frame(frame: &[u8]) -> Result<ChipWireFrame, ParamError> {
         Some(TAG_COLOR_BLOB_METRICS) => Ok(ChipWireFrame::ColorBlobMetrics(
             ColorBlobMetrics::decode(frame)?,
         )),
+        Some(TAG_VO_METRICS) => Ok(ChipWireFrame::VisualOdometryMetrics(
+            VisualOdometryMetrics::decode(frame)?,
+        )),
         _ => Err(ParamError::Malformed),
     }
 }
 
-/// Dispatches any versioned chip binary wire frame (`0x01..=0x15`), resolving parameter ids against
+/// Dispatches any versioned chip binary wire frame (`0x01..=0x16`), resolving parameter ids against
 /// `names`.
 pub fn decode_chip_frame_named<'a>(
     names: &'a [&str],
@@ -393,6 +401,9 @@ pub fn decode_chip_frame_named<'a>(
         )?)),
         Some(TAG_COLOR_BLOB_METRICS) => Ok(NamedChipWireFrame::ColorBlobMetrics(
             ColorBlobMetrics::decode(frame)?,
+        )),
+        Some(TAG_VO_METRICS) => Ok(NamedChipWireFrame::VisualOdometryMetrics(
+            VisualOdometryMetrics::decode(frame)?,
         )),
         _ => Err(ParamError::Malformed),
     }

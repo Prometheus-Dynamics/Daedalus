@@ -7,7 +7,7 @@ use crate::chip::{
     BootMetrics, CameraMetrics, ColorBlobMetrics, CycleProfile, DeviceStats, DisplayMetrics,
     FaultEvent, FlowMetrics, LinkMetrics, PipelineBudgetReport, PoseMetrics, PowerMetrics, Scalar,
     SensorMetrics, StageMetricsReport, StageStat, StageTimeline, StereoMetrics, StreamInfo,
-    SystemMetrics, VisionMetrics,
+    SystemMetrics, VisionMetrics, VisualOdometryMetrics,
 };
 use crate::fleet::{DeviceRecord, FleetTelemetry};
 
@@ -141,6 +141,12 @@ fn write_device_json(
         ",\"color_blob_metrics\":",
         rec.color_blob_metrics.as_ref(),
         write_color_blob_metrics_json,
+    );
+    write_opt_obj(
+        out,
+        ",\"vo_metrics\":",
+        rec.vo_metrics.as_ref(),
+        write_vo_metrics_json,
     );
     write_opt_obj(out, ",\"budget\":", rec.budget.as_ref(), write_budget_json);
     write_opt_obj(
@@ -536,6 +542,27 @@ fn write_color_blob_metrics_json(out: &mut String, c: &ColorBlobMetrics) {
         c.is_morph_dilate(),
         c.is_saturated(),
         c.is_roi_active()
+    );
+}
+
+fn write_vo_metrics_json(out: &mut String, v: &VisualOdometryMetrics) {
+    let _ = write!(
+        out,
+        "{{\"vo_us\":{},\"matches\":{},\"inliers\":{},\"inlier_permille\":{},\"dx_q4\":{},\"dy_q4\":{},\"yaw_cdeg\":{},\"scale_q12\":{},\"flags\":{},\"valid\":{},\"keyframe\":{},\"low_texture\":{},\"degenerate\":{},\"track_lost\":{}}}",
+        v.vo_us,
+        v.matches,
+        v.inliers,
+        v.inlier_permille(),
+        v.dx_q4,
+        v.dy_q4,
+        v.yaw_cdeg,
+        v.scale_q12,
+        v.flags,
+        v.is_valid(),
+        v.is_keyframe(),
+        v.is_low_texture(),
+        v.is_degenerate(),
+        v.is_track_lost()
     );
 }
 

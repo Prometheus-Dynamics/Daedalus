@@ -11,7 +11,7 @@ use crate::chip::{
     BootMetrics, CameraMetrics, ColorBlobMetrics, CycleProfile, DeviceStats, DisplayMetrics,
     FaultEvent, FlowMetrics, LinkMetrics, ParamError, PipelineBudgetReport, PoseMetrics,
     PowerMetrics, Scalar, SensorMetrics, StageMetricsReport, StageTimeline, StereoMetrics, StrBuf,
-    StreamInfo, SystemMetrics, VisionMetrics, ratio_to_permille,
+    StreamInfo, SystemMetrics, VisionMetrics, VisualOdometryMetrics, ratio_to_permille,
 };
 use crate::fleet_alerts::AlertThresholds;
 pub use crate::fleet_alerts::BoardCountSummary;
@@ -53,6 +53,7 @@ pub struct DeviceRecord {
     pub display_metrics: Option<DisplayMetrics>,
     pub stereo_metrics: Option<StereoMetrics>,
     pub color_blob_metrics: Option<ColorBlobMetrics>,
+    pub vo_metrics: Option<VisualOdometryMetrics>,
     pub budget: Option<PipelineBudgetReport>,
     pub stage_metrics: Option<StageMetricsReport>,
     pub params: BTreeMap<u16, Scalar>,
@@ -84,6 +85,7 @@ impl DeviceRecord {
             display_metrics: None,
             stereo_metrics: None,
             color_blob_metrics: None,
+            vo_metrics: None,
             budget: None,
             stage_metrics: None,
             params: BTreeMap::new(),
@@ -188,6 +190,7 @@ impl FleetTelemetry {
             ChipWireFrame::DisplayMetrics(disp) => rec.display_metrics = Some(disp),
             ChipWireFrame::StereoMetrics(st) => rec.stereo_metrics = Some(st),
             ChipWireFrame::ColorBlobMetrics(cb) => rec.color_blob_metrics = Some(cb),
+            ChipWireFrame::VisualOdometryMetrics(vo) => rec.vo_metrics = Some(vo),
             ChipWireFrame::ParamSnapshot(entries) => {
                 rec.params.clear();
                 for u in entries {
@@ -235,8 +238,8 @@ impl FleetTelemetry {
             .collect()
     }
 
-    fn table_rows(&self, now_ms: u64, stale_after_ms: u64) -> Vec<[String; 31]> {
-        let mut rows: Vec<[String; 31]> = Vec::with_capacity(self.devices.len());
+    fn table_rows(&self, now_ms: u64, stale_after_ms: u64) -> Vec<[String; 32]> {
+        let mut rows: Vec<[String; 32]> = Vec::with_capacity(self.devices.len());
         for (id, rec) in &self.devices {
             let status = if rec.is_stale(now_ms, stale_after_ms) {
                 "STALE"
@@ -388,6 +391,14 @@ impl FleetTelemetry {
                 }
                 None => "-".to_string(),
             };
+            let vo = match rec.vo_metrics {
+                Some(v) => {
+                    let mut hud = StrBuf::<96>::new();
+                    let _ = v.format_hud(&mut hud);
+                    hud.as_str().to_string()
+                }
+                None => "-".to_string(),
+            };
             let temp_c = match rec
                 .system_metrics
                 .and_then(|s| s.chip_temp_c_x10())
@@ -429,6 +440,7 @@ impl FleetTelemetry {
                 disp,
                 stereo,
                 blob,
+                vo,
                 temp_c,
                 heap_k,
                 overruns,
@@ -653,13 +665,14 @@ fn fmt_ms_tenths(us: u32) -> String {
     fmt_tenths(us.saturating_add(50) / 100)
 }
 
-const TABLE_HEADERS: [&str; 31] = [
+const TABLE_HEADERS: [&str; 32] = [
     "DEVICE", "STATUS", "STREAM", "FPS", "AVGms", "P50ms", "P90ms", "P99ms", "MAXms", "CPU%",
     "SRAM_K", "PSRAM_K", "PWR_mW", "LINK_KB", "SENS", "BOOT", "CAM", "VIS", "STG", "POSE", "CYC",
-    "FLOW", "DISP", "STEREO", "BLOB", "TEMP_C", "HEAP_K", "OVERRUNS", "FAULTS", "PARAMS", "AGE_ms",
+    "FLOW", "DISP", "STEREO", "BLOB", "VO", "TEMP_C", "HEAP_K", "OVERRUNS", "FAULTS", "PARAMS",
+    "AGE_ms",
 ];
 
-fn write_row(out: &mut String, cells: &[&str; 31], widths: &[usize; 31]) {
+fn write_row(out: &mut String, cells: &[&str; 32], widths: &[usize; 32]) {
     for (idx, (&cell, &width)) in cells.iter().zip(widths.iter()).enumerate() {
         if idx > 0 {
             out.push_str("  ");

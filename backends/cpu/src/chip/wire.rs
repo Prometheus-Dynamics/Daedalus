@@ -52,6 +52,8 @@ pub const TAG_DISPLAY_METRICS: u8 = 0x13;
 pub const TAG_STEREO_METRICS: u8 = 0x14;
 /// Frame tag for [`super::ColorBlobMetrics`] color-target mask, morph & blob telemetry (`28` B LE).
 pub const TAG_COLOR_BLOB_METRICS: u8 = 0x15;
+/// Frame tag for [`super::VisualOdometryMetrics`] 2D similarity VO telemetry (`20` B LE).
+pub const TAG_VO_METRICS: u8 = 0x16;
 
 /// Malformed or truncated input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

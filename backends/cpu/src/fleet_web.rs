@@ -11,7 +11,7 @@ use core::fmt::Write as _;
 
 use crate::chip::{
     ColorBlobMetrics, DisplayMetrics, FlowMetrics, PoseMetrics, StageTimeline, StereoMetrics,
-    StreamInfo,
+    StreamInfo, VisualOdometryMetrics,
 };
 use crate::fleet::{DeviceRecord, FleetTelemetry};
 use crate::fleet_alerts::{
@@ -420,6 +420,13 @@ fn write_board_status(
         None => out.push_str("null"),
     }
 
+    // 2D similarity visual odometry.
+    out.push_str(",\"vo\":");
+    match rec.vo_metrics {
+        Some(v) => write_vo(out, &v),
+        None => out.push_str("null"),
+    }
+
     // Bounded history ring (last TELEMETRY_HISTORY_CAP samples: FPS, AVG, P99; strictly no min).
     out.push_str(",\"history\":");
     write_history(out, rec);
@@ -636,6 +643,27 @@ fn write_color_blob(out: &mut String, c: &ColorBlobMetrics) {
         c.is_morph_dilate(),
         c.is_saturated(),
         c.is_roi_active()
+    );
+}
+
+fn write_vo(out: &mut String, v: &VisualOdometryMetrics) {
+    let _ = write!(
+        out,
+        "{{\"vo_us\":{},\"matches\":{},\"inliers\":{},\"inlier_permille\":{},\"dx_q4\":{},\"dy_q4\":{},\"yaw_cdeg\":{},\"scale_q12\":{},\"flags\":{},\"valid\":{},\"keyframe\":{},\"low_texture\":{},\"degenerate\":{},\"track_lost\":{}}}",
+        v.vo_us,
+        v.matches,
+        v.inliers,
+        v.inlier_permille(),
+        v.dx_q4,
+        v.dy_q4,
+        v.yaw_cdeg,
+        v.scale_q12,
+        v.flags,
+        v.is_valid(),
+        v.is_keyframe(),
+        v.is_low_texture(),
+        v.is_degenerate(),
+        v.is_track_lost()
     );
 }
 

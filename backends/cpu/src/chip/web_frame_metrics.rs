@@ -8,6 +8,7 @@ use super::stats::DeviceStats;
 use super::stereo::StereoMetrics;
 use super::system_metrics::SystemMetrics;
 use super::vision::VisionMetrics;
+use super::vo::VisualOdometryMetrics;
 use super::web_frame::{ByteWriter, StatusMetrics, WebFrameError};
 
 /// Writes zero-alloc, zero-`core::fmt`, zero-float OpenMetrics 1.0 text exposition directly from
@@ -31,6 +32,7 @@ pub fn write_openmetrics_no_std(
             display,
             stereo: None,
             color_blob: None,
+            vo: None,
         },
     )
 }
@@ -170,6 +172,20 @@ pub fn write_openmetrics_with_metrics_no_std(
         w.u32(u32::from(cb.blob_count))?;
         w.bytes(b"\n# TYPE mcu_color_blob_largest_area_px gauge\nmcu_color_blob_largest_area_px ")?;
         w.u32(cb.largest_area_px)?;
+        w.byte(b'\n')?;
+    }
+
+    if let Some(vo) = metrics.vo {
+        w.bytes(b"# TYPE mcu_vo_us gauge\nmcu_vo_us ")?;
+        w.u32(vo.vo_us)?;
+        w.bytes(b"\n# TYPE mcu_vo_matches gauge\nmcu_vo_matches ")?;
+        w.u32(u32::from(vo.matches))?;
+        w.bytes(b"\n# TYPE mcu_vo_inliers gauge\nmcu_vo_inliers ")?;
+        w.u32(u32::from(vo.inliers))?;
+        w.bytes(b"\n# TYPE mcu_vo_inlier_ratio_pct gauge\nmcu_vo_inlier_ratio_pct ")?;
+        w.tenths_u32(u32::from(vo.inlier_permille()))?;
+        w.bytes(b"\n# TYPE mcu_vo_yaw_cdeg gauge\nmcu_vo_yaw_cdeg ")?;
+        w.i32(i32::from(vo.yaw_cdeg))?;
         w.byte(b'\n')?;
     }
 
@@ -339,5 +355,28 @@ pub(super) fn write_color_blob_json(
     w.u32(u32::from(c.gate_id))?;
     w.bytes(b",\"flags\":")?;
     w.u32(u32::from(c.flags))?;
+    w.byte(b'}')
+}
+
+pub(super) fn write_vo_json(
+    w: &mut ByteWriter<'_>,
+    v: &VisualOdometryMetrics,
+) -> Result<(), WebFrameError> {
+    w.bytes(b"{\"vo_us\":")?;
+    w.u32(v.vo_us)?;
+    w.bytes(b",\"matches\":")?;
+    w.u32(u32::from(v.matches))?;
+    w.bytes(b",\"inliers\":")?;
+    w.u32(u32::from(v.inliers))?;
+    w.bytes(b",\"dx_q4\":")?;
+    w.i32(i32::from(v.dx_q4))?;
+    w.bytes(b",\"dy_q4\":")?;
+    w.i32(i32::from(v.dy_q4))?;
+    w.bytes(b",\"yaw_cdeg\":")?;
+    w.i32(i32::from(v.yaw_cdeg))?;
+    w.bytes(b",\"scale_q12\":")?;
+    w.u32(u32::from(v.scale_q12))?;
+    w.bytes(b",\"flags\":")?;
+    w.u32(u32::from(v.flags))?;
     w.byte(b'}')
 }
