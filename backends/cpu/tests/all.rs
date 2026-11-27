@@ -24,6 +24,9 @@ mod chip_scalar;
 #[cfg(feature = "chip")]
 #[path = "chip_slot_ring.rs"]
 mod chip_slot_ring;
+#[cfg(feature = "chip")]
+#[path = "chip_triple_slot.rs"]
+mod chip_triple_slot;
 #[cfg(feature = "chip-params")]
 #[path = "chip_wire.rs"]
 mod chip_wire;
