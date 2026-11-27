@@ -10,7 +10,8 @@ use daedalus_abi::counting::counted;
 use daedalus_cpu::chip::wire::{TAG_PIPELINE_BUDGET, TAG_STAGE_METRICS, WIRE_VERSION, WireError};
 use daedalus_cpu::chip::{
     BudgetStatus, PipelineBudget, PipelineRunner, StageClock, StageMetrics, StageStat,
-    decode_pipeline_budget, decode_stage_metrics,
+    TelemetryConfig, TelemetryDue, TelemetryScheduler, decode_pipeline_budget,
+    decode_stage_metrics,
 };
 
 #[test]
@@ -262,4 +263,114 @@ fn pipeline_runner_and_frame_timer_handle_u32_wraparound_with_zero_alloc() {
         runner.budget().metrics().bottleneck().map(|(i, _)| i),
         Some(2)
     );
+}
+
+#[test]
+fn telemetry_scheduler_throttles_budget_and_dirty_tracks_params_with_zero_alloc() {
+    assert!(size_of::<TelemetryScheduler>() <= 24);
+
+    // Budget every 4 frames or immediately on overrun; params on start, on dirty, or every 6 frames.
+    const INITIAL: TelemetryScheduler = TelemetryScheduler::with_cadence(4, 6);
+    let mut sched = INITIAL;
+    assert!(sched.is_params_dirty());
+
+    let ok_frame = BudgetStatus {
+        frame_us: 20_000,
+        target_us: 33_333,
+        overrun_us: 0,
+    };
+    let slow_frame = BudgetStatus {
+        frame_us: 40_000,
+        target_us: 33_333,
+        overrun_us: 6_667,
+    };
+
+    let ((), allocated) = counted(|| {
+        // Frame 1: initial param snapshot due, budget not yet due.
+        let d1 = sched.on_frame(ok_frame);
+        assert_eq!(
+            d1,
+            TelemetryDue {
+                budget: false,
+                params: true,
+            }
+        );
+        assert!(d1.any());
+        assert!(!sched.is_params_dirty());
+
+        // Frame 2: neither due.
+        let d2 = sched.on_frame(ok_frame);
+        assert_eq!(d2, TelemetryDue::NONE);
+        assert!(!d2.any());
+
+        // Frame 3: overrun immediately triggers budget and resets budget cadence counter.
+        let d3 = sched.on_frame(slow_frame);
+        assert_eq!(
+            d3,
+            TelemetryDue {
+                budget: true,
+                params: false,
+            }
+        );
+
+        // Frame 4: param change marks dirty -> emitted immediately on frame 4.
+        sched.mark_params_dirty();
+        let d4 = sched.on_frame(ok_frame);
+        assert_eq!(
+            d4,
+            TelemetryDue {
+                budget: false,
+                params: true,
+            }
+        );
+
+        // If TX was full on frame 4, retry re-queues params for frame 5.
+        sched.retry(d4);
+        assert_eq!(
+            sched.on_frame(ok_frame),
+            TelemetryDue {
+                budget: false,
+                params: true,
+            }
+        );
+
+        // Frames 6, 7: budget hits periodic cadence on frame 7 (4 frames after frame 3).
+        assert_eq!(sched.on_frame(ok_frame), TelemetryDue::NONE);
+        assert_eq!(
+            sched.on_frame(ok_frame),
+            TelemetryDue {
+                budget: true,
+                params: false,
+            }
+        );
+
+        // Frames 8..=11: heartbeat triggers params on frame 11 (6 frames after frame 5).
+        for _ in 0..3 {
+            let d = sched.on_frame(ok_frame);
+            assert!(!d.params);
+        }
+        let d11 = sched.on_frame(ok_frame);
+        assert!(d11.budget && d11.params);
+
+        // Dirty-only config (heartbeat = 0, no overrun trigger, no start snapshot).
+        sched.set_config(TelemetryConfig {
+            budget_every_frames: 0,
+            emit_budget_on_overrun: false,
+            param_heartbeat_frames: 0,
+            emit_params_on_start: false,
+        });
+        sched.reset();
+        for _ in 0..10 {
+            assert_eq!(sched.on_frame(slow_frame), TelemetryDue::NONE);
+        }
+        sched.mark_budget_dirty();
+        assert_eq!(
+            sched.on_frame(ok_frame),
+            TelemetryDue {
+                budget: true,
+                params: false,
+            }
+        );
+    });
+    assert_eq!(allocated, 0);
 }
