@@ -232,13 +232,12 @@ fn safety_watchdog_0x19_flows_through_chip_telemetry_and_all_fleet_exporters() {
         "\"safety\":{\"watchdog_state\":4,\"state\":\"RECOVER\",\"nearest_sector_idx\":2,\"flags\":19,\"nearest_obstacle_mm\":520,\"clear_streak\":7,\"pose_age_us\":3100,\"radar_age_us\":5400,\"estop_count\":2"
     ));
 
-    // CSV (164 columns).
+    // CSV columns.
     let csv = fleet.to_csv(9_100, 5_000);
     let mut lines = csv.lines();
     let header: Vec<&str> = lines.next().expect("header").split(',').collect();
     let row: Vec<&str> = lines.next().expect("row").split(',').collect();
-    assert_eq!(header.len(), 164);
-    assert_eq!(row.len(), 164);
+    assert_eq!(header.len(), row.len());
     assert_eq!(header[151], "safe_state");
     assert_eq!(header[158], "safe_estop_count");
     assert_eq!(row[151], "4");

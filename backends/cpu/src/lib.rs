@@ -35,6 +35,8 @@ mod fleet_html;
 #[cfg(all(feature = "std", feature = "chip-params"))]
 mod fleet_json;
 #[cfg(all(feature = "std", feature = "chip-params"))]
+mod fleet_json_ext;
+#[cfg(all(feature = "std", feature = "chip-params"))]
 mod fleet_log;
 #[cfg(all(feature = "std", feature = "chip-params"))]
 mod fleet_log_merge;

@@ -16,6 +16,7 @@ use super::metrics::BudgetStatus;
 use super::multi_tag_pose::MultiTagPoseMetrics;
 use super::pose::PoseMetrics;
 use super::power::PowerMetrics;
+use super::power_budget::PowerBudgetMetrics;
 use super::safety::SafetyWatchdogMetrics;
 use super::sensor::SensorMetrics;
 use super::stage_timeline::StageTimeline;
@@ -234,6 +235,7 @@ pub(crate) const AUX_VO: u32 = 1 << 15;
 pub(crate) const AUX_CAMERA_3A: u32 = 1 << 16;
 pub(crate) const AUX_MULTI_TAG_POSE: u32 = 1 << 17;
 pub(crate) const AUX_SAFETY: u32 = 1 << 18;
+pub(crate) const AUX_POWER_BUDGET: u32 = 1 << 19;
 
 /// Optional auxiliary telemetry snapshots (`0x07` [`SystemMetrics`], `0x08` [`StreamInfo`],
 /// `0x09` [`PowerMetrics`], `0x0A` [`LinkMetrics`], `0x0B` [`SensorMetrics`], `0x0C`
@@ -241,7 +243,7 @@ pub(crate) const AUX_SAFETY: u32 = 1 << 18;
 /// `0x10` [`PoseMetrics`], `0x11` [`CycleProfile`], `0x12` [`FlowMetrics`], `0x13`
 /// [`DisplayMetrics`], `0x14` [`StereoMetrics`], `0x15` [`ColorBlobMetrics`], `0x16`
 /// [`VisualOdometryMetrics`], `0x17` [`Camera3aMetrics`], `0x18` [`MultiTagPoseMetrics`], `0x19`
-/// [`SafetyWatchdogMetrics`]) passed to
+/// [`SafetyWatchdogMetrics`], `0x1A` [`PowerBudgetMetrics`]) passed to
 /// [`super::ChipTelemetry::poll_next_device_frame_extras`] and
 /// [`super::ChipTelemetry::poll_next_wire_frame_extras`].
 #[derive(Clone, Copy, Debug, Default)]
@@ -265,6 +267,7 @@ pub struct TelemetryExtras<'a> {
     pub camera_3a: Option<&'a Camera3aMetrics>,
     pub multi_tag_pose: Option<&'a MultiTagPoseMetrics>,
     pub safety: Option<&'a SafetyWatchdogMetrics>,
+    pub power_budget: Option<&'a PowerBudgetMetrics>,
 }
 
 impl<'a> TelemetryExtras<'a> {
@@ -288,6 +291,7 @@ impl<'a> TelemetryExtras<'a> {
         camera_3a: None,
         multi_tag_pose: None,
         safety: None,
+        power_budget: None,
     };
 
     pub const fn with_system(mut self, system: &'a SystemMetrics) -> Self {
@@ -382,6 +386,11 @@ impl<'a> TelemetryExtras<'a> {
 
     pub const fn with_safety(mut self, safety: &'a SafetyWatchdogMetrics) -> Self {
         self.safety = Some(safety);
+        self
+    }
+
+    pub const fn with_power_budget(mut self, power_budget: &'a PowerBudgetMetrics) -> Self {
+        self.power_budget = Some(power_budget);
         self
     }
 
@@ -517,6 +526,13 @@ impl<'a> TelemetryExtras<'a> {
             && let Ok(n) = s.encode(out_buf)
         {
             *pending_aux &= !AUX_SAFETY;
+            return Some(n);
+        }
+        if (*pending_aux & AUX_POWER_BUDGET) != 0
+            && let Some(p) = self.power_budget
+            && let Ok(n) = p.encode(out_buf)
+        {
+            *pending_aux &= !AUX_POWER_BUDGET;
             return Some(n);
         }
         None

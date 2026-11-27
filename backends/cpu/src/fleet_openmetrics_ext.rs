@@ -620,4 +620,71 @@ pub(crate) fn render_ext_families(
             }
         }
     }
+
+    // 25. PowerBudgetMetrics families (emitted only when at least one device reports tag 0x1A)
+    if devices
+        .iter()
+        .any(|(_, r)| r.power_budget_metrics.is_some())
+    {
+        out.push_str("# HELP mcu_power_budget_pack_mv Pack bus voltage in millivolts.\n");
+        out.push_str("# TYPE mcu_power_budget_pack_mv gauge\n");
+        for &(id, rec) in devices {
+            if let Some(pb) = rec.power_budget_metrics {
+                out.push_str("mcu_power_budget_pack_mv{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", pb.pack_mv);
+            }
+        }
+        out.push_str("# HELP mcu_power_budget_soc_pct Pack state of charge percentage.\n");
+        out.push_str("# TYPE mcu_power_budget_soc_pct gauge\n");
+        for &(id, rec) in devices {
+            if let Some(pb) = rec.power_budget_metrics
+                && let Some(soc) = pb.soc_permille_opt()
+            {
+                out.push_str("mcu_power_budget_soc_pct{device=\"");
+                write_escaped_label(out, id);
+                out.push_str("\"} ");
+                write_tenths(out, u32::from(soc));
+                out.push('\n');
+            }
+        }
+        out.push_str("# HELP mcu_power_budget_pack_ma Pack current in milliamps.\n");
+        out.push_str("# TYPE mcu_power_budget_pack_ma gauge\n");
+        for &(id, rec) in devices {
+            if let Some(pb) = rec.power_budget_metrics {
+                out.push_str("mcu_power_budget_pack_ma{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", pb.pack_ma);
+            }
+        }
+        out.push_str("# HELP mcu_power_budget_tier Power governor tier (0=Nominal..3=Critical).\n");
+        out.push_str("# TYPE mcu_power_budget_tier gauge\n");
+        for &(id, rec) in devices {
+            if let Some(pb) = rec.power_budget_metrics {
+                out.push_str("mcu_power_budget_tier{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", pb.power_tier);
+            }
+        }
+        out.push_str("# HELP mcu_power_budget_drive_scale_pct Governor drive scale percentage.\n");
+        out.push_str("# TYPE mcu_power_budget_drive_scale_pct gauge\n");
+        for &(id, rec) in devices {
+            if let Some(pb) = rec.power_budget_metrics {
+                out.push_str("mcu_power_budget_drive_scale_pct{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", pb.drive_scale_pct());
+            }
+        }
+        out.push_str(
+            "# HELP mcu_power_budget_brownout_trips Cumulative brownout trips since boot.\n",
+        );
+        out.push_str("# TYPE mcu_power_budget_brownout_trips counter\n");
+        for &(id, rec) in devices {
+            if let Some(pb) = rec.power_budget_metrics {
+                out.push_str("mcu_power_budget_brownout_trips_total{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", pb.brownout_trips);
+            }
+        }
+    }
 }

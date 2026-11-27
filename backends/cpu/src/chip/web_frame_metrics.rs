@@ -6,6 +6,7 @@ use super::camera_3a::Camera3aMetrics;
 use super::color_blob::ColorBlobMetrics;
 use super::display::DisplayMetrics;
 use super::multi_tag_pose::MultiTagPoseMetrics;
+use super::power_budget::PowerBudgetMetrics;
 use super::safety::SafetyWatchdogMetrics;
 use super::stats::DeviceStats;
 use super::stereo::StereoMetrics;
@@ -39,6 +40,7 @@ pub fn write_openmetrics_no_std(
             camera_3a: None,
             multi_tag_pose: None,
             safety: None,
+            power_budget: None,
         },
     )
 }
@@ -242,6 +244,30 @@ pub fn write_openmetrics_with_metrics_no_std(
         w.u32(u32::from(sf.clear_streak))?;
         w.bytes(b"\n# TYPE mcu_safety_estops counter\nmcu_safety_estops_total ")?;
         w.u32(sf.estop_count)?;
+        w.byte(b'\n')?;
+    }
+
+    if let Some(pb) = metrics.power_budget {
+        w.bytes(b"# TYPE mcu_power_budget_pack_mv gauge\nmcu_power_budget_pack_mv ")?;
+        w.u32(u32::from(pb.pack_mv))?;
+        if let Some(soc) = pb.soc_permille_opt() {
+            w.bytes(b"\n# TYPE mcu_power_budget_soc_pct gauge\nmcu_power_budget_soc_pct ")?;
+            w.tenths_u32(u32::from(soc))?;
+        }
+        w.bytes(b"\n# TYPE mcu_power_budget_pack_ma gauge\nmcu_power_budget_pack_ma ")?;
+        w.i32(pb.pack_ma)?;
+        if let Some(t) = pb.die_temp_c_x10() {
+            w.bytes(b"\n# TYPE mcu_power_budget_die_temp_c gauge\nmcu_power_budget_die_temp_c ")?;
+            w.signed_tenths(i32::from(t))?;
+        }
+        w.bytes(b"\n# TYPE mcu_power_budget_tier gauge\nmcu_power_budget_tier ")?;
+        w.u32(u32::from(pb.power_tier))?;
+        w.bytes(
+            b"\n# TYPE mcu_power_budget_drive_scale_pct gauge\nmcu_power_budget_drive_scale_pct ",
+        )?;
+        w.u32(u32::from(pb.drive_scale_pct()))?;
+        w.bytes(b"\n# TYPE mcu_power_budget_brownout_trips counter\nmcu_power_budget_brownout_trips_total ")?;
+        w.u32(u32::from(pb.brownout_trips))?;
         w.byte(b'\n')?;
     }
 
@@ -519,5 +545,47 @@ pub(super) fn write_safety_json(
     w.u32(s.estop_count)?;
     w.bytes(b",\"estop_active\":")?;
     w.bool_lit(s.is_estop_active())?;
+    w.byte(b'}')
+}
+
+pub(super) fn write_power_budget_json(
+    w: &mut ByteWriter<'_>,
+    p: &PowerBudgetMetrics,
+) -> Result<(), WebFrameError> {
+    w.bytes(b"{\"pack_mv\":")?;
+    w.u32(u32::from(p.pack_mv))?;
+    w.bytes(b",\"soc_permille\":")?;
+    match p.soc_permille_opt() {
+        Some(v) => w.u32(u32::from(v))?,
+        None => w.bytes(b"null")?,
+    }
+    w.bytes(b",\"pack_ma\":")?;
+    w.i32(p.pack_ma)?;
+    w.bytes(b",\"die_temp_cdeg\":")?;
+    if p.die_temp_cdeg == PowerBudgetMetrics::TEMP_NA {
+        w.bytes(b"null")?;
+    } else {
+        w.i32(i32::from(p.die_temp_cdeg))?;
+    }
+    w.bytes(b",\"power_tier\":")?;
+    w.u32(u32::from(p.power_tier))?;
+    w.bytes(b",\"tier\":\"")?;
+    w.bytes(p.tier_str().as_bytes())?;
+    w.bytes(b"\",\"drive_scale_q8\":")?;
+    w.u32(u32::from(p.drive_scale_q8))?;
+    w.bytes(b",\"preview_hz_cap\":")?;
+    w.u32(u32::from(p.preview_hz_cap))?;
+    w.bytes(b",\"flags\":")?;
+    w.u32(u32::from(p.flags))?;
+    w.bytes(b",\"brownout_trips\":")?;
+    w.u32(u32::from(p.brownout_trips))?;
+    w.bytes(b",\"rail_mv\":[")?;
+    w.u32(u32::from(p.rail_mv[0]))?;
+    w.byte(b',')?;
+    w.u32(u32::from(p.rail_mv[1]))?;
+    w.byte(b',')?;
+    w.u32(u32::from(p.rail_mv[2]))?;
+    w.bytes(b"],\"brownout_active\":")?;
+    w.bool_lit(p.is_brownout_active())?;
     w.byte(b'}')
 }

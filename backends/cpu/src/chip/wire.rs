@@ -60,6 +60,8 @@ pub const TAG_CAMERA_3A_METRICS: u8 = 0x17;
 pub const TAG_MULTI_TAG_POSE: u8 = 0x18;
 /// Frame tag for [`super::SafetyWatchdogMetrics`] safety stop watchdog & obstacle radar (`24` B LE).
 pub const TAG_SAFETY_WATCHDOG: u8 = 0x19;
+/// Frame tag for [`super::PowerBudgetMetrics`] pack fuel-gauge, rails & brownout governor (`24` B LE).
+pub const TAG_POWER_BUDGET: u8 = 0x1A;
 
 /// Malformed or truncated input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

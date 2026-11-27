@@ -28,6 +28,7 @@ mod nv_blob;
 mod param;
 mod pose;
 mod power;
+mod power_budget;
 mod profiler;
 mod rolling_hist;
 mod safety;
@@ -102,6 +103,7 @@ pub use param::{
 };
 pub use pose::PoseMetrics;
 pub use power::{EnergyMeter, PowerMetrics};
+pub use power_budget::PowerBudgetMetrics;
 pub use profiler::{PipelineProfiler, StageBreakdownEntry};
 pub use rolling_hist::RollingLatencyHist;
 pub use safety::SafetyWatchdogMetrics;

@@ -100,6 +100,9 @@ mod chip_pose;
 #[path = "chip_power.rs"]
 mod chip_power;
 #[cfg(feature = "chip")]
+#[path = "chip_power_budget.rs"]
+mod chip_power_budget;
+#[cfg(feature = "chip")]
 #[path = "chip_profiler.rs"]
 mod chip_profiler;
 #[cfg(feature = "chip")]

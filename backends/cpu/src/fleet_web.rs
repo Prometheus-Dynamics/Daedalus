@@ -11,8 +11,8 @@ use core::fmt::Write as _;
 
 use crate::chip::{
     Camera3aMetrics, ColorBlobMetrics, DisplayMetrics, FlowMetrics, MultiTagPoseMetrics,
-    PoseMetrics, SafetyWatchdogMetrics, StageTimeline, StereoMetrics, StreamInfo,
-    VisualOdometryMetrics,
+    PoseMetrics, PowerBudgetMetrics, SafetyWatchdogMetrics, StageTimeline, StereoMetrics,
+    StreamInfo, VisualOdometryMetrics,
 };
 use crate::fleet::{DeviceRecord, FleetTelemetry};
 use crate::fleet_alerts::{
@@ -266,6 +266,13 @@ fn write_board_status(
     out.push_str(",\"safety\":");
     match rec.safety_watchdog_metrics {
         Some(sf) => write_safety(out, &sf),
+        None => out.push_str("null"),
+    }
+
+    // Power-budget, fuel-gauge, rails & brownout governor.
+    out.push_str(",\"power_budget\":");
+    match rec.power_budget_metrics {
+        Some(pb) => write_power_budget(out, &pb),
         None => out.push_str("null"),
     }
 
@@ -575,6 +582,10 @@ fn write_safety(out: &mut String, s: &SafetyWatchdogMetrics) {
         s.is_manual_override(),
         s.is_obstacle_warn()
     );
+}
+
+fn write_power_budget(out: &mut String, p: &PowerBudgetMetrics) {
+    crate::fleet_json_ext::write_power_budget_metrics_json(out, p);
 }
 
 fn write_history(out: &mut String, rec: &DeviceRecord) {

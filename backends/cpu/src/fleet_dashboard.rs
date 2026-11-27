@@ -75,6 +75,7 @@ pub(crate) fn render_terminal_dashboard(
         write_camera_3a_line(&mut out, rec, use_color);
         write_multi_tag_pose_line(&mut out, rec, use_color);
         write_safety_line(&mut out, rec, use_color);
+        write_power_budget_line(&mut out, rec, use_color);
     }
     out
 }
@@ -598,6 +599,31 @@ fn write_safety_line(out: &mut String, rec: &DeviceRecord, use_color: bool) {
     out.push_str("  ");
     push_ansi(out, use_color, color);
     out.push_str("SAFE");
+    push_ansi(out, use_color, RESET);
+    out.push_str("  ");
+    out.push_str(hud.as_str());
+    out.push('\n');
+}
+
+fn write_power_budget_line(out: &mut String, rec: &DeviceRecord, use_color: bool) {
+    let Some(pb) = rec.power_budget_metrics else {
+        return;
+    };
+    let mut hud = crate::chip::StrBuf::<96>::new();
+    let _ = pb.format_hud(&mut hud);
+    let color = if pb.is_critical() {
+        RED
+    } else if pb.power_tier > crate::chip::PowerBudgetMetrics::TIER_NOMINAL
+        || pb.is_low_soc()
+        || pb.is_thermal_derate()
+    {
+        YELLOW
+    } else {
+        GREEN
+    };
+    out.push_str("  ");
+    push_ansi(out, use_color, color);
+    out.push_str("PBUD");
     push_ansi(out, use_color, RESET);
     out.push_str("  ");
     out.push_str(hud.as_str());
