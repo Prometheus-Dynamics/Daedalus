@@ -34,8 +34,9 @@ pub use crate::fleet_bench::{
 };
 pub use crate::fleet_capture_dir::{
     FLEET_CAPTURE_SUMMARY_FILE, FleetCaptureBoardMeta, FleetCaptureFileReport, FleetCaptureIngest,
-    FleetCaptureSummary, ingest_fleet_capture_dir, ingest_fleet_capture_dir_with_config,
-    parse_fleet_capture_summary,
+    FleetCaptureSummary, PROOF_ANOMALIES_JSON, PROOF_FLEET_BENCH_JSON, PROOF_FLEET_REPORT_HTML,
+    PROOF_FLEET_TIMELINE_HTML, ProofArtifactFile, ProofArtifactsReport, ingest_fleet_capture_dir,
+    ingest_fleet_capture_dir_with_config, parse_fleet_capture_summary,
 };
 pub use crate::fleet_log::{
     DeviceLogSummary, FleetLogEntry, FleetLogError, FleetLogSummary, FleetLogWriter,

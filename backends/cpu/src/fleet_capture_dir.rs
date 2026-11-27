@@ -11,7 +11,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use std::fs::{self, File};
 use std::io::{self, BufReader};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use crate::fleet::FleetTelemetry;
 use crate::fleet_anomalies::{AnomalyConfig, AnomalyReport, detect_anomalies_with_config};
@@ -21,6 +21,43 @@ use crate::fleet_serial::{JsonParser, ingest_serial_jsonl};
 
 /// Standard manifest filename inside a multi-board fleet capture directory.
 pub const FLEET_CAPTURE_SUMMARY_FILE: &str = "fleet-capture-summary.json";
+/// Deterministic fleet-bench JSON proof artifact filename.
+pub const PROOF_FLEET_BENCH_JSON: &str = "fleet-bench.json";
+/// Deterministic anomaly report JSON proof artifact filename.
+pub const PROOF_ANOMALIES_JSON: &str = "anomalies.json";
+/// Deterministic dark-mode HTML fleet status report proof artifact filename.
+pub const PROOF_FLEET_REPORT_HTML: &str = "fleet-report.html";
+/// Deterministic dark-mode HTML+SVG multi-board timeline proof artifact filename.
+pub const PROOF_FLEET_TIMELINE_HTML: &str = "fleet-timeline.html";
+
+/// Path and written byte count for one proof artifact emitted by
+/// [`FleetCaptureIngest::write_proof_artifacts`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProofArtifactFile {
+    pub path: PathBuf,
+    pub bytes: usize,
+}
+
+/// Summary of the four deterministic proof artifacts written by
+/// [`FleetCaptureIngest::write_proof_artifacts`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProofArtifactsReport {
+    pub out_dir: PathBuf,
+    pub fleet_bench_json: ProofArtifactFile,
+    pub anomalies_json: ProofArtifactFile,
+    pub fleet_report_html: ProofArtifactFile,
+    pub fleet_timeline_html: ProofArtifactFile,
+}
+
+impl ProofArtifactsReport {
+    /// Total bytes written across all four deterministic proof artifacts.
+    pub fn total_bytes(&self) -> usize {
+        self.fleet_bench_json.bytes
+            + self.anomalies_json.bytes
+            + self.fleet_report_html.bytes
+            + self.fleet_timeline_html.bytes
+    }
+}
 
 /// Per-board entry parsed from `fleet-capture-summary.json`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -98,6 +135,122 @@ impl FleetCaptureIngest {
     pub fn latest_ts_ms(&self) -> u64 {
         self.entries.last().map(|e| e.now_ms).unwrap_or(0)
     }
+
+    /// Writes the four deterministic proof artifacts (`fleet-bench.json`, `anomalies.json`,
+    /// `fleet-report.html`, and `fleet-timeline.html` — strictly omitting `min`) into `out_dir`,
+    /// rejecting symlinked or path-traversing output paths.
+    pub fn write_proof_artifacts<P: AsRef<Path>>(
+        &self,
+        out_dir: P,
+    ) -> Result<ProofArtifactsReport, FleetLogError> {
+        self.write_proof_artifacts_at(out_dir, self.latest_ts_ms(), 10_000)
+    }
+
+    /// Writes the four deterministic proof artifacts into `out_dir` using explicit `now_ms` and
+    /// `stale_after_ms` timestamps for `fleet-report.html`, rejecting symlinked or
+    /// path-traversing output paths.
+    pub fn write_proof_artifacts_at<P: AsRef<Path>>(
+        &self,
+        out_dir: P,
+        now_ms: u64,
+        stale_after_ms: u64,
+    ) -> Result<ProofArtifactsReport, FleetLogError> {
+        let out_dir = out_dir.as_ref();
+        ensure_safe_output_dir(out_dir)?;
+
+        let bench_json = self.to_fleet_bench_json();
+        let anomalies_json = self.anomalies.to_json();
+        let report_html = self.render_html_report(now_ms, stale_after_ms);
+        let timeline_html = self.export_html_timeline()?;
+
+        let fleet_bench_json =
+            write_checked_artifact(out_dir, PROOF_FLEET_BENCH_JSON, bench_json.as_bytes())?;
+        let anomalies_json =
+            write_checked_artifact(out_dir, PROOF_ANOMALIES_JSON, anomalies_json.as_bytes())?;
+        let fleet_report_html =
+            write_checked_artifact(out_dir, PROOF_FLEET_REPORT_HTML, report_html.as_bytes())?;
+        let fleet_timeline_html =
+            write_checked_artifact(out_dir, PROOF_FLEET_TIMELINE_HTML, timeline_html.as_bytes())?;
+
+        Ok(ProofArtifactsReport {
+            out_dir: out_dir.to_path_buf(),
+            fleet_bench_json,
+            anomalies_json,
+            fleet_report_html,
+            fleet_timeline_html,
+        })
+    }
+}
+
+fn ensure_safe_output_dir(out_dir: &Path) -> Result<(), FleetLogError> {
+    if out_dir.as_os_str().is_empty() {
+        return Err(invalid_input("proof artifact output directory is empty"));
+    }
+    let mut prefix = PathBuf::new();
+    for comp in out_dir.components() {
+        if matches!(comp, Component::ParentDir) {
+            return Err(invalid_input(
+                "proof artifact output directory must not contain '..' traversal",
+            ));
+        }
+        prefix.push(comp);
+        if let Ok(meta) = fs::symlink_metadata(&prefix)
+            && meta.file_type().is_symlink()
+        {
+            return Err(invalid_input(
+                "proof artifact output directory must not traverse a symlink",
+            ));
+        }
+    }
+    match fs::symlink_metadata(out_dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(invalid_input(
+                    "proof artifact output directory must not be a symlink",
+                ));
+            }
+            if !meta.is_dir() {
+                return Err(invalid_input(
+                    "proof artifact output path exists and is not a directory",
+                ));
+            }
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            fs::create_dir_all(out_dir)?;
+            let meta = fs::symlink_metadata(out_dir)?;
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return Err(invalid_input(
+                    "created proof artifact output path is not a regular directory",
+                ));
+            }
+        }
+        Err(err) => return Err(FleetLogError::Io(err)),
+    }
+    Ok(())
+}
+
+fn write_checked_artifact(
+    out_dir: &Path,
+    file_name: &str,
+    bytes: &[u8],
+) -> Result<ProofArtifactFile, FleetLogError> {
+    let path = out_dir.join(file_name);
+    match fs::symlink_metadata(&path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                return Err(invalid_input(
+                    "proof artifact target path must not be a symlink or directory",
+                ));
+            }
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(FleetLogError::Io(err)),
+    }
+    fs::write(&path, bytes)?;
+    Ok(ProofArtifactFile {
+        path,
+        bytes: bytes.len(),
+    })
 }
 
 /// Reads an entire multi-board fleet capture directory (`fleet-capture-summary.json` + all

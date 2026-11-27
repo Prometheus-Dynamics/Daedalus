@@ -4,7 +4,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use daedalus_cpu::param_host::{AnomalyKind, FLEET_CAPTURE_SUMMARY_FILE, FleetLog, FleetLogError};
+use daedalus_cpu::param_host::{
+    AnomalyKind, FLEET_CAPTURE_SUMMARY_FILE, FleetLog, FleetLogError, PROOF_ANOMALIES_JSON,
+    PROOF_FLEET_BENCH_JSON, PROOF_FLEET_REPORT_HTML, PROOF_FLEET_TIMELINE_HTML,
+};
 
 struct TempDirGuard {
     path: PathBuf,
@@ -180,6 +183,110 @@ fn ingest_fleet_capture_dir_merges_multi_board_capture_into_log_fleet_anomalies_
     let status_html = ingest.render_html_report(ingest.latest_ts_ms(), 10_000);
     assert!(status_html.contains("STAGE BREAKDOWN"));
     assert!(status_html.contains("SER-A"));
+
+    // 7. One-call write_proof_artifacts into a fresh output directory (deterministic + no min).
+    let out_root = TempDirGuard::new("proof_out");
+    let proof_dir = out_root.path().join("proof_bundle");
+    let report1 = ingest
+        .write_proof_artifacts(&proof_dir)
+        .expect("write proof artifacts");
+    assert_eq!(report1.out_dir, proof_dir);
+    assert_eq!(
+        report1.fleet_bench_json.path,
+        proof_dir.join(PROOF_FLEET_BENCH_JSON)
+    );
+    assert_eq!(
+        report1.anomalies_json.path,
+        proof_dir.join(PROOF_ANOMALIES_JSON)
+    );
+    assert_eq!(
+        report1.fleet_report_html.path,
+        proof_dir.join(PROOF_FLEET_REPORT_HTML)
+    );
+    assert_eq!(
+        report1.fleet_timeline_html.path,
+        proof_dir.join(PROOF_FLEET_TIMELINE_HTML)
+    );
+    assert!(report1.total_bytes() > 0);
+
+    let bench_disk = fs::read_to_string(&report1.fleet_bench_json.path).expect("read bench");
+    let anom_disk = fs::read_to_string(&report1.anomalies_json.path).expect("read anomalies");
+    let rep_disk = fs::read_to_string(&report1.fleet_report_html.path).expect("read report html");
+    let tl_disk =
+        fs::read_to_string(&report1.fleet_timeline_html.path).expect("read timeline html");
+    assert_eq!(bench_disk.len(), report1.fleet_bench_json.bytes);
+    assert_eq!(anom_disk.len(), report1.anomalies_json.bytes);
+    assert_eq!(rep_disk.len(), report1.fleet_report_html.bytes);
+    assert_eq!(tl_disk.len(), report1.fleet_timeline_html.bytes);
+
+    assert!(bench_disk.contains(
+        "\"latency_us\":{\"avg\":14100,\"p50\":13900,\"p90\":15000,\"p99\":15600,\"max\":16000}"
+    ));
+    assert!(!bench_disk.contains("min_us"));
+    assert!(!bench_disk.contains("\"min\""));
+    assert!(anom_disk.contains("\"device_id\":\"SER-B\""));
+    assert!(!anom_disk.contains("min_us"));
+    assert!(rep_disk.contains("STAGE BREAKDOWN"));
+    assert!(tl_disk.contains("<svg"));
+
+    // Byte-for-byte deterministic across repeated invocations.
+    let report2 = ingest
+        .write_proof_artifacts(&proof_dir)
+        .expect("re-write proof artifacts");
+    assert_eq!(report1, report2);
+    assert_eq!(
+        fs::read(&report2.fleet_bench_json.path).unwrap(),
+        bench_disk.as_bytes()
+    );
+    assert_eq!(
+        fs::read(&report2.anomalies_json.path).unwrap(),
+        anom_disk.as_bytes()
+    );
+    assert_eq!(
+        fs::read(&report2.fleet_report_html.path).unwrap(),
+        rep_disk.as_bytes()
+    );
+    assert_eq!(
+        fs::read(&report2.fleet_timeline_html.path).unwrap(),
+        tl_disk.as_bytes()
+    );
+
+    // 8. Fail-closed write_proof_artifacts rejection of traversal, files, and symlinks.
+    assert!(matches!(
+        ingest.write_proof_artifacts(out_root.path().join("sub/../escape")),
+        Err(FleetLogError::Io(_))
+    ));
+    let reg_file = out_root.path().join("not_a_dir");
+    fs::write(&reg_file, "x").unwrap();
+    assert!(matches!(
+        ingest.write_proof_artifacts(&reg_file),
+        Err(FleetLogError::Io(_))
+    ));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        let sym_out = out_root.path().join("sym_out");
+        symlink(&proof_dir, &sym_out).unwrap();
+        assert!(matches!(
+            ingest.write_proof_artifacts(&sym_out),
+            Err(FleetLogError::Io(_))
+        ));
+        assert!(matches!(
+            ingest.write_proof_artifacts(sym_out.join("nested")),
+            Err(FleetLogError::Io(_))
+        ));
+
+        let poisoned = TempDirGuard::new("proof_poisoned");
+        let outside = out_root.path().join("outside_target.json");
+        fs::write(&outside, "keep").unwrap();
+        symlink(&outside, poisoned.path().join(PROOF_FLEET_BENCH_JSON)).unwrap();
+        assert!(matches!(
+            ingest.write_proof_artifacts(poisoned.path()),
+            Err(FleetLogError::Io(_))
+        ));
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "keep");
+    }
 }
 
 #[test]
