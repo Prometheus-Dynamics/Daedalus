@@ -165,21 +165,25 @@ fn encode_frame(frame: &ChipWireFrame, buf: &mut [u8]) -> Option<usize> {
     }
 }
 
-struct JsonParser<'a> {
+pub(crate) struct JsonParser<'a> {
     buf: &'a [u8],
-    pos: usize,
+    pub(crate) pos: usize,
 }
 
 impl<'a> JsonParser<'a> {
-    fn new(buf: &'a [u8]) -> Self {
+    pub(crate) fn new(buf: &'a [u8]) -> Self {
         Self { buf, pos: 0 }
     }
 
-    fn peek(&self) -> Option<u8> {
+    pub(crate) fn is_eof(&self) -> bool {
+        self.pos >= self.buf.len()
+    }
+
+    pub(crate) fn peek(&self) -> Option<u8> {
         self.buf.get(self.pos).copied()
     }
 
-    fn skip_ws(&mut self) {
+    pub(crate) fn skip_ws(&mut self) {
         while let Some(b) = self.peek() {
             if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
                 self.pos += 1;
@@ -189,7 +193,7 @@ impl<'a> JsonParser<'a> {
         }
     }
 
-    fn expect_byte(&mut self, expected: u8) -> Result<(), &'static str> {
+    pub(crate) fn expect_byte(&mut self, expected: u8) -> Result<(), &'static str> {
         if self.peek() == Some(expected) {
             self.pos += 1;
             Ok(())
@@ -198,7 +202,7 @@ impl<'a> JsonParser<'a> {
         }
     }
 
-    fn parse_u64(&mut self) -> Result<u64, &'static str> {
+    pub(crate) fn parse_u64(&mut self) -> Result<u64, &'static str> {
         let start = self.pos;
         while let Some(b) = self.peek() {
             if b.is_ascii_digit() {
@@ -214,7 +218,25 @@ impl<'a> JsonParser<'a> {
         s.parse::<u64>().map_err(|_| "integer overflow in JSON")
     }
 
-    fn parse_string(&mut self) -> Result<String, &'static str> {
+    pub(crate) fn parse_opt_u64(&mut self) -> Result<Option<u64>, &'static str> {
+        self.skip_ws();
+        if self.buf[self.pos..].starts_with(b"null") {
+            self.pos += 4;
+            return Ok(None);
+        }
+        self.parse_u64().map(Some)
+    }
+
+    pub(crate) fn parse_opt_string(&mut self) -> Result<Option<String>, &'static str> {
+        self.skip_ws();
+        if self.buf[self.pos..].starts_with(b"null") {
+            self.pos += 4;
+            return Ok(None);
+        }
+        self.parse_string().map(Some)
+    }
+
+    pub(crate) fn parse_string(&mut self) -> Result<String, &'static str> {
         self.expect_byte(b'"')?;
         let mut out = String::new();
         while self.pos < self.buf.len() {
@@ -264,7 +286,7 @@ impl<'a> JsonParser<'a> {
         Err("unterminated JSON string")
     }
 
-    fn skip_value(&mut self) -> Result<(), &'static str> {
+    pub(crate) fn skip_value(&mut self) -> Result<(), &'static str> {
         self.skip_ws();
         match self.peek() {
             Some(b'"') => {

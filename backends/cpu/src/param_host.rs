@@ -32,6 +32,11 @@ pub use crate::fleet_bench::{
     BenchDiff, BenchDiffRow, BenchDiffStatus, BenchKey, BenchRow, FleetBenchTable, STRETCH_LADDER,
     TierBadge, TierChange, TierRungResult, evaluate_row_badge,
 };
+pub use crate::fleet_capture_dir::{
+    FLEET_CAPTURE_SUMMARY_FILE, FleetCaptureBoardMeta, FleetCaptureFileReport, FleetCaptureIngest,
+    FleetCaptureSummary, ingest_fleet_capture_dir, ingest_fleet_capture_dir_with_config,
+    parse_fleet_capture_summary,
+};
 pub use crate::fleet_log::{
     DeviceLogSummary, FleetLogEntry, FleetLogError, FleetLogSummary, FleetLogWriter,
     filter_by_device, format_log_line, parse_log_line, read_fleet_log, replay_fleet_log,

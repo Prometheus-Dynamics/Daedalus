@@ -7,9 +7,11 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 use std::io::{BufRead, Write};
+use std::path::Path;
 
 use crate::fleet::FleetTelemetry;
 use crate::fleet_anomalies::{AnomalyConfig, AnomalyReport};
+use crate::fleet_capture_dir::FleetCaptureIngest;
 use crate::fleet_log::{FleetLogEntry, FleetLogError, FleetLogWriter, read_fleet_log};
 use crate::fleet_serial::SerialIngestSummary;
 
@@ -130,6 +132,25 @@ impl FleetLog {
         fleet: Option<&mut FleetTelemetry>,
     ) -> Result<SerialIngestSummary, FleetLogError> {
         crate::fleet_serial::ingest_serial_jsonl(reader, fleet)
+    }
+
+    /// Reads an entire multi-board fleet capture directory (`fleet-capture-summary.json` + all
+    /// per-serial `*.jsonl` files) in one call, rejecting symlinks and path traversal, and
+    /// returning the chronologically merged log stream, live [`FleetTelemetry`], and
+    /// [`AnomalyReport`].
+    pub fn ingest_fleet_capture_dir<P: AsRef<Path>>(
+        dir: P,
+    ) -> Result<FleetCaptureIngest, FleetLogError> {
+        crate::fleet_capture_dir::ingest_fleet_capture_dir(dir)
+    }
+
+    /// Reads an entire multi-board fleet capture directory with explicit [`AnomalyConfig`],
+    /// rejecting symlinks and path traversal.
+    pub fn ingest_fleet_capture_dir_with_config<P: AsRef<Path>>(
+        dir: P,
+        config: &AnomalyConfig,
+    ) -> Result<FleetCaptureIngest, FleetLogError> {
+        crate::fleet_capture_dir::ingest_fleet_capture_dir_with_config(dir, config)
     }
 }
 
