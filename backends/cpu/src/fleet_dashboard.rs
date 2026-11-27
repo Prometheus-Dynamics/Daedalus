@@ -60,6 +60,7 @@ pub(crate) fn render_terminal_dashboard(
         write_cpu_temp_line(&mut out, rec, use_color);
         write_mem_power_line(&mut out, rec, use_color);
         write_link_line(&mut out, rec, use_color);
+        write_sensor_line(&mut out, rec, use_color);
     }
     out
 }
@@ -283,6 +284,24 @@ fn write_link_line(out: &mut String, rec: &DeviceRecord, use_color: bool) {
         write_ms_tenths(out, l.rtt_us);
         out.push_str("ms");
     }
+    out.push('\n');
+}
+
+fn write_sensor_line(out: &mut String, rec: &DeviceRecord, use_color: bool) {
+    let Some(s) = rec.sensor_metrics else {
+        return;
+    };
+    if s.is_empty() {
+        return;
+    }
+    let mut hud = crate::chip::StrBuf::<96>::new();
+    let _ = s.format_hud(&mut hud);
+    out.push_str("  ");
+    push_ansi(out, use_color, CYAN);
+    out.push_str("SNS");
+    push_ansi(out, use_color, RESET);
+    out.push_str("  ");
+    out.push_str(hud.as_str());
     out.push('\n');
 }
 

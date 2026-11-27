@@ -1,5 +1,5 @@
 //! Host-side multi-device telemetry aggregator ([`FleetTelemetry`]) consuming decoded
-//! [`ChipWireFrame`] reports (`0x01..=0x09`) keyed by `device_id`.
+//! [`ChipWireFrame`] reports (`0x01..=0x0B`) keyed by `device_id`.
 
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -9,7 +9,8 @@ use core::fmt::Write as _;
 
 use crate::chip::{
     DeviceStats, FaultEvent, LinkMetrics, ParamError, PipelineBudgetReport, PowerMetrics, Scalar,
-    StageMetricsReport, StageStat, StreamInfo, SystemMetrics, ratio_to_permille,
+    SensorMetrics, StageMetricsReport, StageStat, StrBuf, StreamInfo, SystemMetrics,
+    ratio_to_permille,
 };
 use crate::fleet_alerts::AlertThresholds;
 pub use crate::fleet_alerts::BoardCountSummary;
@@ -26,6 +27,7 @@ pub struct DeviceRecord {
     pub stream_info: Option<StreamInfo>,
     pub power_metrics: Option<PowerMetrics>,
     pub link_metrics: Option<LinkMetrics>,
+    pub sensor_metrics: Option<SensorMetrics>,
     pub budget: Option<PipelineBudgetReport>,
     pub stage_metrics: Option<StageMetricsReport>,
     pub params: BTreeMap<u16, Scalar>,
@@ -45,6 +47,7 @@ impl DeviceRecord {
             stream_info: None,
             power_metrics: None,
             link_metrics: None,
+            sensor_metrics: None,
             budget: None,
             stage_metrics: None,
             params: BTreeMap::new(),
@@ -127,6 +130,7 @@ impl FleetTelemetry {
             ChipWireFrame::StreamInfo(info) => rec.stream_info = Some(info),
             ChipWireFrame::PowerMetrics(pwr) => rec.power_metrics = Some(pwr),
             ChipWireFrame::LinkMetrics(link) => rec.link_metrics = Some(link),
+            ChipWireFrame::SensorMetrics(sens) => rec.sensor_metrics = Some(sens),
             ChipWireFrame::ParamSnapshot(entries) => {
                 rec.params.clear();
                 for u in entries {
@@ -174,8 +178,8 @@ impl FleetTelemetry {
             .collect()
     }
 
-    fn table_rows(&self, now_ms: u64, stale_after_ms: u64) -> Vec<[String; 20]> {
-        let mut rows: Vec<[String; 20]> = Vec::with_capacity(self.devices.len());
+    fn table_rows(&self, now_ms: u64, stale_after_ms: u64) -> Vec<[String; 21]> {
+        let mut rows: Vec<[String; 21]> = Vec::with_capacity(self.devices.len());
         for (id, rec) in &self.devices {
             let status = if rec.is_stale(now_ms, stale_after_ms) {
                 "STALE"
@@ -229,6 +233,14 @@ impl FleetTelemetry {
                 ),
                 None => "-".to_string(),
             };
+            let sens = match rec.sensor_metrics {
+                Some(s) if !s.is_empty() => {
+                    let mut hud = StrBuf::<64>::new();
+                    let _ = s.format_hud(&mut hud);
+                    hud.as_str().to_string()
+                }
+                _ => "-".to_string(),
+            };
             let temp_c = match rec
                 .system_metrics
                 .and_then(|s| s.chip_temp_c_x10())
@@ -259,6 +271,7 @@ impl FleetTelemetry {
                 psram_k,
                 pwr_mw,
                 link_kb,
+                sens,
                 temp_c,
                 heap_k,
                 overruns,
@@ -401,47 +414,50 @@ fn write_device_json(
         rec.age_ms(now_ms),
         rec.frames_received
     );
-    match rec.cpu_load_permille() {
-        Some(pm) => {
-            let _ = write!(out, "{pm}");
-        }
-        None => out.push_str("null"),
-    }
-    out.push_str(",\"device_stats\":");
-    match &rec.device_stats {
-        Some(s) => write_device_stats_json(out, s),
-        None => out.push_str("null"),
-    }
-    out.push_str(",\"system_metrics\":");
-    match &rec.system_metrics {
-        Some(sys) => write_system_metrics_json(out, sys),
-        None => out.push_str("null"),
-    }
-    out.push_str(",\"stream_info\":");
-    match &rec.stream_info {
-        Some(info) => write_stream_info_json(out, info),
-        None => out.push_str("null"),
-    }
-    out.push_str(",\"power_metrics\":");
-    match &rec.power_metrics {
-        Some(pwr) => write_power_metrics_json(out, pwr),
-        None => out.push_str("null"),
-    }
-    out.push_str(",\"link_metrics\":");
-    match &rec.link_metrics {
-        Some(link) => write_link_metrics_json(out, link),
-        None => out.push_str("null"),
-    }
-    out.push_str(",\"budget\":");
-    match &rec.budget {
-        Some(b) => write_budget_json(out, b),
-        None => out.push_str("null"),
-    }
-    out.push_str(",\"stage_metrics\":");
-    match &rec.stage_metrics {
-        Some(m) => write_stage_metrics_json(out, m),
-        None => out.push_str("null"),
-    }
+    write_opt_display(out, rec.cpu_load_permille());
+    write_opt_obj(
+        out,
+        ",\"device_stats\":",
+        rec.device_stats.as_ref(),
+        write_device_stats_json,
+    );
+    write_opt_obj(
+        out,
+        ",\"system_metrics\":",
+        rec.system_metrics.as_ref(),
+        write_system_metrics_json,
+    );
+    write_opt_obj(
+        out,
+        ",\"stream_info\":",
+        rec.stream_info.as_ref(),
+        write_stream_info_json,
+    );
+    write_opt_obj(
+        out,
+        ",\"power_metrics\":",
+        rec.power_metrics.as_ref(),
+        write_power_metrics_json,
+    );
+    write_opt_obj(
+        out,
+        ",\"link_metrics\":",
+        rec.link_metrics.as_ref(),
+        write_link_metrics_json,
+    );
+    write_opt_obj(
+        out,
+        ",\"sensor_metrics\":",
+        rec.sensor_metrics.as_ref(),
+        write_sensor_metrics_json,
+    );
+    write_opt_obj(out, ",\"budget\":", rec.budget.as_ref(), write_budget_json);
+    write_opt_obj(
+        out,
+        ",\"stage_metrics\":",
+        rec.stage_metrics.as_ref(),
+        write_stage_metrics_json,
+    );
     let _ = write!(
         out,
         ",\"fault_total\":{},\"fault_dropped\":{},\"faults\":[",
@@ -588,6 +604,39 @@ fn write_link_metrics_json(out: &mut String, l: &LinkMetrics) {
     );
 }
 
+fn write_sensor_metrics_json(out: &mut String, s: &SensorMetrics) {
+    out.push_str("{\"roll_cdeg\":");
+    write_opt_display(out, s.roll_cdeg());
+    out.push_str(",\"pitch_cdeg\":");
+    write_opt_display(out, s.pitch_cdeg());
+    out.push_str(",\"yaw_cdeg\":");
+    write_opt_display(out, s.yaw_cdeg());
+    out.push_str(",\"mag_heading_cdeg\":");
+    write_opt_display(out, s.mag_heading_cdeg());
+    out.push_str(",\"pressure_pa\":");
+    write_opt_display(out, s.pressure_pa());
+    out.push_str(",\"humidity_pct_x100\":");
+    write_opt_display(out, s.humidity_pct_x100());
+    let _ = write!(out, ",\"flags\":{}}}", s.flags);
+}
+
+fn write_opt_display<T: core::fmt::Display>(out: &mut String, val: Option<T>) {
+    match val {
+        Some(v) => {
+            let _ = write!(out, "{v}");
+        }
+        None => out.push_str("null"),
+    }
+}
+
+fn write_opt_obj<T>(out: &mut String, key: &str, val: Option<&T>, f: fn(&mut String, &T)) {
+    out.push_str(key);
+    match val {
+        Some(v) => f(out, v),
+        None => out.push_str("null"),
+    }
+}
+
 fn write_stage_stat_json(out: &mut String, s: &StageStat) {
     let _ = write!(
         out,
@@ -723,13 +772,13 @@ fn fmt_ms_tenths(us: u32) -> String {
     fmt_tenths(us.saturating_add(50) / 100)
 }
 
-const TABLE_HEADERS: [&str; 20] = [
+const TABLE_HEADERS: [&str; 21] = [
     "DEVICE", "STATUS", "STREAM", "FPS", "AVGms", "P50ms", "P90ms", "P99ms", "MAXms", "CPU%",
-    "SRAM_K", "PSRAM_K", "PWR_mW", "LINK_KB", "TEMP_C", "HEAP_K", "OVERRUNS", "FAULTS", "PARAMS",
-    "AGE_ms",
+    "SRAM_K", "PSRAM_K", "PWR_mW", "LINK_KB", "SENS", "TEMP_C", "HEAP_K", "OVERRUNS", "FAULTS",
+    "PARAMS", "AGE_ms",
 ];
 
-fn write_row(out: &mut String, cells: &[&str; 20], widths: &[usize; 20]) {
+fn write_row(out: &mut String, cells: &[&str; 21], widths: &[usize; 21]) {
     for (idx, (&cell, &width)) in cells.iter().zip(widths.iter()).enumerate() {
         if idx > 0 {
             out.push_str("  ");

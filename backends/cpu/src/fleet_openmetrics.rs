@@ -229,6 +229,86 @@ fn render(fleet: &FleetTelemetry, openmetrics: bool) -> String {
         }
     }
 
+    // 10. SensorMetrics families (emitted only when at least one device populates each field)
+    if devices.iter().any(|(_, r)| {
+        r.sensor_metrics
+            .is_some_and(|s| s.has_attitude() || s.has_yaw())
+    }) {
+        out.push_str("# HELP mcu_sensor_attitude_deg Estimated device attitude in degrees.\n");
+        out.push_str("# TYPE mcu_sensor_attitude_deg gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(s) = rec.sensor_metrics {
+                if let Some(roll) = s.roll_cdeg() {
+                    out.push_str("mcu_sensor_attitude_deg{device=\"");
+                    write_escaped_label(&mut out, id);
+                    out.push_str("\",axis=\"roll\"} ");
+                    write_signed_hundredths(&mut out, i32::from(roll));
+                    out.push('\n');
+                }
+                if let Some(pitch) = s.pitch_cdeg() {
+                    out.push_str("mcu_sensor_attitude_deg{device=\"");
+                    write_escaped_label(&mut out, id);
+                    out.push_str("\",axis=\"pitch\"} ");
+                    write_signed_hundredths(&mut out, i32::from(pitch));
+                    out.push('\n');
+                }
+                if let Some(yaw) = s.yaw_cdeg() {
+                    out.push_str("mcu_sensor_attitude_deg{device=\"");
+                    write_escaped_label(&mut out, id);
+                    out.push_str("\",axis=\"yaw\"} ");
+                    write_signed_hundredths(&mut out, i32::from(yaw));
+                    out.push('\n');
+                }
+            }
+        }
+    }
+    if devices
+        .iter()
+        .any(|(_, r)| r.sensor_metrics.is_some_and(|s| s.has_mag_heading()))
+    {
+        out.push_str("# HELP mcu_sensor_mag_heading_deg Magnetometer heading in degrees.\n");
+        out.push_str("# TYPE mcu_sensor_mag_heading_deg gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(hdg) = rec.sensor_metrics.and_then(|s| s.mag_heading_cdeg()) {
+                out.push_str("mcu_sensor_mag_heading_deg{device=\"");
+                write_escaped_label(&mut out, id);
+                out.push_str("\"} ");
+                write_hundredths(&mut out, u32::from(hdg));
+                out.push('\n');
+            }
+        }
+    }
+    if devices
+        .iter()
+        .any(|(_, r)| r.sensor_metrics.is_some_and(|s| s.has_pressure()))
+    {
+        out.push_str("# HELP mcu_sensor_pressure_pa Barometric pressure in Pascals.\n");
+        out.push_str("# TYPE mcu_sensor_pressure_pa gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(pa) = rec.sensor_metrics.and_then(|s| s.pressure_pa()) {
+                out.push_str("mcu_sensor_pressure_pa{device=\"");
+                write_escaped_label(&mut out, id);
+                let _ = writeln!(out, "\"}} {pa}");
+            }
+        }
+    }
+    if devices
+        .iter()
+        .any(|(_, r)| r.sensor_metrics.is_some_and(|s| s.has_humidity()))
+    {
+        out.push_str("# HELP mcu_sensor_humidity_pct Relative humidity percentage.\n");
+        out.push_str("# TYPE mcu_sensor_humidity_pct gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(rh) = rec.sensor_metrics.and_then(|s| s.humidity_pct_x100()) {
+                out.push_str("mcu_sensor_humidity_pct{device=\"");
+                write_escaped_label(&mut out, id);
+                out.push_str("\"} ");
+                write_hundredths(&mut out, u32::from(rh));
+                out.push('\n');
+            }
+        }
+    }
+
     if openmetrics {
         out.push_str("# EOF\n");
     }
@@ -262,5 +342,18 @@ fn write_signed_tenths(out: &mut String, value_x10: i32) {
         write_tenths(out, value_x10.unsigned_abs());
     } else {
         write_tenths(out, value_x10 as u32);
+    }
+}
+
+fn write_hundredths(out: &mut String, value_x100: u32) {
+    let _ = write!(out, "{}.{:02}", value_x100 / 100, value_x100 % 100);
+}
+
+fn write_signed_hundredths(out: &mut String, value_x100: i32) {
+    if value_x100 < 0 {
+        out.push('-');
+        write_hundredths(out, value_x100.unsigned_abs());
+    } else {
+        write_hundredths(out, value_x100 as u32);
     }
 }

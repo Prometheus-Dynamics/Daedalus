@@ -23,6 +23,7 @@ mod rolling_hist;
 mod sample_ring;
 #[cfg(feature = "chip-params")]
 mod scalar;
+mod sensor;
 mod slot_ring;
 mod stall;
 mod stats;
@@ -80,6 +81,7 @@ pub use rolling_hist::RollingLatencyHist;
 pub use sample_ring::{SampleRing, SampleRingIter, SampleValue, SparklineRing};
 #[cfg(feature = "chip-params")]
 pub use scalar::{Scalar, ScalarType};
+pub use sensor::SensorMetrics;
 pub use slot_ring::SlotRing;
 pub use stall::{StallDetector, StallReport};
 pub use stats::{

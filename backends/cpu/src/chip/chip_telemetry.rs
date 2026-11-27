@@ -29,6 +29,12 @@ const DEFAULT_HIST_BASE_SHIFT: u8 = 4;
 /// x 8 sub-buckets = `0..262_143 us` at `1 us` base resolution with `<= 6.25%` quantile error).
 pub const DEFAULT_HDR_OCTAVES: usize = 16;
 
+const AUX_SYS: u8 = 1 << 0;
+const AUX_STREAM: u8 = 1 << 1;
+const AUX_POWER: u8 = 1 << 2;
+const AUX_LINK: u8 = 1 << 3;
+const AUX_SENSOR: u8 = 1 << 4;
+
 /// Zero-alloc bare-metal telemetry facade tying together stage budgets, frame-rate metering,
 /// latency percentiles, CPU load, scheduled wire emission, and an offline fault ring.
 ///
@@ -43,15 +49,9 @@ pub struct ChipTelemetry<const STAGES: usize, const FAULTS: usize> {
     scheduler: TelemetryScheduler,
     faults: FaultLog<FAULTS>,
     drop_count: u32,
-    emit_system_metrics: bool,
-    emit_stream_info: bool,
-    emit_power_metrics: bool,
-    emit_link_metrics: bool,
+    emit_aux: u8,
+    pending_aux: u8,
     pending_stats: bool,
-    pending_sys: bool,
-    pending_stream: bool,
-    pending_power: bool,
-    pending_link: bool,
     pending_budget: bool,
     pending_param_snapshot: bool,
 }
@@ -61,8 +61,8 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
     ///
     /// By default, latency stats accumulate across the session (`window_samples = u32::MAX`);
     /// chain [`Self::with_window`], [`Self::with_hdr_latency`], [`Self::with_system_metrics`]
-    /// (`0x07`), [`Self::with_stream_info`] (`0x08`), [`Self::with_power_metrics`] (`0x09`), and
-    /// [`Self::with_link_metrics`] (`0x0A`) as needed.
+    /// (`0x07`), [`Self::with_stream_info`] (`0x08`), [`Self::with_power_metrics`] (`0x09`),
+    /// [`Self::with_link_metrics`] (`0x0A`), and [`Self::with_sensor_metrics`] (`0x0B`) as needed.
     pub const fn new(target_us: u32, config: TelemetryConfig) -> Self {
         Self {
             budget: PipelineBudget::new(target_us),
@@ -73,15 +73,9 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
             scheduler: TelemetryScheduler::new(config),
             faults: FaultLog::new(),
             drop_count: 0,
-            emit_system_metrics: false,
-            emit_stream_info: false,
-            emit_power_metrics: false,
-            emit_link_metrics: false,
+            emit_aux: 0,
+            pending_aux: 0,
             pending_stats: false,
-            pending_sys: false,
-            pending_stream: false,
-            pending_power: false,
-            pending_link: false,
             pending_budget: false,
             pending_param_snapshot: config.emit_params_on_start,
         }
@@ -161,72 +155,79 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         }
     }
 
+    #[inline]
+    fn set_emit_aux(&mut self, bit: u8, enable: bool) {
+        if enable {
+            self.emit_aux |= bit;
+        } else {
+            self.emit_aux &= !bit;
+            self.pending_aux &= !bit;
+        }
+    }
+
     /// Opts into scheduling tag `0x07` [`SystemMetrics`] frames on the same cadence as `0x05`
-    /// [`DeviceStats`] (emitted via [`Self::poll_next_wire_frame_with_sys`] or
-    /// [`Self::poll_next_device_frame_with_sys`]).
+    /// [`DeviceStats`].
     pub const fn with_system_metrics(mut self) -> Self {
-        self.emit_system_metrics = true;
+        self.emit_aux |= AUX_SYS;
         self
     }
 
     /// Enables or disables automatic tag `0x07` [`SystemMetrics`] scheduling at runtime.
     #[inline]
     pub fn set_emit_system_metrics(&mut self, enable: bool) {
-        self.emit_system_metrics = enable;
-        if !enable {
-            self.pending_sys = false;
-        }
+        self.set_emit_aux(AUX_SYS, enable);
     }
 
     /// Opts into scheduling tag `0x08` [`StreamInfo`] frames on the same cadence as `0x05`
-    /// [`DeviceStats`] (emitted via [`Self::poll_next_wire_frame_full`] or
-    /// [`Self::poll_next_device_frame_full`]).
+    /// [`DeviceStats`].
     pub const fn with_stream_info(mut self) -> Self {
-        self.emit_stream_info = true;
+        self.emit_aux |= AUX_STREAM;
         self
     }
 
     /// Enables or disables automatic tag `0x08` [`StreamInfo`] scheduling at runtime.
     #[inline]
     pub fn set_emit_stream_info(&mut self, enable: bool) {
-        self.emit_stream_info = enable;
-        if !enable {
-            self.pending_stream = false;
-        }
+        self.set_emit_aux(AUX_STREAM, enable);
     }
 
     /// Opts into scheduling tag `0x09` [`PowerMetrics`] frames on the same cadence as `0x05`
-    /// [`DeviceStats`] (emitted via [`Self::poll_next_wire_frame_all`] or
-    /// [`Self::poll_next_device_frame_all`]).
+    /// [`DeviceStats`].
     pub const fn with_power_metrics(mut self) -> Self {
-        self.emit_power_metrics = true;
+        self.emit_aux |= AUX_POWER;
         self
     }
 
     /// Enables or disables automatic tag `0x09` [`PowerMetrics`] scheduling at runtime.
     #[inline]
     pub fn set_emit_power_metrics(&mut self, enable: bool) {
-        self.emit_power_metrics = enable;
-        if !enable {
-            self.pending_power = false;
-        }
+        self.set_emit_aux(AUX_POWER, enable);
     }
 
     /// Opts into scheduling tag `0x0A` [`LinkMetrics`] frames on the same cadence as `0x05`
-    /// [`DeviceStats`] (emitted via [`Self::poll_next_wire_frame_extras`] or
-    /// [`Self::poll_next_device_frame_extras`]).
+    /// [`DeviceStats`].
     pub const fn with_link_metrics(mut self) -> Self {
-        self.emit_link_metrics = true;
+        self.emit_aux |= AUX_LINK;
         self
     }
 
     /// Enables or disables automatic tag `0x0A` [`LinkMetrics`] scheduling at runtime.
     #[inline]
     pub fn set_emit_link_metrics(&mut self, enable: bool) {
-        self.emit_link_metrics = enable;
-        if !enable {
-            self.pending_link = false;
-        }
+        self.set_emit_aux(AUX_LINK, enable);
+    }
+
+    /// Opts into scheduling tag `0x0B` [`super::SensorMetrics`] frames on the same cadence as
+    /// `0x05` [`DeviceStats`].
+    pub const fn with_sensor_metrics(mut self) -> Self {
+        self.emit_aux |= AUX_SENSOR;
+        self
+    }
+
+    /// Enables or disables automatic tag `0x0B` [`super::SensorMetrics`] scheduling at runtime.
+    #[inline]
+    pub fn set_emit_sensor_metrics(&mut self, enable: bool) {
+        self.set_emit_aux(AUX_SENSOR, enable);
     }
 
     /// Records one pipeline stage duration in microseconds (`0..STAGES`).
@@ -277,18 +278,7 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         let due = self.scheduler.on_frame(status);
         if due.budget {
             self.pending_stats = true;
-            if self.emit_system_metrics {
-                self.pending_sys = true;
-            }
-            if self.emit_stream_info {
-                self.pending_stream = true;
-            }
-            if self.emit_power_metrics {
-                self.pending_power = true;
-            }
-            if self.emit_link_metrics {
-                self.pending_link = true;
-            }
+            self.pending_aux |= self.emit_aux;
             self.pending_budget = true;
         }
         if due.params {
@@ -332,25 +322,31 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
     /// Queues an immediate `0x07` `SystemMetrics` frame on the next `_with_sys` / `_full` poll.
     #[inline]
     pub fn request_system_metrics(&mut self) {
-        self.pending_sys = true;
+        self.pending_aux |= AUX_SYS;
     }
 
     /// Queues an immediate `0x08` `StreamInfo` frame on the next `_full` / `_all` poll.
     #[inline]
     pub fn request_stream_info(&mut self) {
-        self.pending_stream = true;
+        self.pending_aux |= AUX_STREAM;
     }
 
     /// Queues an immediate `0x09` `PowerMetrics` frame on the next `_all` / `_extras` poll.
     #[inline]
     pub fn request_power_metrics(&mut self) {
-        self.pending_power = true;
+        self.pending_aux |= AUX_POWER;
     }
 
     /// Queues an immediate `0x0A` `LinkMetrics` frame on the next `_extras` poll.
     #[inline]
     pub fn request_link_metrics(&mut self) {
-        self.pending_link = true;
+        self.pending_aux |= AUX_LINK;
+    }
+
+    /// Queues an immediate `0x0B` `SensorMetrics` frame on the next `_extras` poll.
+    #[inline]
+    pub fn request_sensor_metrics(&mut self) {
+        self.pending_aux |= AUX_SENSOR;
     }
 
     /// Queues an immediate `0x02` `PipelineBudget` frame on the next poll.
@@ -365,23 +361,12 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         self.pending_param_snapshot = true;
     }
 
-    /// Queues a full telemetry resync (`0x05` stats, optional `0x07` system metrics, optional
-    /// `0x08` stream info, `0x02` budget, `0x03` param snapshot, plus any retained `0x06` faults).
+    /// Queues a full telemetry resync (`0x05` stats, opted-in `0x07..=0x0B` auxiliary frames,
+    /// `0x02` budget, `0x03` param snapshot, plus any retained `0x06` faults).
     #[inline]
     pub fn request_reconnect_sync(&mut self) {
         self.pending_stats = true;
-        if self.emit_system_metrics {
-            self.pending_sys = true;
-        }
-        if self.emit_stream_info {
-            self.pending_stream = true;
-        }
-        if self.emit_power_metrics {
-            self.pending_power = true;
-        }
-        if self.emit_link_metrics {
-            self.pending_link = true;
-        }
+        self.pending_aux |= self.emit_aux;
         self.pending_budget = true;
         self.pending_param_snapshot = true;
     }
@@ -482,13 +467,15 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
             stream,
             power,
             link: None,
+            sensor: None,
         };
         self.poll_next_device_frame_extras(ctx, &extras, out_buf)
     }
 
-    /// Emits the highest-priority pending device telemetry frame across tags `0x02..=0x0A`
+    /// Emits the highest-priority pending device telemetry frame across tags `0x02..=0x0B`
     /// (`0x06` fault drain -> `0x05` `DeviceStats` -> `0x07` `SystemMetrics` -> `0x08`
-    /// `StreamInfo` -> `0x09` `PowerMetrics` -> `0x0A` `LinkMetrics` -> `0x02` `PipelineBudget`).
+    /// `StreamInfo` -> `0x09` `PowerMetrics` -> `0x0A` `LinkMetrics` -> `0x0B` `SensorMetrics` ->
+    /// `0x02` `PipelineBudget`).
     pub fn poll_next_device_frame_extras(
         &mut self,
         ctx: &DeviceContext,
@@ -573,14 +560,15 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
             stream,
             power,
             link: None,
+            sensor: None,
         };
         self.poll_next_wire_frame_extras(ctx, &extras, params, out_buf)
     }
 
-    /// Complete wire-frame emitter covering every chip telemetry tag (`0x02..=0x0A`) in priority
+    /// Complete wire-frame emitter covering every chip telemetry tag (`0x02..=0x0B`) in priority
     /// order: `0x06` fault drain -> `0x04` dirty param patch -> `0x05` `DeviceStats` -> `0x07`
-    /// `SystemMetrics` -> `0x08` `StreamInfo` -> `0x09` `PowerMetrics` -> `0x0A` `LinkMetrics`
-    /// -> `0x02` `PipelineBudget` -> `0x03` param snapshot.
+    /// `SystemMetrics` -> `0x08` `StreamInfo` -> `0x09` `PowerMetrics` -> `0x0A` `LinkMetrics` ->
+    /// `0x0B` `SensorMetrics` -> `0x02` `PipelineBudget` -> `0x03` param snapshot.
     #[cfg(feature = "chip-params")]
     pub fn poll_next_wire_frame_extras<const P: usize>(
         &mut self,
@@ -641,32 +629,39 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         extras: &TelemetryExtras<'_>,
         out_buf: &mut [u8],
     ) -> Option<usize> {
-        if self.pending_sys
+        if (self.pending_aux & AUX_SYS) != 0
             && let Some(m) = extras.system
             && let Ok(n) = m.encode(out_buf)
         {
-            self.pending_sys = false;
+            self.pending_aux &= !AUX_SYS;
             return Some(n);
         }
-        if self.pending_stream
+        if (self.pending_aux & AUX_STREAM) != 0
             && let Some(s) = extras.stream
             && let Ok(n) = s.encode(out_buf)
         {
-            self.pending_stream = false;
+            self.pending_aux &= !AUX_STREAM;
             return Some(n);
         }
-        if self.pending_power
+        if (self.pending_aux & AUX_POWER) != 0
             && let Some(p) = extras.power
             && let Ok(n) = p.encode(out_buf)
         {
-            self.pending_power = false;
+            self.pending_aux &= !AUX_POWER;
             return Some(n);
         }
-        if self.pending_link
+        if (self.pending_aux & AUX_LINK) != 0
             && let Some(l) = extras.link
             && let Ok(n) = l.encode(out_buf)
         {
-            self.pending_link = false;
+            self.pending_aux &= !AUX_LINK;
+            return Some(n);
+        }
+        if (self.pending_aux & AUX_SENSOR) != 0
+            && let Some(s) = extras.sensor
+            && let Ok(n) = s.encode(out_buf)
+        {
+            self.pending_aux &= !AUX_SENSOR;
             return Some(n);
         }
         None
@@ -682,15 +677,12 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         None
     }
 
-    /// Returns `true` when at least one device telemetry frame (faults, stats, system metrics,
-    /// stream info, power metrics, budget, or param snapshot) is queued for emission.
+    /// Returns `true` when at least one device telemetry frame (faults, stats, auxiliary metrics,
+    /// budget, or param snapshot) is queued for emission.
     pub const fn has_pending_frame(&self) -> bool {
         !self.faults.is_empty()
             || self.pending_stats
-            || self.pending_sys
-            || self.pending_stream
-            || self.pending_power
-            || self.pending_link
+            || self.pending_aux != 0
             || self.pending_budget
             || self.pending_param_snapshot
     }
@@ -770,10 +762,7 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         self.faults.reset();
         self.drop_count = 0;
         self.pending_stats = false;
-        self.pending_sys = false;
-        self.pending_stream = false;
-        self.pending_power = false;
-        self.pending_link = false;
+        self.pending_aux = 0;
         self.pending_budget = false;
         self.pending_param_snapshot = self.scheduler.config().emit_params_on_start;
     }

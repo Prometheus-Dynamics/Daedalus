@@ -67,6 +67,9 @@ mod chip_queue;
 #[path = "chip_scalar.rs"]
 mod chip_scalar;
 #[cfg(feature = "chip")]
+#[path = "chip_sensor.rs"]
+mod chip_sensor;
+#[cfg(feature = "chip")]
 #[path = "chip_slot_ring.rs"]
 mod chip_slot_ring;
 #[cfg(feature = "chip")]
