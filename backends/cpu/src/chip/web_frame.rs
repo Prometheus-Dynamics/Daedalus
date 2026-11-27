@@ -12,21 +12,39 @@ use super::display::DisplayMetrics;
 use super::stats::DeviceStats;
 use super::system_metrics::SystemMetrics;
 use super::vision::VisionMetrics;
+pub use super::web_frame_metrics::write_openmetrics_no_std;
 
 /// Maximum request-line length accepted by [`parse_http_request`] (prevents unbounded scanning).
 pub const MAX_REQUEST_LINE_LEN: usize = 256;
+/// Standard OpenMetrics 1.0 `Content-Type` header value.
+pub const OPENMETRICS_CONTENT_TYPE: &str =
+    "application/openmetrics-text; version=1.0.0; charset=utf-8";
 
-/// Parsed HTTP/1.1 `GET` route recognized by [`parse_http_request`].
+/// Decoded parameter control update from `POST /api/param?id=<u16>&val=<i32>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct ParamCommand {
+    /// Tunable parameter identifier (`0..=65535`).
+    pub id: u16,
+    /// Signed 32-bit integer parameter value (`i32::MIN..=i32::MAX`).
+    pub value: i32,
+}
+
+/// Parsed HTTP/1.1 route recognized by [`parse_http_request`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HttpRoute<'a> {
     /// `GET /` (main embedded status page).
     Index,
     /// `GET /api/status` (compact single-line JSON board telemetry).
     ApiStatus,
+    /// `GET /metrics` (zero-`core::fmt` OpenMetrics 1.0 text exposition).
+    Metrics,
     /// `GET /events` (Server-Sent Events live telemetry stream).
     Events,
     /// `GET /assets/<path>` with a validated, traversal-free relative asset path.
     Asset(&'a str),
+    /// `POST /api/param?id=<u16>&val=<i32>` live parameter control command.
+    SetParam(ParamCommand),
 }
 
 /// Errors returned by [`parse_http_request`].
@@ -72,10 +90,11 @@ pub struct WebFrameError;
 
 /// Parses the request line of an incoming HTTP/1.1 request with zero allocations.
 ///
-/// Recognizes `GET /`, `GET /api/status`, `GET /events`, and `GET /assets/<path>` (stripping any
-/// `?query` suffix). Rejects non-GET methods with [`HttpParseError::MethodNotAllowed`], unknown
-/// paths with [`HttpParseError::NotFound`], and any traversal (`..`, `\`, `%`, NUL, `//`, empty
-/// asset path) or malformed syntax with [`HttpParseError::BadRequest`].
+/// Recognizes `GET /`, `GET /api/status`, `GET /metrics`, `GET /events`, `GET /assets/<path>`,
+/// and `POST /api/param?id=<u16>&val=<i32>`. Rejects unsupported methods with
+/// [`HttpParseError::MethodNotAllowed`], unknown paths with [`HttpParseError::NotFound`], and
+/// traversal (`..`, `\`, `%`, NUL, `//`, empty asset path) or malformed syntax with
+/// [`HttpParseError::BadRequest`].
 pub fn parse_http_request(buf: &[u8]) -> Result<HttpRoute<'_>, HttpParseError> {
     let scan_len = if buf.len() > MAX_REQUEST_LINE_LEN {
         MAX_REQUEST_LINE_LEN
@@ -107,23 +126,31 @@ pub fn parse_http_request(buf: &[u8]) -> Result<HttpRoute<'_>, HttpParseError> {
     if method.is_empty() || !is_ascii_upper_token(method) {
         return Err(HttpParseError::BadRequest);
     }
-    if method != b"GET" {
-        return Err(HttpParseError::MethodNotAllowed);
-    }
     if raw_target.is_empty() || raw_target[0] != b'/' {
         return Err(HttpParseError::BadRequest);
     }
 
-    // Strip optional query string while still rejecting control chars / NUL in target.
+    // Reject control chars / NUL across the entire request target.
     for &b in raw_target {
         if !(0x21..0x7f).contains(&b) {
             return Err(HttpParseError::BadRequest);
         }
     }
-    let path_bytes = match find_byte(raw_target, b'?') {
-        Some(q) => &raw_target[..q],
-        None => raw_target,
+    let (path_bytes, query_bytes) = match find_byte(raw_target, b'?') {
+        Some(q) => (&raw_target[..q], Some(&raw_target[q + 1..])),
+        None => (raw_target, None),
     };
+
+    if method == b"POST" {
+        if path_bytes == b"/api/param" {
+            let q = query_bytes.ok_or(HttpParseError::BadRequest)?;
+            return Ok(HttpRoute::SetParam(parse_param_query(q)?));
+        }
+        return Err(HttpParseError::MethodNotAllowed);
+    }
+    if method != b"GET" {
+        return Err(HttpParseError::MethodNotAllowed);
+    }
 
     if path_bytes == b"/" {
         return Ok(HttpRoute::Index);
@@ -131,8 +158,14 @@ pub fn parse_http_request(buf: &[u8]) -> Result<HttpRoute<'_>, HttpParseError> {
     if path_bytes == b"/api/status" {
         return Ok(HttpRoute::ApiStatus);
     }
+    if path_bytes == b"/metrics" {
+        return Ok(HttpRoute::Metrics);
+    }
     if path_bytes == b"/events" {
         return Ok(HttpRoute::Events);
+    }
+    if path_bytes == b"/api/param" {
+        return Err(HttpParseError::MethodNotAllowed);
     }
     if let Some(asset) = path_bytes.strip_prefix(b"/assets/") {
         let asset_str = validate_asset_path(asset)?;
@@ -292,6 +325,30 @@ pub fn write_status_json_no_std(
     Ok(w.len())
 }
 
+/// Writes a compact zero-`core::fmt` JSON acknowledgement for a `POST /api/param` command:
+/// `{"ok":true,"id":3,"val":-42}` on success, or `{"ok":false,"id":3,"val":-42,"error":2}` on
+/// rejection.
+pub fn write_param_ack_json_no_std(
+    out: &mut [u8],
+    cmd: ParamCommand,
+    applied: bool,
+    err_code: u16,
+) -> Result<usize, WebFrameError> {
+    let mut w = ByteWriter::new(out);
+    w.bytes(b"{\"ok\":")?;
+    w.bool_lit(applied)?;
+    w.bytes(b",\"id\":")?;
+    w.u32(u32::from(cmd.id))?;
+    w.bytes(b",\"val\":")?;
+    w.i32(cmd.value)?;
+    if !applied {
+        w.bytes(b",\"error\":")?;
+        w.u32(u32::from(err_code))?;
+    }
+    w.byte(b'}')?;
+    Ok(w.len())
+}
+
 fn write_system_json(w: &mut ByteWriter<'_>, s: &SystemMetrics) -> Result<(), WebFrameError> {
     let count = usize::from(s.core_count).min(SystemMetrics::MAX_CORES);
     w.bytes(b"{\"core_count\":")?;
@@ -395,6 +452,101 @@ fn write_display_json(w: &mut ByteWriter<'_>, d: &DisplayMetrics) -> Result<(), 
     w.byte(b'}')
 }
 
+fn parse_param_query(mut query: &[u8]) -> Result<ParamCommand, HttpParseError> {
+    let mut id: Option<u16> = None;
+    let mut value: Option<i32> = None;
+    while !query.is_empty() {
+        let (part, rest) = match find_byte(query, b'&') {
+            Some(pos) => (&query[..pos], &query[pos + 1..]),
+            None => (query, &[][..]),
+        };
+        let eq = find_byte(part, b'=').ok_or(HttpParseError::BadRequest)?;
+        let key = &part[..eq];
+        let val = &part[eq + 1..];
+        if key == b"id" {
+            if id.is_some() {
+                return Err(HttpParseError::BadRequest);
+            }
+            id = Some(parse_u16_ascii(val)?);
+        } else if key == b"val" {
+            if value.is_some() {
+                return Err(HttpParseError::BadRequest);
+            }
+            value = Some(parse_i32_ascii(val)?);
+        } else {
+            return Err(HttpParseError::BadRequest);
+        }
+        query = rest;
+    }
+    Ok(ParamCommand {
+        id: id.ok_or(HttpParseError::BadRequest)?,
+        value: value.ok_or(HttpParseError::BadRequest)?,
+    })
+}
+
+fn parse_u16_ascii(bytes: &[u8]) -> Result<u16, HttpParseError> {
+    if bytes.is_empty() {
+        return Err(HttpParseError::BadRequest);
+    }
+    let mut acc: u32 = 0;
+    for &b in bytes {
+        if !b.is_ascii_digit() {
+            return Err(HttpParseError::BadRequest);
+        }
+        acc = acc
+            .checked_mul(10)
+            .and_then(|v| v.checked_add(u32::from(b - b'0')))
+            .ok_or(HttpParseError::BadRequest)?;
+        if acc > u32::from(u16::MAX) {
+            return Err(HttpParseError::BadRequest);
+        }
+    }
+    Ok(acc as u16)
+}
+
+fn parse_i32_ascii(bytes: &[u8]) -> Result<i32, HttpParseError> {
+    if bytes.is_empty() {
+        return Err(HttpParseError::BadRequest);
+    }
+    let (neg, digits) = if bytes[0] == b'-' {
+        (true, &bytes[1..])
+    } else if bytes[0] == b'+' {
+        (false, &bytes[1..])
+    } else {
+        (false, bytes)
+    };
+    if digits.is_empty() {
+        return Err(HttpParseError::BadRequest);
+    }
+    let limit: u32 = if neg {
+        i32::MIN.unsigned_abs()
+    } else {
+        i32::MAX as u32
+    };
+    let mut acc: u32 = 0;
+    for &b in digits {
+        if !b.is_ascii_digit() {
+            return Err(HttpParseError::BadRequest);
+        }
+        acc = acc
+            .checked_mul(10)
+            .and_then(|v| v.checked_add(u32::from(b - b'0')))
+            .ok_or(HttpParseError::BadRequest)?;
+        if acc > limit {
+            return Err(HttpParseError::BadRequest);
+        }
+    }
+    if neg {
+        if acc == i32::MIN.unsigned_abs() {
+            Ok(i32::MIN)
+        } else {
+            Ok(-(acc as i32))
+        }
+    } else {
+        Ok(acc as i32)
+    }
+}
+
 fn validate_asset_path(bytes: &[u8]) -> Result<&str, HttpParseError> {
     if bytes.is_empty() || bytes[0] == b'/' || bytes[bytes.len() - 1] == b'/' {
         return Err(HttpParseError::BadRequest);
@@ -474,24 +626,24 @@ fn find_crlf(haystack: &[u8]) -> Option<usize> {
     None
 }
 
-struct ByteWriter<'a> {
+pub(super) struct ByteWriter<'a> {
     buf: &'a mut [u8],
     pos: usize,
 }
 
 impl<'a> ByteWriter<'a> {
     #[inline]
-    fn new(buf: &'a mut [u8]) -> Self {
+    pub(super) fn new(buf: &'a mut [u8]) -> Self {
         Self { buf, pos: 0 }
     }
 
     #[inline]
-    fn len(&self) -> usize {
+    pub(super) fn len(&self) -> usize {
         self.pos
     }
 
     #[inline]
-    fn byte(&mut self, b: u8) -> Result<(), WebFrameError> {
+    pub(super) fn byte(&mut self, b: u8) -> Result<(), WebFrameError> {
         if self.pos < self.buf.len() {
             self.buf[self.pos] = b;
             self.pos += 1;
@@ -502,7 +654,7 @@ impl<'a> ByteWriter<'a> {
     }
 
     #[inline]
-    fn bytes(&mut self, src: &[u8]) -> Result<(), WebFrameError> {
+    pub(super) fn bytes(&mut self, src: &[u8]) -> Result<(), WebFrameError> {
         let end = self.pos.checked_add(src.len()).ok_or(WebFrameError)?;
         if end > self.buf.len() {
             return Err(WebFrameError);
@@ -513,11 +665,11 @@ impl<'a> ByteWriter<'a> {
     }
 
     #[inline]
-    fn bool_lit(&mut self, v: bool) -> Result<(), WebFrameError> {
+    pub(super) fn bool_lit(&mut self, v: bool) -> Result<(), WebFrameError> {
         self.bytes(if v { b"true" } else { b"false" })
     }
 
-    fn u32(&mut self, mut value: u32) -> Result<(), WebFrameError> {
+    pub(super) fn u32(&mut self, mut value: u32) -> Result<(), WebFrameError> {
         if value == 0 {
             return self.byte(b'0');
         }
@@ -532,14 +684,24 @@ impl<'a> ByteWriter<'a> {
     }
 
     #[inline]
-    fn tenths_u32(&mut self, value_x10: u32) -> Result<(), WebFrameError> {
+    pub(super) fn i32(&mut self, value: i32) -> Result<(), WebFrameError> {
+        if value < 0 {
+            self.byte(b'-')?;
+            self.u32(value.unsigned_abs())
+        } else {
+            self.u32(value as u32)
+        }
+    }
+
+    #[inline]
+    pub(super) fn tenths_u32(&mut self, value_x10: u32) -> Result<(), WebFrameError> {
         self.u32(value_x10 / 10)?;
         self.byte(b'.')?;
         self.byte(b'0' + (value_x10 % 10) as u8)
     }
 
     #[inline]
-    fn signed_tenths(&mut self, value_x10: i32) -> Result<(), WebFrameError> {
+    pub(super) fn signed_tenths(&mut self, value_x10: i32) -> Result<(), WebFrameError> {
         if value_x10 < 0 {
             self.byte(b'-')?;
             self.tenths_u32(value_x10.unsigned_abs())

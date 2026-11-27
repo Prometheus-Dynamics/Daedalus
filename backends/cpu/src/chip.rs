@@ -42,6 +42,7 @@ mod throughput;
 mod triple_slot;
 mod vision;
 pub mod web_frame;
+mod web_frame_metrics;
 pub mod wire;
 
 use daedalus_abi::{FixedError, StepCx};

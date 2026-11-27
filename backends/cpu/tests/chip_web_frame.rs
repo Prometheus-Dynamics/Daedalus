@@ -2,8 +2,9 @@
 //! framers, and compact zero-`core::fmt` board-status JSON serializer.
 
 use daedalus_cpu::chip::web_frame::{
-    HttpParseError, HttpRoute, HttpStatus, WebFrameError, parse_http_request, write_http_head,
-    write_http_response, write_sse_data_frame, write_sse_headers, write_status_json_no_std,
+    HttpParseError, HttpRoute, HttpStatus, OPENMETRICS_CONTENT_TYPE, ParamCommand, WebFrameError,
+    parse_http_request, write_http_head, write_http_response, write_openmetrics_no_std,
+    write_param_ack_json_no_std, write_sse_data_frame, write_sse_headers, write_status_json_no_std,
 };
 use daedalus_cpu::chip::{
     CameraMetrics, DeviceStats, DisplayMetrics, SystemMetrics, VisionMetrics,
@@ -23,6 +24,39 @@ fn parse_http_request_recognizes_routes_and_rejects_traversal_and_bad_methods() 
         parse_http_request(b"GET /events HTTP/1.1\r\nAccept: text/event-stream\r\n\r\n"),
         Ok(HttpRoute::Events)
     );
+    assert_eq!(
+        parse_http_request(b"GET /metrics HTTP/1.1\r\n\r\n"),
+        Ok(HttpRoute::Metrics)
+    );
+    assert_eq!(
+        parse_http_request(b"POST /api/param?id=7&val=-42 HTTP/1.1\r\n\r\n"),
+        Ok(HttpRoute::SetParam(ParamCommand { id: 7, value: -42 }))
+    );
+    assert_eq!(
+        parse_http_request(b"POST /api/param?val=-2147483648&id=65535 HTTP/1.1\r\n\r\n"),
+        Ok(HttpRoute::SetParam(ParamCommand {
+            id: 65535,
+            value: i32::MIN
+        }))
+    );
+    assert_eq!(
+        parse_http_request(b"GET /api/param?id=1&val=2 HTTP/1.1\r\n\r\n"),
+        Err(HttpParseError::MethodNotAllowed)
+    );
+    for bad_param in [
+        b"POST /api/param HTTP/1.1\r\n\r\n".as_slice(),
+        b"POST /api/param?id=1 HTTP/1.1\r\n\r\n".as_slice(),
+        b"POST /api/param?val=1 HTTP/1.1\r\n\r\n".as_slice(),
+        b"POST /api/param?id=65536&val=1 HTTP/1.1\r\n\r\n".as_slice(),
+        b"POST /api/param?id=1&val=2147483648 HTTP/1.1\r\n\r\n".as_slice(),
+        b"POST /api/param?id=1&val=2&extra=3 HTTP/1.1\r\n\r\n".as_slice(),
+        b"POST /api/param?id=1&id=2&val=3 HTTP/1.1\r\n\r\n".as_slice(),
+    ] {
+        assert_eq!(
+            parse_http_request(bad_param),
+            Err(HttpParseError::BadRequest)
+        );
+    }
     assert_eq!(
         parse_http_request(b"GET /assets/app.js HTTP/1.1\r\n\r\n"),
         Ok(HttpRoute::Asset("app.js"))
@@ -222,4 +256,57 @@ fn write_status_json_http_and_sse_frames_are_zero_fmt_valid_and_omit_min() {
     let sse = core::str::from_utf8(&sse_buf[..sn]).expect("utf8 sse");
     assert!(sse.starts_with("id: 7\nevent: fleet_statusEvil\ndata: {"));
     assert!(sse.ends_with("}\n\n"));
+
+    // Param command JSON ACK (ok + error + i32::MIN).
+    let mut ack_buf = [0u8; 64];
+    let an = write_param_ack_json_no_std(
+        &mut ack_buf,
+        ParamCommand {
+            id: 3,
+            value: i32::MIN,
+        },
+        true,
+        0,
+    )
+    .expect("ack ok");
+    assert_eq!(
+        core::str::from_utf8(&ack_buf[..an]).unwrap(),
+        "{\"ok\":true,\"id\":3,\"val\":-2147483648}"
+    );
+    let en =
+        write_param_ack_json_no_std(&mut ack_buf, ParamCommand { id: 3, value: 999 }, false, 2)
+            .expect("ack err");
+    assert_eq!(
+        core::str::from_utf8(&ack_buf[..en]).unwrap(),
+        "{\"ok\":false,\"id\":3,\"val\":999,\"error\":2}"
+    );
+
+    // Zero-fmt OpenMetrics 1.0 text exposition strictly omitting min.
+    let mut om_buf = [0u8; 2048];
+    let on = write_openmetrics_no_std(
+        &mut om_buf,
+        &stats,
+        Some(&sys),
+        Some(&cam),
+        Some(&vis),
+        Some(&disp),
+    )
+    .expect("write openmetrics");
+    let om = core::str::from_utf8(&om_buf[..on]).expect("utf8 openmetrics");
+    assert!(OPENMETRICS_CONTENT_TYPE.contains("application/openmetrics-text"));
+    assert!(om.contains("mcu_fps 60.0\n"));
+    assert!(om.contains("mcu_frame_latency_us{stat=\"avg\"} 14100\n"));
+    assert!(om.contains("mcu_frame_latency_us{stat=\"p50\"} 13900\n"));
+    assert!(om.contains("mcu_frame_latency_us{stat=\"p90\"} 15000\n"));
+    assert!(om.contains("mcu_frame_latency_us{stat=\"p99\"} 15600\n"));
+    assert!(om.contains("mcu_frame_latency_us{stat=\"max\"} 16000\n"));
+    assert!(om.contains("mcu_core_load_pct{core=\"0\"} 45.0\n"));
+    assert!(om.contains("mcu_chip_temp_celsius 41.5\n"));
+    assert!(om.contains("mcu_camera_exposure_us 8200\n"));
+    assert!(om.contains("mcu_vision_trk_us 1800\n"));
+    assert!(om.contains("mcu_display_refresh_hz 60.0\n"));
+    assert!(om.contains("mcu_display_stage_us{stage=\"draw\"} 2100\n"));
+    assert!(om.ends_with("# EOF\n"));
+    assert!(!om.contains("stat=\"min\""));
+    assert!(!om.contains("min_us"));
 }
