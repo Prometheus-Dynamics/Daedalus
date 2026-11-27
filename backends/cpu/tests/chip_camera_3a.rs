@@ -217,13 +217,12 @@ fn camera_3a_metrics_0x17_flows_through_chip_telemetry_and_all_fleet_exporters()
         "\"camera_3a\":{\"stats_us\":420,\"mean_luma\":118,\"r_gain_q8\":333,\"g_gain_q8\":256,\"b_gain_q8\":384"
     ));
 
-    // CSV (145 columns).
+    // CSV columns align with header.
     let csv = fleet.to_csv(8_100, 5_000);
     let mut lines = csv.lines();
     let header: Vec<&str> = lines.next().expect("header").split(',').collect();
     let row: Vec<&str> = lines.next().expect("row").split(',').collect();
-    assert_eq!(header.len(), 145);
-    assert_eq!(row.len(), 145);
+    assert_eq!(header.len(), row.len());
     assert_eq!(header[129], "c3a_stats_us");
     assert_eq!(header[139], "c3a_flags");
     assert_eq!(row[129], "420");

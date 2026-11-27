@@ -10,8 +10,8 @@ use alloc::vec::Vec;
 use core::fmt::Write as _;
 
 use crate::chip::{
-    Camera3aMetrics, ColorBlobMetrics, DisplayMetrics, FlowMetrics, PoseMetrics, StageTimeline,
-    StereoMetrics, StreamInfo, VisualOdometryMetrics,
+    Camera3aMetrics, ColorBlobMetrics, DisplayMetrics, FlowMetrics, MultiTagPoseMetrics,
+    PoseMetrics, StageTimeline, StereoMetrics, StreamInfo, VisualOdometryMetrics,
 };
 use crate::fleet::{DeviceRecord, FleetTelemetry};
 use crate::fleet_alerts::{
@@ -439,6 +439,13 @@ fn write_board_status(
         None => out.push_str("null"),
     }
 
+    // Multi-tag 6-DOF field-frame pose.
+    out.push_str(",\"multi_tag_pose\":");
+    match rec.multi_tag_pose_metrics {
+        Some(m) => write_multi_tag_pose(out, &m),
+        None => out.push_str("null"),
+    }
+
     // Bounded history ring (last TELEMETRY_HISTORY_CAP samples: FPS, AVG, P99; strictly no min).
     out.push_str(",\"history\":");
     write_history(out, rec);
@@ -699,6 +706,30 @@ fn write_camera_3a(out: &mut String, c: &Camera3aMetrics) {
         c.is_af_locked(),
         c.is_clipping(),
         c.is_low_light()
+    );
+}
+
+fn write_multi_tag_pose(out: &mut String, m: &MultiTagPoseMetrics) {
+    let _ = write!(
+        out,
+        "{{\"solve_us\":{},\"reproj_err_mpix\":{},\"field_x_mm\":{},\"field_y_mm\":{},\"field_z_mm\":{},\"roll_cdeg\":{},\"pitch_cdeg\":{},\"yaw_cdeg\":{},\"tags_used\":{},\"iterations\":{},\"flags\":{},\"converged\":{},\"multi_tag\":{},\"fallback_single\":{},\"high_reproj\":{},\"outlier_rejected\":{},\"stale\":{}}}",
+        m.solve_us,
+        m.reproj_err_mpix,
+        m.field_x_mm,
+        m.field_y_mm,
+        m.field_z_mm,
+        m.roll_cdeg,
+        m.pitch_cdeg,
+        m.yaw_cdeg,
+        m.tags_used,
+        m.iterations,
+        m.flags,
+        m.is_converged(),
+        m.is_multi_tag(),
+        m.is_fallback_single(),
+        m.is_high_reproj(),
+        m.is_outlier_rejected(),
+        m.is_stale()
     );
 }
 

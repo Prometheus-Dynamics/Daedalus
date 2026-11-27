@@ -11,7 +11,7 @@ use crate::chip::StreamInfo;
 use crate::fleet::FleetTelemetry;
 use crate::fleet_bench::FleetBenchTable;
 
-const FLEET_CSV_HEADER: &str = "device_id,status,age_ms,stream_width,stream_height,stream_fourcc,detected_count,fps,avg_us,p50_us,p90_us,p99_us,max_us,cpu_pct,sram_used_kb,sram_total_kb,psram_used_kb,psram_total_kb,power_mw,energy_uwh,link_tx_bps,link_rx_bps,link_rx_errors,link_busy_drops,link_reconnects,link_rtt_us,sensor_roll_cdeg,sensor_pitch_cdeg,sensor_yaw_cdeg,sensor_mag_heading_cdeg,sensor_pressure_pa,sensor_humidity_pct_x100,boot_count,reset_reason,crash_count,wdt_count,active_slot,firmware_version,firmware_hash,boot_uptime_ms,cam_width,cam_height,cam_fps,cam_exposure_us,cam_gain_q8,cam_disp_boost_q8,cam_mean_luma,cam_wb_r_q8,cam_wb_g_q8,cam_wb_b_q8,cam_csi_drops,cam_display_underruns,vis_width,vis_height,vis_full_us,vis_trk_us,vis_detected_count,vis_relock_hits,vis_fallback_count,vis_pose_count,vis_subpx_err_x100,vis_mode_flags,stage_count,stage_total_us,stage_summary,pose_tag_id,pose_tag_count,pose_flags,pose_tx_mm,pose_ty_mm,pose_tz_mm,pose_roll_cdeg,pose_pitch_cdeg,pose_yaw_cdeg,pose_reproj_err_x100,pose_solve_us,cycle_count,cycle_total_us,cycle_total_k,cycle_cpu_mhz,cycle_summary,flow_corners,flow_tracks_ok,flow_inliers,flow_blobs,flow_ego_dx_q4,flow_ego_dy_q4,flow_mad_q4,flow_detect_us,flow_track_us,flow_flags,disp_panel_w,disp_panel_h,disp_refresh_hz_x10,disp_backlight_permille,disp_draw_us,disp_commit_us,disp_vsync_wait_us,disp_underruns,disp_vsync_timeouts,disp_touch_x,disp_touch_y,disp_flags,stereo_disparity_us,stereo_valid_pct_x100,stereo_lrc_rejected_pct_x100,stereo_nearest_depth_mm,stereo_nearest_sector_idx,stereo_max_disparity,stereo_baseline_um_x10,stereo_focal_px,stereo_flags,blob_mask_us,blob_morph_us,blob_blob_us,blob_count,blob_largest_area_px,blob_largest_cx,blob_largest_cy,blob_gate_id,blob_flags,vo_us,vo_matches,vo_inliers,vo_dx_q4,vo_dy_q4,vo_yaw_cdeg,vo_scale_q12,vo_flags,c3a_stats_us,c3a_mean_luma,c3a_r_gain_q8,c3a_g_gain_q8,c3a_b_gain_q8,c3a_shadow_clip_pct_x100,c3a_highlight_clip_pct_x100,c3a_focus_score,c3a_exposure_us,c3a_gain_q8,c3a_flags,chip_temp_c,heap_used_bytes,overruns,fault_total,param_count\r\n";
+const FLEET_CSV_HEADER: &str = "device_id,status,age_ms,stream_width,stream_height,stream_fourcc,detected_count,fps,avg_us,p50_us,p90_us,p99_us,max_us,cpu_pct,sram_used_kb,sram_total_kb,psram_used_kb,psram_total_kb,power_mw,energy_uwh,link_tx_bps,link_rx_bps,link_rx_errors,link_busy_drops,link_reconnects,link_rtt_us,sensor_roll_cdeg,sensor_pitch_cdeg,sensor_yaw_cdeg,sensor_mag_heading_cdeg,sensor_pressure_pa,sensor_humidity_pct_x100,boot_count,reset_reason,crash_count,wdt_count,active_slot,firmware_version,firmware_hash,boot_uptime_ms,cam_width,cam_height,cam_fps,cam_exposure_us,cam_gain_q8,cam_disp_boost_q8,cam_mean_luma,cam_wb_r_q8,cam_wb_g_q8,cam_wb_b_q8,cam_csi_drops,cam_display_underruns,vis_width,vis_height,vis_full_us,vis_trk_us,vis_detected_count,vis_relock_hits,vis_fallback_count,vis_pose_count,vis_subpx_err_x100,vis_mode_flags,stage_count,stage_total_us,stage_summary,pose_tag_id,pose_tag_count,pose_flags,pose_tx_mm,pose_ty_mm,pose_tz_mm,pose_roll_cdeg,pose_pitch_cdeg,pose_yaw_cdeg,pose_reproj_err_x100,pose_solve_us,cycle_count,cycle_total_us,cycle_total_k,cycle_cpu_mhz,cycle_summary,flow_corners,flow_tracks_ok,flow_inliers,flow_blobs,flow_ego_dx_q4,flow_ego_dy_q4,flow_mad_q4,flow_detect_us,flow_track_us,flow_flags,disp_panel_w,disp_panel_h,disp_refresh_hz_x10,disp_backlight_permille,disp_draw_us,disp_commit_us,disp_vsync_wait_us,disp_underruns,disp_vsync_timeouts,disp_touch_x,disp_touch_y,disp_flags,stereo_disparity_us,stereo_valid_pct_x100,stereo_lrc_rejected_pct_x100,stereo_nearest_depth_mm,stereo_nearest_sector_idx,stereo_max_disparity,stereo_baseline_um_x10,stereo_focal_px,stereo_flags,blob_mask_us,blob_morph_us,blob_blob_us,blob_count,blob_largest_area_px,blob_largest_cx,blob_largest_cy,blob_gate_id,blob_flags,vo_us,vo_matches,vo_inliers,vo_dx_q4,vo_dy_q4,vo_yaw_cdeg,vo_scale_q12,vo_flags,c3a_stats_us,c3a_mean_luma,c3a_r_gain_q8,c3a_g_gain_q8,c3a_b_gain_q8,c3a_shadow_clip_pct_x100,c3a_highlight_clip_pct_x100,c3a_focus_score,c3a_exposure_us,c3a_gain_q8,c3a_flags,mp_solve_us,mp_reproj_err_mpix,mp_field_x_mm,mp_field_y_mm,mp_field_z_mm,mp_roll_cdeg,mp_pitch_cdeg,mp_yaw_cdeg,mp_tags_used,mp_iterations,mp_flags,chip_temp_c,heap_used_bytes,overruns,fault_total,param_count\r\n";
 
 const BENCH_CSV_HEADER: &str = "device_id,width,height,fourcc,samples,fps,avg_us,p50_us,p90_us,p99_us,max_us,tier_met_fps,core0_pct,core1_pct,core2_pct,core3_pct,peak_chip_temp_c,peak_sensor_temp_c,sram_used_kb,sram_total_kb,sram_headroom_kb,psram_used_kb,psram_total_kb,psram_headroom_kb\r\n";
 
@@ -340,6 +340,27 @@ pub(crate) fn fleet_to_csv(fleet: &FleetTelemetry, now_ms: u64, stale_after_ms: 
                     c.exposure_us,
                     c.gain_q8,
                     c.flags
+                );
+            }
+            None => out.push_str(",,,,,,,,,,,"),
+        }
+
+        match rec.multi_tag_pose_metrics {
+            Some(m) => {
+                let _ = write!(
+                    out,
+                    ",{},{},{},{},{},{},{},{},{},{},{}",
+                    m.solve_us,
+                    m.reproj_err_mpix,
+                    m.field_x_mm,
+                    m.field_y_mm,
+                    m.field_z_mm,
+                    m.roll_cdeg,
+                    m.pitch_cdeg,
+                    m.yaw_cdeg,
+                    m.tags_used,
+                    m.iterations,
+                    m.flags
                 );
             }
             None => out.push_str(",,,,,,,,,,,"),

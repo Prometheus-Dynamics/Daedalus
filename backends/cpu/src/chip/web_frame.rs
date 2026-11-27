@@ -11,6 +11,7 @@ use super::camera::CameraMetrics;
 use super::camera_3a::Camera3aMetrics;
 use super::color_blob::ColorBlobMetrics;
 use super::display::DisplayMetrics;
+use super::multi_tag_pose::MultiTagPoseMetrics;
 use super::stats::DeviceStats;
 use super::stereo::StereoMetrics;
 use super::system_metrics::SystemMetrics;
@@ -275,6 +276,7 @@ pub struct StatusMetrics<'a> {
     pub color_blob: Option<&'a ColorBlobMetrics>,
     pub vo: Option<&'a VisualOdometryMetrics>,
     pub camera_3a: Option<&'a Camera3aMetrics>,
+    pub multi_tag_pose: Option<&'a MultiTagPoseMetrics>,
 }
 
 impl<'a> StatusMetrics<'a> {
@@ -287,6 +289,7 @@ impl<'a> StatusMetrics<'a> {
         color_blob: None,
         vo: None,
         camera_3a: None,
+        multi_tag_pose: None,
     };
 
     pub const fn with_system(mut self, system: &'a SystemMetrics) -> Self {
@@ -328,6 +331,11 @@ impl<'a> StatusMetrics<'a> {
         self.camera_3a = Some(camera_3a);
         self
     }
+
+    pub const fn with_multi_tag_pose(mut self, multi_tag_pose: &'a MultiTagPoseMetrics) -> Self {
+        self.multi_tag_pose = Some(multi_tag_pose);
+        self
+    }
 }
 
 /// Writes a compact single-line RFC 8259 JSON board-status snapshot directly into `out` with zero
@@ -355,6 +363,7 @@ pub fn write_status_json_no_std(
             color_blob: None,
             vo: None,
             camera_3a: None,
+            multi_tag_pose: None,
         },
     )
 }
@@ -420,25 +429,25 @@ pub fn write_status_json_with_metrics_no_std(
         Some(disp) => super::web_frame_metrics::write_display_json(&mut w, disp)?,
         None => w.bytes(b"null")?,
     }
-    w.bytes(b",\"stereo\":")?;
-    match metrics.stereo {
-        Some(st) => super::web_frame_metrics::write_stereo_json(&mut w, st)?,
-        None => w.bytes(b"null")?,
+    if let Some(st) = metrics.stereo {
+        w.bytes(b",\"stereo\":")?;
+        super::web_frame_metrics::write_stereo_json(&mut w, st)?;
     }
-    w.bytes(b",\"color_blob\":")?;
-    match metrics.color_blob {
-        Some(cb) => super::web_frame_metrics::write_color_blob_json(&mut w, cb)?,
-        None => w.bytes(b"null")?,
+    if let Some(cb) = metrics.color_blob {
+        w.bytes(b",\"color_blob\":")?;
+        super::web_frame_metrics::write_color_blob_json(&mut w, cb)?;
     }
-    w.bytes(b",\"vo\":")?;
-    match metrics.vo {
-        Some(vo) => super::web_frame_metrics::write_vo_json(&mut w, vo)?,
-        None => w.bytes(b"null")?,
+    if let Some(vo) = metrics.vo {
+        w.bytes(b",\"vo\":")?;
+        super::web_frame_metrics::write_vo_json(&mut w, vo)?;
     }
-    w.bytes(b",\"camera_3a\":")?;
-    match metrics.camera_3a {
-        Some(c3a) => super::web_frame_metrics::write_camera_3a_json(&mut w, c3a)?,
-        None => w.bytes(b"null")?,
+    if let Some(c3a) = metrics.camera_3a {
+        w.bytes(b",\"camera_3a\":")?;
+        super::web_frame_metrics::write_camera_3a_json(&mut w, c3a)?;
+    }
+    if let Some(mp) = metrics.multi_tag_pose {
+        w.bytes(b",\"multi_tag_pose\":")?;
+        super::web_frame_metrics::write_multi_tag_pose_json(&mut w, mp)?;
     }
     w.byte(b'}')?;
     Ok(w.len())

@@ -22,6 +22,7 @@ mod link;
 mod log_linear_hist;
 mod memory;
 mod metrics;
+mod multi_tag_pose;
 mod nv_blob;
 #[cfg(feature = "chip-params")]
 mod param;
@@ -86,6 +87,7 @@ pub use metrics::{
 pub use metrics::{
     PipelineBudgetReport, StageMetricsReport, decode_pipeline_budget, decode_stage_metrics,
 };
+pub use multi_tag_pose::MultiTagPoseMetrics;
 pub use nv_blob::{
     NV_BLOB_HEADER_LEN, NV_BLOB_MAGIC, NV_BLOB_OVERHEAD, NV_BLOB_TRAILER_LEN, NV_BLOB_VERSION,
     crc32c, crc32c_update,

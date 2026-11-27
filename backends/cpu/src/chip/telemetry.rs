@@ -13,6 +13,7 @@ use super::display::DisplayMetrics;
 use super::flow::FlowMetrics;
 use super::link::LinkMetrics;
 use super::metrics::BudgetStatus;
+use super::multi_tag_pose::MultiTagPoseMetrics;
 use super::pose::PoseMetrics;
 use super::power::PowerMetrics;
 use super::sensor::SensorMetrics;
@@ -230,13 +231,14 @@ pub(crate) const AUX_STEREO: u32 = 1 << 13;
 pub(crate) const AUX_COLOR_BLOB: u32 = 1 << 14;
 pub(crate) const AUX_VO: u32 = 1 << 15;
 pub(crate) const AUX_CAMERA_3A: u32 = 1 << 16;
+pub(crate) const AUX_MULTI_TAG_POSE: u32 = 1 << 17;
 
 /// Optional auxiliary telemetry snapshots (`0x07` [`SystemMetrics`], `0x08` [`StreamInfo`],
 /// `0x09` [`PowerMetrics`], `0x0A` [`LinkMetrics`], `0x0B` [`SensorMetrics`], `0x0C`
 /// [`BootMetrics`], `0x0D` [`CameraMetrics`], `0x0E` [`VisionMetrics`], `0x0F` [`StageTimeline`],
 /// `0x10` [`PoseMetrics`], `0x11` [`CycleProfile`], `0x12` [`FlowMetrics`], `0x13`
 /// [`DisplayMetrics`], `0x14` [`StereoMetrics`], `0x15` [`ColorBlobMetrics`], `0x16`
-/// [`VisualOdometryMetrics`], `0x17` [`Camera3aMetrics`]) passed to
+/// [`VisualOdometryMetrics`], `0x17` [`Camera3aMetrics`], `0x18` [`MultiTagPoseMetrics`]) passed to
 /// [`super::ChipTelemetry::poll_next_device_frame_extras`] and
 /// [`super::ChipTelemetry::poll_next_wire_frame_extras`].
 #[derive(Clone, Copy, Debug, Default)]
@@ -258,6 +260,7 @@ pub struct TelemetryExtras<'a> {
     pub color_blob: Option<&'a ColorBlobMetrics>,
     pub vo: Option<&'a VisualOdometryMetrics>,
     pub camera_3a: Option<&'a Camera3aMetrics>,
+    pub multi_tag_pose: Option<&'a MultiTagPoseMetrics>,
 }
 
 impl<'a> TelemetryExtras<'a> {
@@ -279,6 +282,7 @@ impl<'a> TelemetryExtras<'a> {
         color_blob: None,
         vo: None,
         camera_3a: None,
+        multi_tag_pose: None,
     };
 
     pub const fn with_system(mut self, system: &'a SystemMetrics) -> Self {
@@ -363,6 +367,11 @@ impl<'a> TelemetryExtras<'a> {
 
     pub const fn with_camera_3a(mut self, camera_3a: &'a Camera3aMetrics) -> Self {
         self.camera_3a = Some(camera_3a);
+        self
+    }
+
+    pub const fn with_multi_tag_pose(mut self, multi_tag_pose: &'a MultiTagPoseMetrics) -> Self {
+        self.multi_tag_pose = Some(multi_tag_pose);
         self
     }
 
@@ -484,6 +493,13 @@ impl<'a> TelemetryExtras<'a> {
             && let Ok(n) = c.encode(out_buf)
         {
             *pending_aux &= !AUX_CAMERA_3A;
+            return Some(n);
+        }
+        if (*pending_aux & AUX_MULTI_TAG_POSE) != 0
+            && let Some(m) = self.multi_tag_pose
+            && let Ok(n) = m.encode(out_buf)
+        {
+            *pending_aux &= !AUX_MULTI_TAG_POSE;
             return Some(n);
         }
         None

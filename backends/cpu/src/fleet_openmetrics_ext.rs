@@ -1,6 +1,6 @@
-//! Extended OpenMetrics / Prometheus exposition families (`0x0F..=0x17`: `StageTimeline`,
+//! Extended OpenMetrics / Prometheus exposition families (`0x0F..=0x18`: `StageTimeline`,
 //! `PoseMetrics`, `CycleProfile`, `FlowMetrics`, `DisplayMetrics`, `StereoMetrics`,
-//! `ColorBlobMetrics`, `VisualOdometryMetrics`, and `Camera3aMetrics`).
+//! `ColorBlobMetrics`, `VisualOdometryMetrics`, `Camera3aMetrics`, and `MultiTagPoseMetrics`).
 
 use alloc::string::String;
 use core::fmt::Write as _;
@@ -494,6 +494,66 @@ pub(crate) fn render_ext_families(
                 out.push_str("\",end=\"highlight\"} ");
                 write_tenths(out, c.highlight_clip_pct_x10());
                 out.push('\n');
+            }
+        }
+    }
+
+    // 23. MultiTagPoseMetrics families (emitted only when at least one device reports tag 0x18)
+    if devices
+        .iter()
+        .any(|(_, r)| r.multi_tag_pose_metrics.is_some())
+    {
+        out.push_str("# HELP mcu_multitag_solve_us Multi-tag 6-DOF pose solve duration in us.\n");
+        out.push_str("# TYPE mcu_multitag_solve_us gauge\n");
+        for &(id, rec) in devices {
+            if let Some(m) = rec.multi_tag_pose_metrics {
+                out.push_str("mcu_multitag_solve_us{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", m.solve_us);
+            }
+        }
+        out.push_str(
+            "# HELP mcu_multitag_reproj_err_mpix Multi-tag RMS reprojection error in millipixels.\n",
+        );
+        out.push_str("# TYPE mcu_multitag_reproj_err_mpix gauge\n");
+        for &(id, rec) in devices {
+            if let Some(m) = rec.multi_tag_pose_metrics {
+                out.push_str("mcu_multitag_reproj_err_mpix{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", m.reproj_err_mpix);
+            }
+        }
+        out.push_str("# HELP mcu_multitag_tags_used Number of fiducial tags fused into pose.\n");
+        out.push_str("# TYPE mcu_multitag_tags_used gauge\n");
+        for &(id, rec) in devices {
+            if let Some(m) = rec.multi_tag_pose_metrics {
+                out.push_str("mcu_multitag_tags_used{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", m.tags_used);
+            }
+        }
+        out.push_str("# HELP mcu_multitag_iterations Nonlinear solver iterations executed.\n");
+        out.push_str("# TYPE mcu_multitag_iterations gauge\n");
+        for &(id, rec) in devices {
+            if let Some(m) = rec.multi_tag_pose_metrics {
+                out.push_str("mcu_multitag_iterations{device=\"");
+                write_escaped_label(out, id);
+                let _ = writeln!(out, "\"}} {}", m.iterations);
+            }
+        }
+        out.push_str("# HELP mcu_multitag_field_mm Field-frame translation coordinates in mm.\n");
+        out.push_str("# TYPE mcu_multitag_field_mm gauge\n");
+        for &(id, rec) in devices {
+            if let Some(m) = rec.multi_tag_pose_metrics {
+                for (axis, mm) in [
+                    ("x", m.field_x_mm),
+                    ("y", m.field_y_mm),
+                    ("z", m.field_z_mm),
+                ] {
+                    out.push_str("mcu_multitag_field_mm{device=\"");
+                    write_escaped_label(out, id);
+                    let _ = writeln!(out, "\",axis=\"{axis}\"}} {mm}");
+                }
             }
         }
     }

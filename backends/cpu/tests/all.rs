@@ -87,6 +87,9 @@ mod chip_log_linear;
 #[cfg(feature = "chip")]
 #[path = "chip_metrics.rs"]
 mod chip_metrics;
+#[cfg(feature = "chip")]
+#[path = "chip_multi_tag_pose.rs"]
+mod chip_multi_tag_pose;
 #[cfg(all(feature = "std", feature = "chip-params"))]
 #[path = "chip_openmetrics.rs"]
 mod chip_openmetrics;

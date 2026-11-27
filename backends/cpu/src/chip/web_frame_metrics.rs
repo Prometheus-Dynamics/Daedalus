@@ -5,6 +5,7 @@ use super::camera::CameraMetrics;
 use super::camera_3a::Camera3aMetrics;
 use super::color_blob::ColorBlobMetrics;
 use super::display::DisplayMetrics;
+use super::multi_tag_pose::MultiTagPoseMetrics;
 use super::stats::DeviceStats;
 use super::stereo::StereoMetrics;
 use super::system_metrics::SystemMetrics;
@@ -35,6 +36,7 @@ pub fn write_openmetrics_no_std(
             color_blob: None,
             vo: None,
             camera_3a: None,
+            multi_tag_pose: None,
         },
     )
 }
@@ -204,6 +206,24 @@ pub fn write_openmetrics_with_metrics_no_std(
         w.tenths_u32(c.shadow_clip_pct_x10())?;
         w.bytes(b"\nmcu_camera_3a_clip_pct{end=\"highlight\"} ")?;
         w.tenths_u32(c.highlight_clip_pct_x10())?;
+        w.byte(b'\n')?;
+    }
+
+    if let Some(m) = metrics.multi_tag_pose {
+        w.bytes(b"# TYPE mcu_multitag_solve_us gauge\nmcu_multitag_solve_us ")?;
+        w.u32(m.solve_us)?;
+        w.bytes(b"\n# TYPE mcu_multitag_reproj_err_mpix gauge\nmcu_multitag_reproj_err_mpix ")?;
+        w.u32(m.reproj_err_mpix)?;
+        w.bytes(b"\n# TYPE mcu_multitag_tags_used gauge\nmcu_multitag_tags_used ")?;
+        w.u32(u32::from(m.tags_used))?;
+        w.bytes(b"\n# TYPE mcu_multitag_iterations gauge\nmcu_multitag_iterations ")?;
+        w.u32(u32::from(m.iterations))?;
+        w.bytes(b"\n# TYPE mcu_multitag_field_mm gauge\nmcu_multitag_field_mm{axis=\"x\"} ")?;
+        w.i32(m.field_x_mm)?;
+        w.bytes(b"\nmcu_multitag_field_mm{axis=\"y\"} ")?;
+        w.i32(m.field_y_mm)?;
+        w.bytes(b"\nmcu_multitag_field_mm{axis=\"z\"} ")?;
+        w.i32(m.field_z_mm)?;
         w.byte(b'\n')?;
     }
 
@@ -425,5 +445,34 @@ pub(super) fn write_camera_3a_json(
     w.u32(u32::from(c.gain_q8))?;
     w.bytes(b",\"flags\":")?;
     w.u32(u32::from(c.flags))?;
+    w.byte(b'}')
+}
+
+pub(super) fn write_multi_tag_pose_json(
+    w: &mut ByteWriter<'_>,
+    m: &MultiTagPoseMetrics,
+) -> Result<(), WebFrameError> {
+    w.bytes(b"{\"solve_us\":")?;
+    w.u32(m.solve_us)?;
+    w.bytes(b",\"reproj_err_mpix\":")?;
+    w.u32(m.reproj_err_mpix)?;
+    w.bytes(b",\"field_x_mm\":")?;
+    w.i32(m.field_x_mm)?;
+    w.bytes(b",\"field_y_mm\":")?;
+    w.i32(m.field_y_mm)?;
+    w.bytes(b",\"field_z_mm\":")?;
+    w.i32(m.field_z_mm)?;
+    w.bytes(b",\"roll_cdeg\":")?;
+    w.i32(i32::from(m.roll_cdeg))?;
+    w.bytes(b",\"pitch_cdeg\":")?;
+    w.i32(i32::from(m.pitch_cdeg))?;
+    w.bytes(b",\"yaw_cdeg\":")?;
+    w.i32(i32::from(m.yaw_cdeg))?;
+    w.bytes(b",\"tags_used\":")?;
+    w.u32(u32::from(m.tags_used))?;
+    w.bytes(b",\"iterations\":")?;
+    w.u32(u32::from(m.iterations))?;
+    w.bytes(b",\"flags\":")?;
+    w.u32(u32::from(m.flags))?;
     w.byte(b'}')
 }

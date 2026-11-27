@@ -73,6 +73,7 @@ pub(crate) fn render_terminal_dashboard(
         write_color_blob_line(&mut out, rec, use_color);
         write_vo_line(&mut out, rec, use_color);
         write_camera_3a_line(&mut out, rec, use_color);
+        write_multi_tag_pose_line(&mut out, rec, use_color);
     }
     out
 }
@@ -550,6 +551,28 @@ fn write_camera_3a_line(out: &mut String, rec: &DeviceRecord, use_color: bool) {
     out.push_str("3A");
     push_ansi(out, use_color, RESET);
     out.push_str("    ");
+    out.push_str(hud.as_str());
+    out.push('\n');
+}
+
+fn write_multi_tag_pose_line(out: &mut String, rec: &DeviceRecord, use_color: bool) {
+    let Some(m) = rec.multi_tag_pose_metrics else {
+        return;
+    };
+    let mut hud = crate::chip::StrBuf::<96>::new();
+    let _ = m.format_hud(&mut hud);
+    let color = if m.is_stale() || m.is_high_reproj() {
+        YELLOW
+    } else if m.is_converged() && m.is_multi_tag() {
+        GREEN
+    } else {
+        CYAN
+    };
+    out.push_str("  ");
+    push_ansi(out, use_color, color);
+    out.push_str("MPOSE");
+    push_ansi(out, use_color, RESET);
+    out.push(' ');
     out.push_str(hud.as_str());
     out.push('\n');
 }
