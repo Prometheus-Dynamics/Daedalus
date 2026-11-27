@@ -449,6 +449,85 @@ fn render(fleet: &FleetTelemetry, openmetrics: bool) -> String {
         }
     }
 
+    // 13. VisionMetrics families (emitted only when at least one device reports tag 0x0E)
+    if devices.iter().any(|(_, r)| r.vision_metrics.is_some()) {
+        out.push_str("# HELP mcu_vision_full_us Vision full-frame search pass latency in us.\n");
+        out.push_str("# TYPE mcu_vision_full_us gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(v) = rec.vision_metrics {
+                out.push_str("mcu_vision_full_us{device=\"");
+                write_escaped_label(&mut out, id);
+                let _ = writeln!(out, "\"}} {}", v.full_us);
+            }
+        }
+        out.push_str("# HELP mcu_vision_trk_us Vision ROI tracking pass latency in us.\n");
+        out.push_str("# TYPE mcu_vision_trk_us gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(v) = rec.vision_metrics {
+                out.push_str("mcu_vision_trk_us{device=\"");
+                write_escaped_label(&mut out, id);
+                let _ = writeln!(out, "\"}} {}", v.trk_us);
+            }
+        }
+        out.push_str("# HELP mcu_vision_detected_count Targets detected in latest frame.\n");
+        out.push_str("# TYPE mcu_vision_detected_count gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(v) = rec.vision_metrics {
+                out.push_str("mcu_vision_detected_count{device=\"");
+                write_escaped_label(&mut out, id);
+                let _ = writeln!(out, "\"}} {}", v.detected_count);
+            }
+        }
+        out.push_str("# HELP mcu_vision_pose_count Solved 6-DOF poses in latest frame.\n");
+        out.push_str("# TYPE mcu_vision_pose_count gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(v) = rec.vision_metrics {
+                out.push_str("mcu_vision_pose_count{device=\"");
+                write_escaped_label(&mut out, id);
+                let _ = writeln!(out, "\"}} {}", v.pose_count);
+            }
+        }
+        out.push_str("# HELP mcu_vision_subpx_err Mean subpixel refinement error in pixels.\n");
+        out.push_str("# TYPE mcu_vision_subpx_err gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(v) = rec.vision_metrics {
+                out.push_str("mcu_vision_subpx_err{device=\"");
+                write_escaped_label(&mut out, id);
+                out.push_str("\"} ");
+                write_hundredths(&mut out, u32::from(v.subpx_err_x100));
+                out.push('\n');
+            }
+        }
+        if openmetrics {
+            out.push_str("# HELP mcu_vision_relock_hits Cumulative direct relock hits.\n");
+            out.push_str("# TYPE mcu_vision_relock_hits counter\n");
+        } else {
+            out.push_str("# HELP mcu_vision_relock_hits_total Cumulative direct relock hits.\n");
+            out.push_str("# TYPE mcu_vision_relock_hits_total counter\n");
+        }
+        for &(id, rec) in &devices {
+            if let Some(v) = rec.vision_metrics {
+                out.push_str("mcu_vision_relock_hits_total{device=\"");
+                write_escaped_label(&mut out, id);
+                let _ = writeln!(out, "\"}} {}", v.relock_hits);
+            }
+        }
+        if openmetrics {
+            out.push_str("# HELP mcu_vision_fallback Cumulative tracking fallbacks.\n");
+            out.push_str("# TYPE mcu_vision_fallback counter\n");
+        } else {
+            out.push_str("# HELP mcu_vision_fallback_total Cumulative tracking fallbacks.\n");
+            out.push_str("# TYPE mcu_vision_fallback_total counter\n");
+        }
+        for &(id, rec) in &devices {
+            if let Some(v) = rec.vision_metrics {
+                out.push_str("mcu_vision_fallback_total{device=\"");
+                write_escaped_label(&mut out, id);
+                let _ = writeln!(out, "\"}} {}", v.fallback_count);
+            }
+        }
+    }
+
     if openmetrics {
         out.push_str("# EOF\n");
     }

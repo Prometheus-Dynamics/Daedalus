@@ -6,6 +6,7 @@ use core::fmt::Write as _;
 use crate::chip::{
     BootMetrics, CameraMetrics, DeviceStats, FaultEvent, LinkMetrics, PipelineBudgetReport,
     PowerMetrics, Scalar, SensorMetrics, StageMetricsReport, StageStat, StreamInfo, SystemMetrics,
+    VisionMetrics,
 };
 use crate::fleet::{DeviceRecord, FleetTelemetry};
 
@@ -91,6 +92,12 @@ fn write_device_json(
         ",\"camera_metrics\":",
         rec.camera_metrics.as_ref(),
         write_camera_metrics_json,
+    );
+    write_opt_obj(
+        out,
+        ",\"vision_metrics\":",
+        rec.vision_metrics.as_ref(),
+        write_vision_metrics_json,
     );
     write_opt_obj(out, ",\"budget\":", rec.budget.as_ref(), write_budget_json);
     write_opt_obj(
@@ -290,6 +297,29 @@ fn write_camera_metrics_json(out: &mut String, c: &CameraMetrics) {
         c.is_ae_locked(),
         c.is_awb_locked(),
         c.is_test_pattern()
+    );
+}
+
+fn write_vision_metrics_json(out: &mut String, v: &VisionMetrics) {
+    let _ = write!(
+        out,
+        "{{\"width\":{},\"height\":{},\"full_us\":{},\"trk_us\":{},\"detected_count\":{},\"relock_hits\":{},\"fallback_count\":{},\"pose_count\":{},\"subpx_err_x100\":{},\"mode_flags\":{},\"mode\":\"{}\",\"full\":{},\"trk\":{},\"coarse\":{},\"direct_relock\":{},\"pose_f32\":{}}}",
+        v.width,
+        v.height,
+        v.full_us,
+        v.trk_us,
+        v.detected_count,
+        v.relock_hits,
+        v.fallback_count,
+        v.pose_count,
+        v.subpx_err_x100,
+        v.mode_flags,
+        v.mode_str(),
+        v.is_full(),
+        v.is_trk(),
+        v.is_coarse(),
+        v.is_direct_relock(),
+        v.is_pose_f32()
     );
 }
 

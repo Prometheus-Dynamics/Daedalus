@@ -18,8 +18,8 @@ use super::stats::{CpuLoadMeter, DeviceStats, FpsMeter, LatencyHist};
 use super::str_buf::StrBuf;
 use super::system_metrics::{StreamInfo, SystemMetrics};
 use super::telemetry::{
-    AUX_BOOT, AUX_CAMERA, AUX_LINK, AUX_POWER, AUX_SENSOR, AUX_STREAM, AUX_SYS, TelemetryConfig,
-    TelemetryScheduler,
+    AUX_BOOT, AUX_CAMERA, AUX_LINK, AUX_POWER, AUX_SENSOR, AUX_STREAM, AUX_SYS, AUX_VISION,
+    TelemetryConfig, TelemetryScheduler,
 };
 pub use super::telemetry::{DeviceContext, TelemetryExtras};
 
@@ -253,6 +253,19 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         self.set_emit_aux(AUX_CAMERA, enable);
     }
 
+    /// Opts into scheduling tag `0x0E` [`super::VisionMetrics`] frames on the same cadence as
+    /// `0x05` [`DeviceStats`].
+    pub const fn with_vision_metrics(mut self) -> Self {
+        self.emit_aux |= AUX_VISION;
+        self
+    }
+
+    /// Enables or disables automatic tag `0x0E` [`super::VisionMetrics`] scheduling at runtime.
+    #[inline]
+    pub fn set_emit_vision_metrics(&mut self, enable: bool) {
+        self.set_emit_aux(AUX_VISION, enable);
+    }
+
     /// Records one pipeline stage duration in microseconds (`0..STAGES`).
     #[inline]
     pub fn record_stage(&mut self, stage: usize, duration_us: u32) -> bool {
@@ -382,6 +395,12 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
     #[inline]
     pub fn request_camera_metrics(&mut self) {
         self.pending_aux |= AUX_CAMERA;
+    }
+
+    /// Queues an immediate `0x0E` `VisionMetrics` frame on the next `_extras` poll.
+    #[inline]
+    pub fn request_vision_metrics(&mut self) {
+        self.pending_aux |= AUX_VISION;
     }
 
     /// Queues an immediate `0x02` `PipelineBudget` frame on the next poll.

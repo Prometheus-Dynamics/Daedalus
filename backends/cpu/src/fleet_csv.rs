@@ -11,7 +11,7 @@ use crate::chip::StreamInfo;
 use crate::fleet::FleetTelemetry;
 use crate::fleet_bench::FleetBenchTable;
 
-const FLEET_CSV_HEADER: &str = "device_id,status,age_ms,stream_width,stream_height,stream_fourcc,detected_count,fps,avg_us,p50_us,p90_us,p99_us,max_us,cpu_pct,sram_used_kb,sram_total_kb,psram_used_kb,psram_total_kb,power_mw,energy_uwh,link_tx_bps,link_rx_bps,link_rx_errors,link_busy_drops,link_reconnects,link_rtt_us,sensor_roll_cdeg,sensor_pitch_cdeg,sensor_yaw_cdeg,sensor_mag_heading_cdeg,sensor_pressure_pa,sensor_humidity_pct_x100,boot_count,reset_reason,crash_count,wdt_count,active_slot,firmware_version,firmware_hash,boot_uptime_ms,cam_width,cam_height,cam_fps,cam_exposure_us,cam_gain_q8,cam_disp_boost_q8,cam_mean_luma,cam_wb_r_q8,cam_wb_g_q8,cam_wb_b_q8,cam_csi_drops,cam_display_underruns,chip_temp_c,heap_used_bytes,overruns,fault_total,param_count\r\n";
+const FLEET_CSV_HEADER: &str = "device_id,status,age_ms,stream_width,stream_height,stream_fourcc,detected_count,fps,avg_us,p50_us,p90_us,p99_us,max_us,cpu_pct,sram_used_kb,sram_total_kb,psram_used_kb,psram_total_kb,power_mw,energy_uwh,link_tx_bps,link_rx_bps,link_rx_errors,link_busy_drops,link_reconnects,link_rtt_us,sensor_roll_cdeg,sensor_pitch_cdeg,sensor_yaw_cdeg,sensor_mag_heading_cdeg,sensor_pressure_pa,sensor_humidity_pct_x100,boot_count,reset_reason,crash_count,wdt_count,active_slot,firmware_version,firmware_hash,boot_uptime_ms,cam_width,cam_height,cam_fps,cam_exposure_us,cam_gain_q8,cam_disp_boost_q8,cam_mean_luma,cam_wb_r_q8,cam_wb_g_q8,cam_wb_b_q8,cam_csi_drops,cam_display_underruns,vis_width,vis_height,vis_full_us,vis_trk_us,vis_detected_count,vis_relock_hits,vis_fallback_count,vis_pose_count,vis_subpx_err_x100,vis_mode_flags,chip_temp_c,heap_used_bytes,overruns,fault_total,param_count\r\n";
 
 const BENCH_CSV_HEADER: &str = "device_id,width,height,fourcc,samples,fps,avg_us,p50_us,p90_us,p99_us,max_us,tier_met_fps,core0_pct,core1_pct,core2_pct,core3_pct,peak_chip_temp_c,peak_sensor_temp_c,sram_used_kb,sram_total_kb,sram_headroom_kb,psram_used_kb,psram_total_kb,psram_headroom_kb\r\n";
 
@@ -154,6 +154,26 @@ pub(crate) fn fleet_to_csv(fleet: &FleetTelemetry, now_ms: u64, stale_after_ms: 
                 );
             }
             None => out.push_str(",,,,,,,,,,,,"),
+        }
+
+        match rec.vision_metrics {
+            Some(v) => {
+                let _ = write!(
+                    out,
+                    ",{},{},{},{},{},{},{},{},{},{}",
+                    v.width,
+                    v.height,
+                    v.full_us,
+                    v.trk_us,
+                    v.detected_count,
+                    v.relock_hits,
+                    v.fallback_count,
+                    v.pose_count,
+                    v.subpx_err_x100,
+                    v.mode_flags
+                );
+            }
+            None => out.push_str(",,,,,,,,,,"),
         }
 
         out.push(',');

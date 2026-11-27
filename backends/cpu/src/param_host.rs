@@ -7,12 +7,13 @@ use alloc::vec::Vec;
 use crate::chip::wire::{
     Reader, TAG_BOOT_METRICS, TAG_CAMERA_METRICS, TAG_DEVICE_STATS, TAG_FAULT_LOG,
     TAG_LINK_METRICS, TAG_PARAM_PATCH, TAG_PARAM_SNAPSHOT, TAG_PIPELINE_BUDGET, TAG_POWER_METRICS,
-    TAG_SENSOR_METRICS, TAG_STAGE_METRICS, TAG_STREAM_INFO, TAG_SYSTEM_METRICS, WIRE_VERSION,
+    TAG_SENSOR_METRICS, TAG_STAGE_METRICS, TAG_STREAM_INFO, TAG_SYSTEM_METRICS, TAG_VISION_METRICS,
+    WIRE_VERSION,
 };
 use crate::chip::{
     BootMetrics, CameraMetrics, DeviceStats, LinkMetrics, PARAM_ENTRY_MAX_LEN,
     PARAM_FRAME_HEADER_LEN, ParamError, ParamFrameKind, ParamSpec, ParamUpdate, PowerMetrics,
-    Scalar, SensorMetrics, StreamInfo, SystemMetrics, encode_param_frame,
+    Scalar, SensorMetrics, StreamInfo, SystemMetrics, VisionMetrics, encode_param_frame,
 };
 pub use crate::chip::{
     FaultLogReport, PipelineBudgetReport, StageMetricsReport, decode_fault_log,
@@ -207,9 +208,11 @@ pub enum ChipWireFrame {
     BootMetrics(BootMetrics),
     /// Tag `0x0D`: camera ISP resolution, FPS, exposure, gain/boost/WB, luma, drops (`32` B LE).
     CameraMetrics(CameraMetrics),
+    /// Tag `0x0E`: vision detector/tracker timings, target/pose counts, subpx error (`32` B LE).
+    VisionMetrics(VisionMetrics),
 }
 
-/// Any versioned chip binary wire frame (`0x01..=0x0D`), with parameter ids resolved to names.
+/// Any versioned chip binary wire frame (`0x01..=0x0E`), with parameter ids resolved to names.
 #[derive(Clone, Debug, PartialEq)]
 pub enum NamedChipWireFrame<'a> {
     /// Tag `0x01`: per-stage integer microsecond timing report.
@@ -238,9 +241,11 @@ pub enum NamedChipWireFrame<'a> {
     BootMetrics(BootMetrics),
     /// Tag `0x0D`: camera ISP resolution, FPS, exposure, gain/boost/WB, luma, drops (`32` B LE).
     CameraMetrics(CameraMetrics),
+    /// Tag `0x0E`: vision detector/tracker timings, target/pose counts, subpx error (`32` B LE).
+    VisionMetrics(VisionMetrics),
 }
 
-/// Dispatches any versioned chip binary wire frame (`0x01..=0x0D`) by its leading tag byte.
+/// Dispatches any versioned chip binary wire frame (`0x01..=0x0E`) by its leading tag byte.
 pub fn decode_chip_frame(frame: &[u8]) -> Result<ChipWireFrame, ParamError> {
     match frame.first().copied() {
         Some(TAG_STAGE_METRICS) => Ok(ChipWireFrame::StageMetrics(decode_stage_metrics(frame)?)),
@@ -264,11 +269,12 @@ pub fn decode_chip_frame(frame: &[u8]) -> Result<ChipWireFrame, ParamError> {
         Some(TAG_SENSOR_METRICS) => Ok(ChipWireFrame::SensorMetrics(SensorMetrics::decode(frame)?)),
         Some(TAG_BOOT_METRICS) => Ok(ChipWireFrame::BootMetrics(BootMetrics::decode(frame)?)),
         Some(TAG_CAMERA_METRICS) => Ok(ChipWireFrame::CameraMetrics(CameraMetrics::decode(frame)?)),
+        Some(TAG_VISION_METRICS) => Ok(ChipWireFrame::VisionMetrics(VisionMetrics::decode(frame)?)),
         _ => Err(ParamError::Malformed),
     }
 }
 
-/// Dispatches any versioned chip binary wire frame (`0x01..=0x0D`), resolving parameter ids against
+/// Dispatches any versioned chip binary wire frame (`0x01..=0x0E`), resolving parameter ids against
 /// `names`.
 pub fn decode_chip_frame_named<'a>(
     names: &'a [&str],
@@ -304,6 +310,9 @@ pub fn decode_chip_frame_named<'a>(
         )?)),
         Some(TAG_BOOT_METRICS) => Ok(NamedChipWireFrame::BootMetrics(BootMetrics::decode(frame)?)),
         Some(TAG_CAMERA_METRICS) => Ok(NamedChipWireFrame::CameraMetrics(CameraMetrics::decode(
+            frame,
+        )?)),
+        Some(TAG_VISION_METRICS) => Ok(NamedChipWireFrame::VisionMetrics(VisionMetrics::decode(
             frame,
         )?)),
         _ => Err(ParamError::Malformed),

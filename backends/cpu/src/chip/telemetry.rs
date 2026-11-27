@@ -12,6 +12,7 @@ use super::power::PowerMetrics;
 use super::sensor::SensorMetrics;
 use super::stats::DeviceStats;
 use super::system_metrics::{StreamInfo, SystemMetrics};
+use super::vision::VisionMetrics;
 
 /// Cadence and trigger configuration for [`TelemetryScheduler`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,10 +211,11 @@ pub(crate) const AUX_LINK: u8 = 1 << 3;
 pub(crate) const AUX_SENSOR: u8 = 1 << 4;
 pub(crate) const AUX_BOOT: u8 = 1 << 5;
 pub(crate) const AUX_CAMERA: u8 = 1 << 6;
+pub(crate) const AUX_VISION: u8 = 1 << 7;
 
 /// Optional auxiliary telemetry snapshots (`0x07` [`SystemMetrics`], `0x08` [`StreamInfo`],
 /// `0x09` [`PowerMetrics`], `0x0A` [`LinkMetrics`], `0x0B` [`SensorMetrics`], `0x0C`
-/// [`BootMetrics`], `0x0D` [`CameraMetrics`]) passed to
+/// [`BootMetrics`], `0x0D` [`CameraMetrics`], `0x0E` [`VisionMetrics`]) passed to
 /// [`super::ChipTelemetry::poll_next_device_frame_extras`] and
 /// [`super::ChipTelemetry::poll_next_wire_frame_extras`].
 #[derive(Clone, Copy, Debug, Default)]
@@ -225,6 +227,7 @@ pub struct TelemetryExtras<'a> {
     pub sensor: Option<&'a SensorMetrics>,
     pub boot: Option<&'a BootMetrics>,
     pub camera: Option<&'a CameraMetrics>,
+    pub vision: Option<&'a VisionMetrics>,
 }
 
 impl<'a> TelemetryExtras<'a> {
@@ -236,6 +239,7 @@ impl<'a> TelemetryExtras<'a> {
         sensor: None,
         boot: None,
         camera: None,
+        vision: None,
     };
 
     pub const fn with_system(mut self, system: &'a SystemMetrics) -> Self {
@@ -270,6 +274,11 @@ impl<'a> TelemetryExtras<'a> {
 
     pub const fn with_camera(mut self, camera: &'a CameraMetrics) -> Self {
         self.camera = Some(camera);
+        self
+    }
+
+    pub const fn with_vision(mut self, vision: &'a VisionMetrics) -> Self {
+        self.vision = Some(vision);
         self
     }
 
@@ -321,6 +330,13 @@ impl<'a> TelemetryExtras<'a> {
             && let Ok(n) = c.encode(out_buf)
         {
             *pending_aux &= !AUX_CAMERA;
+            return Some(n);
+        }
+        if (*pending_aux & AUX_VISION) != 0
+            && let Some(v) = self.vision
+            && let Ok(n) = v.encode(out_buf)
+        {
+            *pending_aux &= !AUX_VISION;
             return Some(n);
         }
         None

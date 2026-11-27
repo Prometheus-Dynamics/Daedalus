@@ -63,6 +63,7 @@ pub(crate) fn render_terminal_dashboard(
         write_sensor_line(&mut out, rec, use_color);
         write_boot_line(&mut out, rec, use_color);
         write_camera_line(&mut out, rec, use_color);
+        write_vision_line(&mut out, rec, use_color);
     }
     out
 }
@@ -331,6 +332,21 @@ fn write_camera_line(out: &mut String, rec: &DeviceRecord, use_color: bool) {
     out.push_str("  ");
     push_ansi(out, use_color, CYAN);
     out.push_str("CAM");
+    push_ansi(out, use_color, RESET);
+    out.push_str("  ");
+    out.push_str(hud.as_str());
+    out.push('\n');
+}
+
+fn write_vision_line(out: &mut String, rec: &DeviceRecord, use_color: bool) {
+    let Some(v) = rec.vision_metrics else {
+        return;
+    };
+    let mut hud = crate::chip::StrBuf::<96>::new();
+    let _ = v.format_hud(&mut hud);
+    out.push_str("  ");
+    push_ansi(out, use_color, CYAN);
+    out.push_str("VIS");
     push_ansi(out, use_color, RESET);
     out.push_str("  ");
     out.push_str(hud.as_str());

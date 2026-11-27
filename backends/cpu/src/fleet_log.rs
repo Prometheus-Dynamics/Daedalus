@@ -375,7 +375,8 @@ pub fn summarize(entries: &[FleetLogEntry]) -> Result<FleetLogSummary, FleetLogE
             | ChipWireFrame::LinkMetrics(_)
             | ChipWireFrame::SensorMetrics(_)
             | ChipWireFrame::BootMetrics(_)
-            | ChipWireFrame::CameraMetrics(_) => {}
+            | ChipWireFrame::CameraMetrics(_)
+            | ChipWireFrame::VisionMetrics(_) => {}
         }
     }
 

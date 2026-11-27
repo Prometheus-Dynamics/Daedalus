@@ -36,6 +36,8 @@ pub const TAG_SENSOR_METRICS: u8 = 0x0B;
 pub const TAG_BOOT_METRICS: u8 = 0x0C;
 /// Frame tag for [`super::CameraMetrics`] ISP exposure/gain/WB, luma, CSI drops, display underruns.
 pub const TAG_CAMERA_METRICS: u8 = 0x0D;
+/// Frame tag for [`super::VisionMetrics`] detection/tracking timings, counts, poses, subpx error.
+pub const TAG_VISION_METRICS: u8 = 0x0E;
 
 /// Malformed or truncated input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -102,6 +102,9 @@ mod chip_timeline_html;
 #[cfg(feature = "chip")]
 #[path = "chip_triple_slot.rs"]
 mod chip_triple_slot;
+#[cfg(feature = "chip")]
+#[path = "chip_vision.rs"]
+mod chip_vision;
 #[cfg(feature = "chip-params")]
 #[path = "chip_wire.rs"]
 mod chip_wire;
