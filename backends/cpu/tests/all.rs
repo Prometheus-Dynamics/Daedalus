@@ -34,6 +34,9 @@ mod chip_fleet_json;
 #[path = "chip_fleet_log.rs"]
 mod chip_fleet_log;
 #[cfg(feature = "chip")]
+#[path = "chip_jitter.rs"]
+mod chip_jitter;
+#[cfg(feature = "chip")]
 #[path = "chip_log_linear.rs"]
 mod chip_log_linear;
 #[cfg(feature = "chip")]
