@@ -9,9 +9,9 @@ use core::mem::size_of;
 use daedalus_abi::counting::counted;
 use daedalus_cpu::chip::wire::{TAG_PIPELINE_BUDGET, TAG_STAGE_METRICS, WIRE_VERSION, WireError};
 use daedalus_cpu::chip::{
-    BudgetStatus, PipelineBudget, PipelineRunner, StageClock, StageMetrics, StageStat,
-    TelemetryConfig, TelemetryDue, TelemetryScheduler, decode_pipeline_budget,
-    decode_stage_metrics,
+    BudgetStatus, FpsMeter, LatencyHist, PipelineBudget, PipelineRunner, StageClock, StageMetrics,
+    StageStat, TelemetryConfig, TelemetryDue, TelemetryScheduler, decode_pipeline_budget,
+    decode_stage_metrics, period_us_to_fps_x10,
 };
 
 #[test]
@@ -373,4 +373,106 @@ fn telemetry_scheduler_throttles_budget_and_dirty_tracks_params_with_zero_alloc(
         );
     });
     assert_eq!(allocated, 0);
+}
+
+#[test]
+fn fps_meter_tracks_tenths_of_fps_across_stretch_ladder_and_u32_wraparound() {
+    assert_eq!(size_of::<FpsMeter>(), 20);
+    assert_eq!(period_us_to_fps_x10(0), 0);
+    assert_eq!(period_us_to_fps_x10(33_333), 300); // 30.0 FPS
+    assert_eq!(period_us_to_fps_x10(16_667), 600); // 60.0 FPS
+    assert_eq!(period_us_to_fps_x10(8_333), 1200); // 120.0 FPS
+    assert_eq!(period_us_to_fps_x10(4_167), 2400); // 240.0 FPS
+
+    const INIT: FpsMeter = FpsMeter::new();
+    let mut meter = INIT;
+    assert_eq!(meter.fps_x10(), 0);
+
+    let ((), allocated) = counted(|| {
+        // Prime 2_000 us before u32::MAX so the first interval crosses wraparound cleanly.
+        let mut now = u32::MAX - 2_000;
+        assert_eq!(meter.tick_at(now), None);
+
+        // Steady 120 FPS (8_333 us).
+        now = now.wrapping_add(8_333);
+        assert_eq!(meter.tick_at(now), Some(1200));
+        assert_eq!(meter.instant_fps_x10(), 1200);
+        assert_eq!(meter.frames(), 1);
+
+        // Step to 60 FPS (16_667 us) until EMA converges cleanly.
+        for _ in 0..64 {
+            now = now.wrapping_add(16_667);
+            meter.tick_at(now);
+        }
+        assert_eq!(meter.ema_period_us(), 16_667);
+        assert_eq!(meter.fps_x10(), 600);
+
+        meter.reset();
+        assert_eq!(meter.frames(), 0);
+        assert_eq!(meter.fps_x10(), 0);
+    });
+    assert_eq!(allocated, 0);
+}
+
+#[test]
+fn latency_hist_tracks_log2_p50_p95_p99_in_compact_ram_with_zero_alloc() {
+    assert_eq!(size_of::<LatencyHist<14>>(), 40);
+    assert_eq!(size_of::<LatencyHist<16>>(), 44);
+
+    // base_shift=4 (16 us unit): 14 buckets cover 16 us .. 131_072 us in exactly 40 B RAM.
+    const EMPTY: LatencyHist<14> = LatencyHist::with_base_shift(4);
+    let mut hist = EMPTY;
+    assert_eq!(hist.bucket_upper_us(0), 16);
+    assert_eq!(hist.bucket_upper_us(8), 4_096); // ~240 FPS
+    assert_eq!(hist.bucket_upper_us(9), 8_192); // ~120 FPS
+    assert_eq!(hist.bucket_upper_us(10), 16_384); // ~60 FPS
+    assert_eq!(hist.bucket_upper_us(11), 32_768); // ~30 FPS
+    assert_eq!(hist.p50_us(), 0);
+
+    let ((), allocated) = counted(|| {
+        // 100-frame skewed distribution:
+        //   80 frames @ 4_000 us (bucket 8, <= 4_096 us)
+        //   15 frames @ 8_000 us (bucket 9, <= 8_192 us)
+        //    4 frames @ 16_000 us (bucket 10, <= 16_384 us)
+        //    1 frame  @ 40_000 us (bucket 12, <= 65_536 us)
+        for _ in 0..80 {
+            hist.record(4_000);
+        }
+        for _ in 0..15 {
+            hist.record(8_000);
+        }
+        for _ in 0..4 {
+            hist.record(16_000);
+        }
+        hist.record(40_000);
+
+        assert_eq!(hist.count(), 100);
+        assert_eq!(hist.max_us(), 40_000);
+        assert_eq!(hist.p50_us(), 4_096);
+        assert_eq!(hist.p95_us(), 8_192);
+        assert_eq!(hist.p99_us(), 16_384);
+        assert_eq!(hist.percentile_us(100), 65_536);
+
+        // Overflow sample (> top bucket 131_072 us) returns exact max_us at p100.
+        hist.record(250_000);
+        assert_eq!(hist.percentile_us(100), 250_000);
+
+        hist.reset();
+        assert_eq!(hist.count(), 0);
+        assert_eq!(hist.max_us(), 0);
+    });
+    assert_eq!(allocated, 0);
+
+    // High-FPS u16 halving resilience: > 70_000 samples never overflow u16 or lose p50/p99.
+    let mut long_run = LatencyHist::<16>::with_base_shift(4);
+    for i in 0..70_000u32 {
+        if i % 50 == 0 {
+            long_run.record(15_000); // 2% tail -> bucket 10 (<= 16_384)
+        } else {
+            long_run.record(3_900); // 98% fast -> bucket 8 (<= 4_096)
+        }
+    }
+    assert_eq!(long_run.p50_us(), 4_096);
+    assert_eq!(long_run.p95_us(), 4_096);
+    assert_eq!(long_run.p99_us(), 16_384);
 }

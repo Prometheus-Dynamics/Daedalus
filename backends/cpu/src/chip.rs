@@ -9,6 +9,7 @@ mod param;
 #[cfg(feature = "chip-params")]
 mod scalar;
 mod slot_ring;
+mod stats;
 mod telemetry;
 mod triple_slot;
 pub mod wire;
@@ -37,6 +38,7 @@ pub use param::{
 #[cfg(feature = "chip-params")]
 pub use scalar::{Scalar, ScalarType};
 pub use slot_ring::SlotRing;
+pub use stats::{FpsMeter, LatencyHist, period_us_to_fps_x10};
 pub use telemetry::{TelemetryConfig, TelemetryDue, TelemetryScheduler};
 pub use triple_slot::{TripleReader, TripleSlot, TripleWriter};
 
