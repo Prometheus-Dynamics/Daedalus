@@ -64,6 +64,9 @@ mod chip_slot_ring;
 #[path = "chip_sparkline_nv.rs"]
 mod chip_sparkline_nv;
 #[cfg(feature = "chip")]
+#[path = "chip_stall.rs"]
+mod chip_stall;
+#[cfg(feature = "chip")]
 #[path = "chip_system_metrics.rs"]
 mod chip_system_metrics;
 #[cfg(feature = "chip")]

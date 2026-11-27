@@ -23,6 +23,7 @@ mod sample_ring;
 #[cfg(feature = "chip-params")]
 mod scalar;
 mod slot_ring;
+mod stall;
 mod stats;
 mod str_buf;
 mod system_metrics;
@@ -75,6 +76,7 @@ pub use sample_ring::{SampleRing, SampleRingIter, SampleValue, SparklineRing};
 #[cfg(feature = "chip-params")]
 pub use scalar::{Scalar, ScalarType};
 pub use slot_ring::SlotRing;
+pub use stall::{StallDetector, StallReport};
 pub use stats::{
     CpuLoadMeter, DeviceStats, FpsMeter, LatencyHist, PerfTier, period_us_to_fps_x10,
     ratio_to_permille,
