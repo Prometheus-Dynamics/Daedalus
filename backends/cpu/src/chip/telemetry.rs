@@ -4,6 +4,7 @@
 //! and/or immediately on budget overrun) and a `0x03` parameter snapshot (only when parameters
 //! changed or on an optional heartbeat cadence), keeping serial/network bandwidth minimal.
 
+use super::boot::BootMetrics;
 use super::link::LinkMetrics;
 use super::metrics::BudgetStatus;
 use super::power::PowerMetrics;
@@ -202,8 +203,8 @@ impl DeviceContext {
 }
 
 /// Optional auxiliary telemetry snapshots (`0x07` [`SystemMetrics`], `0x08` [`StreamInfo`],
-/// `0x09` [`PowerMetrics`], `0x0A` [`LinkMetrics`], `0x0B` [`SensorMetrics`]) passed to
-/// [`super::ChipTelemetry::poll_next_device_frame_extras`] and
+/// `0x09` [`PowerMetrics`], `0x0A` [`LinkMetrics`], `0x0B` [`SensorMetrics`], `0x0C`
+/// [`BootMetrics`]) passed to [`super::ChipTelemetry::poll_next_device_frame_extras`] and
 /// [`super::ChipTelemetry::poll_next_wire_frame_extras`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TelemetryExtras<'a> {
@@ -212,6 +213,7 @@ pub struct TelemetryExtras<'a> {
     pub power: Option<&'a PowerMetrics>,
     pub link: Option<&'a LinkMetrics>,
     pub sensor: Option<&'a SensorMetrics>,
+    pub boot: Option<&'a BootMetrics>,
 }
 
 impl<'a> TelemetryExtras<'a> {
@@ -221,6 +223,7 @@ impl<'a> TelemetryExtras<'a> {
         power: None,
         link: None,
         sensor: None,
+        boot: None,
     };
 
     pub const fn with_system(mut self, system: &'a SystemMetrics) -> Self {
@@ -245,6 +248,11 @@ impl<'a> TelemetryExtras<'a> {
 
     pub const fn with_sensor(mut self, sensor: &'a SensorMetrics) -> Self {
         self.sensor = Some(sensor);
+        self
+    }
+
+    pub const fn with_boot(mut self, boot: &'a BootMetrics) -> Self {
+        self.boot = Some(boot);
         self
     }
 }

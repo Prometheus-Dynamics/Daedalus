@@ -11,7 +11,7 @@ use crate::chip::StreamInfo;
 use crate::fleet::FleetTelemetry;
 use crate::fleet_bench::FleetBenchTable;
 
-const FLEET_CSV_HEADER: &str = "device_id,status,age_ms,stream_width,stream_height,stream_fourcc,detected_count,fps,avg_us,p50_us,p90_us,p99_us,max_us,cpu_pct,sram_used_kb,sram_total_kb,psram_used_kb,psram_total_kb,power_mw,energy_uwh,link_tx_bps,link_rx_bps,link_rx_errors,link_busy_drops,link_reconnects,link_rtt_us,sensor_roll_cdeg,sensor_pitch_cdeg,sensor_yaw_cdeg,sensor_mag_heading_cdeg,sensor_pressure_pa,sensor_humidity_pct_x100,chip_temp_c,heap_used_bytes,overruns,fault_total,param_count\r\n";
+const FLEET_CSV_HEADER: &str = "device_id,status,age_ms,stream_width,stream_height,stream_fourcc,detected_count,fps,avg_us,p50_us,p90_us,p99_us,max_us,cpu_pct,sram_used_kb,sram_total_kb,psram_used_kb,psram_total_kb,power_mw,energy_uwh,link_tx_bps,link_rx_bps,link_rx_errors,link_busy_drops,link_reconnects,link_rtt_us,sensor_roll_cdeg,sensor_pitch_cdeg,sensor_yaw_cdeg,sensor_mag_heading_cdeg,sensor_pressure_pa,sensor_humidity_pct_x100,boot_count,reset_reason,crash_count,wdt_count,active_slot,firmware_version,firmware_hash,boot_uptime_ms,chip_temp_c,heap_used_bytes,overruns,fault_total,param_count\r\n";
 
 const BENCH_CSV_HEADER: &str = "device_id,width,height,fourcc,samples,fps,avg_us,p50_us,p90_us,p99_us,max_us,tier_met_fps,core0_pct,core1_pct,core2_pct,core3_pct,peak_chip_temp_c,peak_sensor_temp_c,sram_used_kb,sram_total_kb,sram_headroom_kb,psram_used_kb,psram_total_kb,psram_headroom_kb\r\n";
 
@@ -112,6 +112,26 @@ pub(crate) fn fleet_to_csv(fleet: &FleetTelemetry, now_ms: u64, stale_after_ms: 
                 }
             }
             None => out.push_str(",,,,,,"),
+        }
+
+        match rec.boot_metrics {
+            Some(b) => {
+                let _ = write!(
+                    out,
+                    ",{},{},{},{},{},{}.{}.{},{:08X},{}",
+                    b.boot_count,
+                    b.reset_reason.as_str(),
+                    b.crash_count,
+                    b.wdt_count,
+                    b.active_slot,
+                    b.version_major(),
+                    b.version_minor(),
+                    b.version_patch(),
+                    b.firmware_hash,
+                    b.uptime_ms
+                );
+            }
+            None => out.push_str(",,,,,,,,"),
         }
 
         out.push(',');

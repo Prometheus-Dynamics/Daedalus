@@ -34,6 +34,7 @@ const AUX_STREAM: u8 = 1 << 1;
 const AUX_POWER: u8 = 1 << 2;
 const AUX_LINK: u8 = 1 << 3;
 const AUX_SENSOR: u8 = 1 << 4;
+const AUX_BOOT: u8 = 1 << 5;
 
 /// Zero-alloc bare-metal telemetry facade tying together stage budgets, frame-rate metering,
 /// latency percentiles, CPU load, scheduled wire emission, and an offline fault ring.
@@ -230,6 +231,19 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
         self.set_emit_aux(AUX_SENSOR, enable);
     }
 
+    /// Opts into scheduling tag `0x0C` [`super::BootMetrics`] frames on the same cadence as `0x05`
+    /// [`DeviceStats`].
+    pub const fn with_boot_metrics(mut self) -> Self {
+        self.emit_aux |= AUX_BOOT;
+        self
+    }
+
+    /// Enables or disables automatic tag `0x0C` [`super::BootMetrics`] scheduling at runtime.
+    #[inline]
+    pub fn set_emit_boot_metrics(&mut self, enable: bool) {
+        self.set_emit_aux(AUX_BOOT, enable);
+    }
+
     /// Records one pipeline stage duration in microseconds (`0..STAGES`).
     #[inline]
     pub fn record_stage(&mut self, stage: usize, duration_us: u32) -> bool {
@@ -347,6 +361,12 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
     #[inline]
     pub fn request_sensor_metrics(&mut self) {
         self.pending_aux |= AUX_SENSOR;
+    }
+
+    /// Queues an immediate `0x0C` `BootMetrics` frame on the next `_extras` poll.
+    #[inline]
+    pub fn request_boot_metrics(&mut self) {
+        self.pending_aux |= AUX_BOOT;
     }
 
     /// Queues an immediate `0x02` `PipelineBudget` frame on the next poll.
@@ -468,6 +488,7 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
             power,
             link: None,
             sensor: None,
+            boot: None,
         };
         self.poll_next_device_frame_extras(ctx, &extras, out_buf)
     }
@@ -561,6 +582,7 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
             power,
             link: None,
             sensor: None,
+            boot: None,
         };
         self.poll_next_wire_frame_extras(ctx, &extras, params, out_buf)
     }
@@ -662,6 +684,13 @@ impl<const STAGES: usize, const FAULTS: usize> ChipTelemetry<STAGES, FAULTS> {
             && let Ok(n) = s.encode(out_buf)
         {
             self.pending_aux &= !AUX_SENSOR;
+            return Some(n);
+        }
+        if (self.pending_aux & AUX_BOOT) != 0
+            && let Some(b) = extras.boot
+            && let Ok(n) = b.encode(out_buf)
+        {
+            self.pending_aux &= !AUX_BOOT;
             return Some(n);
         }
         None

@@ -1,0 +1,390 @@
+//! Zero-dependency deterministic RFC 8259 JSON serializer for [`FleetTelemetry`].
+
+use alloc::string::String;
+use core::fmt::Write as _;
+
+use crate::chip::{
+    BootMetrics, DeviceStats, FaultEvent, LinkMetrics, PipelineBudgetReport, PowerMetrics, Scalar,
+    SensorMetrics, StageMetricsReport, StageStat, StreamInfo, SystemMetrics,
+};
+use crate::fleet::{DeviceRecord, FleetTelemetry};
+
+pub(crate) fn fleet_to_json(fleet: &FleetTelemetry, now_ms: u64, stale_after_ms: u64) -> String {
+    let mut out = String::new();
+    let _ = write!(
+        out,
+        "{{\"now_ms\":{now_ms},\"stale_after_ms\":{stale_after_ms},\"devices\":["
+    );
+    for (idx, (id, rec)) in fleet.devices().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        write_device_json(&mut out, id, rec, now_ms, stale_after_ms);
+    }
+    out.push_str("]}");
+    out
+}
+
+fn write_device_json(
+    out: &mut String,
+    id: &str,
+    rec: &DeviceRecord,
+    now_ms: u64,
+    stale_after_ms: u64,
+) {
+    let stale = rec.is_stale(now_ms, stale_after_ms);
+    let status = if stale { "STALE" } else { "OK" };
+    out.push_str("{\"device_id\":");
+    write_json_str(out, id);
+    let _ = write!(
+        out,
+        ",\"status\":\"{status}\",\"stale\":{stale},\"last_seen_ms\":{},\"age_ms\":{},\"frames_received\":{},\"cpu_load_permille\":",
+        rec.last_seen_ms,
+        rec.age_ms(now_ms),
+        rec.frames_received
+    );
+    write_opt_display(out, rec.cpu_load_permille());
+    write_opt_obj(
+        out,
+        ",\"device_stats\":",
+        rec.device_stats.as_ref(),
+        write_device_stats_json,
+    );
+    write_opt_obj(
+        out,
+        ",\"system_metrics\":",
+        rec.system_metrics.as_ref(),
+        write_system_metrics_json,
+    );
+    write_opt_obj(
+        out,
+        ",\"stream_info\":",
+        rec.stream_info.as_ref(),
+        write_stream_info_json,
+    );
+    write_opt_obj(
+        out,
+        ",\"power_metrics\":",
+        rec.power_metrics.as_ref(),
+        write_power_metrics_json,
+    );
+    write_opt_obj(
+        out,
+        ",\"link_metrics\":",
+        rec.link_metrics.as_ref(),
+        write_link_metrics_json,
+    );
+    write_opt_obj(
+        out,
+        ",\"sensor_metrics\":",
+        rec.sensor_metrics.as_ref(),
+        write_sensor_metrics_json,
+    );
+    write_opt_obj(
+        out,
+        ",\"boot_metrics\":",
+        rec.boot_metrics.as_ref(),
+        write_boot_metrics_json,
+    );
+    write_opt_obj(out, ",\"budget\":", rec.budget.as_ref(), write_budget_json);
+    write_opt_obj(
+        out,
+        ",\"stage_metrics\":",
+        rec.stage_metrics.as_ref(),
+        write_stage_metrics_json,
+    );
+    let _ = write!(
+        out,
+        ",\"fault_total\":{},\"fault_dropped\":{},\"faults\":[",
+        rec.fault_total, rec.fault_dropped
+    );
+    for (idx, ev) in rec.faults.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        write_fault_json(out, ev);
+    }
+    out.push_str("],\"params\":{");
+    for (idx, (param_id, val)) in rec.params.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        let _ = write!(out, "\"{param_id}\":");
+        write_scalar_json(out, *val);
+    }
+    out.push_str("}}");
+}
+
+fn write_device_stats_json(out: &mut String, s: &DeviceStats) {
+    let _ = write!(
+        out,
+        "{{\"fps_x10\":{},\"avg_us\":{},\"p50_us\":{},\"p90_us\":{},\"p99_us\":{},\"max_us\":{},\"heap_used_bytes\":{},\"heap_free_bytes\":{},\"uptime_s\":{},\"frame_count\":{},\"drop_count\":{},\"temp_c_x10\":",
+        s.fps_x10,
+        s.avg_us,
+        s.p50_us,
+        s.p90_us,
+        s.p99_us,
+        s.max_us,
+        s.heap_used_bytes,
+        s.heap_free_bytes,
+        s.uptime_s,
+        s.frame_count,
+        s.drop_count
+    );
+    write_opt_display(out, s.temp_c_x10());
+    let _ = write!(
+        out,
+        ",\"cpu_mhz\":{},\"active_cores\":{}}}",
+        s.cpu_mhz, s.active_cores
+    );
+}
+
+fn write_system_metrics_json(out: &mut String, s: &SystemMetrics) {
+    let count = usize::from(s.core_count).min(SystemMetrics::MAX_CORES);
+    let _ = write!(out, "{{\"core_count\":{},\"core_permille\":[", count);
+    for (idx, &pm) in s.core_permille[..count].iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        let _ = write!(out, "{pm}");
+    }
+    let _ = write!(
+        out,
+        "],\"sram_used_kb\":{},\"sram_total_kb\":{},\"psram_used_kb\":{},\"psram_total_kb\":{},\"chip_temp_c_x10\":",
+        s.sram_used_kb, s.sram_total_kb, s.psram_used_kb, s.psram_total_kb
+    );
+    write_opt_display(out, s.chip_temp_c_x10());
+    out.push_str(",\"sensor_temp_c_x10\":");
+    write_opt_display(out, s.sensor_temp_c_x10());
+    out.push('}');
+}
+
+fn write_stream_info_json(out: &mut String, info: &StreamInfo) {
+    let mut fourcc_len = 4;
+    while fourcc_len > 0 && info.fourcc[fourcc_len - 1] == b' ' {
+        fourcc_len -= 1;
+    }
+    let mut fourcc = String::with_capacity(fourcc_len);
+    for &b in &info.fourcc[..fourcc_len] {
+        fourcc.push(if (0x20..=0x7e).contains(&b) {
+            b as char
+        } else {
+            '?'
+        });
+    }
+    let _ = write!(
+        out,
+        "{{\"width\":{},\"height\":{},\"fourcc\":",
+        info.width, info.height
+    );
+    write_json_str(out, &fourcc);
+    let _ = write!(
+        out,
+        ",\"detected_count\":{},\"flags\":{},\"live_camera\":{},\"full_search\":{},\"tier_met_fps\":{}}}",
+        info.detected_count,
+        info.flags,
+        info.is_live_camera(),
+        info.is_full_search(),
+        info.tier_met_fps
+    );
+}
+
+fn write_power_metrics_json(out: &mut String, p: &PowerMetrics) {
+    let _ = write!(
+        out,
+        "{{\"bus_mv\":{},\"current_ma\":{},\"power_mw\":{},\"energy_uwh\":{},\"energy_mwh\":{},\"peak_power_mw\":{},\"flags\":{},\"charging\":{},\"overcurrent\":{},\"undervolt\":{}}}",
+        p.bus_mv,
+        p.current_ma,
+        p.power_mw,
+        p.energy_uwh,
+        p.energy_mwh(),
+        p.peak_power_mw,
+        p.flags,
+        p.is_charging(),
+        p.is_overcurrent(),
+        p.is_undervolt()
+    );
+}
+
+fn write_link_metrics_json(out: &mut String, l: &LinkMetrics) {
+    let _ = write!(
+        out,
+        "{{\"tx_bps\":{},\"rx_bps\":{},\"tx_frames\":{},\"rx_frames\":{},\"rx_errors\":{},\"busy_drops\":{},\"reconnects\":{},\"flags\":{},\"rtt_us\":{},\"connected\":{},\"degraded\":{}}}",
+        l.tx_bps,
+        l.rx_bps,
+        l.tx_frames,
+        l.rx_frames,
+        l.rx_errors,
+        l.busy_drops,
+        l.reconnects,
+        l.flags,
+        l.rtt_us,
+        l.is_connected(),
+        l.is_degraded()
+    );
+}
+
+fn write_sensor_metrics_json(out: &mut String, s: &SensorMetrics) {
+    out.push_str("{\"roll_cdeg\":");
+    write_opt_display(out, s.roll_cdeg());
+    out.push_str(",\"pitch_cdeg\":");
+    write_opt_display(out, s.pitch_cdeg());
+    out.push_str(",\"yaw_cdeg\":");
+    write_opt_display(out, s.yaw_cdeg());
+    out.push_str(",\"mag_heading_cdeg\":");
+    write_opt_display(out, s.mag_heading_cdeg());
+    out.push_str(",\"pressure_pa\":");
+    write_opt_display(out, s.pressure_pa());
+    out.push_str(",\"humidity_pct_x100\":");
+    write_opt_display(out, s.humidity_pct_x100());
+    let _ = write!(out, ",\"flags\":{}}}", s.flags);
+}
+
+fn write_boot_metrics_json(out: &mut String, b: &BootMetrics) {
+    let _ = write!(
+        out,
+        "{{\"reset_reason\":\"{}\",\"reset_reason_code\":{},\"active_slot\":{},\"boot_count\":{},\"crash_count\":{},\"wdt_count\":{},\"firmware_version\":{},\"firmware_version_str\":\"{}.{}.{}\",\"firmware_hash\":{},\"firmware_hash_hex\":\"{:08X}\",\"uptime_ms\":{},\"flags\":{},\"pending_verify\":{},\"rollback\":{},\"safe_mode\":{}}}",
+        b.reset_reason.as_str(),
+        b.reset_reason.as_u8(),
+        b.active_slot,
+        b.boot_count,
+        b.crash_count,
+        b.wdt_count,
+        b.firmware_version,
+        b.version_major(),
+        b.version_minor(),
+        b.version_patch(),
+        b.firmware_hash,
+        b.firmware_hash,
+        b.uptime_ms,
+        b.flags,
+        b.is_pending_verify(),
+        b.is_rollback(),
+        b.is_safe_mode()
+    );
+}
+
+fn write_opt_display<T: core::fmt::Display>(out: &mut String, val: Option<T>) {
+    match val {
+        Some(v) => {
+            let _ = write!(out, "{v}");
+        }
+        None => out.push_str("null"),
+    }
+}
+
+fn write_opt_obj<T>(out: &mut String, key: &str, val: Option<&T>, f: fn(&mut String, &T)) {
+    out.push_str(key);
+    match val {
+        Some(v) => f(out, v),
+        None => out.push_str("null"),
+    }
+}
+
+fn write_stage_stat_json(out: &mut String, s: &StageStat) {
+    let _ = write!(
+        out,
+        "{{\"last_us\":{},\"min_us\":{},\"max_us\":{},\"ema_us\":{},\"count\":{}}}",
+        s.last_us, s.min_us, s.max_us, s.ema_us, s.count
+    );
+}
+
+fn write_budget_json(out: &mut String, b: &PipelineBudgetReport) {
+    let _ = write!(
+        out,
+        "{{\"ema_shift\":{},\"target_us\":{},\"overruns\":{},\"max_overrun_us\":{},\"frame\":",
+        b.ema_shift, b.target_us, b.overruns, b.max_overrun_us
+    );
+    write_stage_stat_json(out, &b.frame);
+    out.push_str(",\"stages\":[");
+    for (idx, st) in b.stages.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        write_stage_stat_json(out, st);
+    }
+    out.push_str("]}");
+}
+
+fn write_stage_metrics_json(out: &mut String, m: &StageMetricsReport) {
+    let _ = write!(out, "{{\"ema_shift\":{},\"stages\":[", m.ema_shift);
+    for (idx, st) in m.stages.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        write_stage_stat_json(out, st);
+    }
+    out.push_str("]}");
+}
+
+fn write_fault_json(out: &mut String, ev: &FaultEvent) {
+    let _ = write!(
+        out,
+        "{{\"seq\":{},\"timestamp_us\":{},\"subsystem\":{},\"severity\":{},\"code\":{},\"detail\":{}}}",
+        ev.seq, ev.timestamp_us, ev.subsystem, ev.severity, ev.code, ev.detail
+    );
+}
+
+fn write_scalar_json(out: &mut String, value: Scalar) {
+    match value {
+        Scalar::Bool(v) => out.push_str(if v { "true" } else { "false" }),
+        Scalar::I8(v) => {
+            let _ = write!(out, "{v}");
+        }
+        Scalar::I16(v) => {
+            let _ = write!(out, "{v}");
+        }
+        Scalar::I32(v) => {
+            let _ = write!(out, "{v}");
+        }
+        Scalar::I64(v) => {
+            let _ = write!(out, "{v}");
+        }
+        Scalar::U8(v) => {
+            let _ = write!(out, "{v}");
+        }
+        Scalar::U16(v) => {
+            let _ = write!(out, "{v}");
+        }
+        Scalar::U32(v) => {
+            let _ = write!(out, "{v}");
+        }
+        Scalar::U64(v) => {
+            let _ = write!(out, "{v}");
+        }
+        Scalar::F32(v) => {
+            if v.is_finite() {
+                let _ = write!(out, "{v}");
+            } else {
+                out.push_str("null");
+            }
+        }
+        Scalar::F64(v) => {
+            if v.is_finite() {
+                let _ = write!(out, "{v}");
+            } else {
+                out.push_str("null");
+            }
+        }
+    }
+}
+
+fn write_json_str(out: &mut String, text: &str) {
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0c}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}

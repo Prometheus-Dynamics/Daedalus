@@ -32,6 +32,8 @@ pub const TAG_POWER_METRICS: u8 = 0x09;
 pub const TAG_LINK_METRICS: u8 = 0x0A;
 /// Frame tag for [`super::SensorMetrics`] fixed-point attitude, heading, barometer, and humidity.
 pub const TAG_SENSOR_METRICS: u8 = 0x0B;
+/// Frame tag for [`super::BootMetrics`] reset reason, boot/crash/watchdog counts, slot, FW hash.
+pub const TAG_BOOT_METRICS: u8 = 0x0C;
 
 /// Malformed or truncated input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -309,6 +309,81 @@ fn render(fleet: &FleetTelemetry, openmetrics: bool) -> String {
         }
     }
 
+    // 11. BootMetrics families (emitted only when at least one device reports tag 0x0C)
+    if devices.iter().any(|(_, r)| r.boot_metrics.is_some()) {
+        if openmetrics {
+            out.push_str("# HELP mcu_boot_count Cumulative persisted device boots.\n");
+            out.push_str("# TYPE mcu_boot_count counter\n");
+        } else {
+            out.push_str("# HELP mcu_boot_count_total Cumulative persisted device boots.\n");
+            out.push_str("# TYPE mcu_boot_count_total counter\n");
+        }
+        for &(id, rec) in &devices {
+            if let Some(b) = rec.boot_metrics {
+                out.push_str("mcu_boot_count_total{device=\"");
+                write_escaped_label(&mut out, id);
+                let _ = writeln!(out, "\"}} {}", b.boot_count);
+            }
+        }
+        if openmetrics {
+            out.push_str("# HELP mcu_crash_count Cumulative panic/fault crashes.\n");
+            out.push_str("# TYPE mcu_crash_count counter\n");
+        } else {
+            out.push_str("# HELP mcu_crash_count_total Cumulative panic/fault crashes.\n");
+            out.push_str("# TYPE mcu_crash_count_total counter\n");
+        }
+        for &(id, rec) in &devices {
+            if let Some(b) = rec.boot_metrics {
+                out.push_str("mcu_crash_count_total{device=\"");
+                write_escaped_label(&mut out, id);
+                let _ = writeln!(out, "\"}} {}", b.crash_count);
+            }
+        }
+        if openmetrics {
+            out.push_str("# HELP mcu_wdt_count Cumulative watchdog resets.\n");
+            out.push_str("# TYPE mcu_wdt_count counter\n");
+        } else {
+            out.push_str("# HELP mcu_wdt_count_total Cumulative watchdog resets.\n");
+            out.push_str("# TYPE mcu_wdt_count_total counter\n");
+        }
+        for &(id, rec) in &devices {
+            if let Some(b) = rec.boot_metrics {
+                out.push_str("mcu_wdt_count_total{device=\"");
+                write_escaped_label(&mut out, id);
+                let _ = writeln!(out, "\"}} {}", b.wdt_count);
+            }
+        }
+        out.push_str("# HELP mcu_boot_uptime_ms Monotonic device uptime since boot in ms.\n");
+        out.push_str("# TYPE mcu_boot_uptime_ms gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(b) = rec.boot_metrics {
+                out.push_str("mcu_boot_uptime_ms{device=\"");
+                write_escaped_label(&mut out, id);
+                let _ = writeln!(out, "\"}} {}", b.uptime_ms);
+            }
+        }
+        out.push_str(
+            "# HELP mcu_boot_info Device boot reason, active slot, and firmware identity.\n",
+        );
+        out.push_str("# TYPE mcu_boot_info gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(b) = rec.boot_metrics {
+                out.push_str("mcu_boot_info{device=\"");
+                write_escaped_label(&mut out, id);
+                let _ = writeln!(
+                    out,
+                    "\",reason=\"{}\",slot=\"{}\",fw=\"{}.{}.{}\",hash=\"{:08X}\"}} 1",
+                    b.reset_reason.as_str(),
+                    b.active_slot,
+                    b.version_major(),
+                    b.version_minor(),
+                    b.version_patch(),
+                    b.firmware_hash
+                );
+            }
+        }
+    }
+
     if openmetrics {
         out.push_str("# EOF\n");
     }
