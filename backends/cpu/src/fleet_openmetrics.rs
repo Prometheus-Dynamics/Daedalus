@@ -1,0 +1,219 @@
+//! Zero-dependency OpenMetrics 1.0 and Prometheus 0.0.4 text exposition formatters for
+//! [`FleetTelemetry`].
+//!
+//! Emits deterministic, lexicographically sorted device metrics (`mcu_fps`,
+//! `mcu_latency_us{stat="avg|p50|p90|p99|max"}`, `mcu_cpu_core_pct`, `mcu_temp_celsius`,
+//! `mcu_sram_used_bytes`, `mcu_psram_used_bytes`, `mcu_power_mw`, `mcu_drops_total`) with
+//! spec-compliant label escaping (`\\`, `\"`, `\n`) and zero external dependencies.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::fmt::Write as _;
+
+use crate::fleet::{DeviceRecord, FleetTelemetry};
+
+/// Renders `fleet` in OpenMetrics 1.0 text exposition format (ending with `# EOF\n`).
+pub(crate) fn format_openmetrics(fleet: &FleetTelemetry) -> String {
+    render(fleet, true)
+}
+
+/// Renders `fleet` in Prometheus 0.0.4 text exposition format.
+pub(crate) fn format_prometheus(fleet: &FleetTelemetry) -> String {
+    render(fleet, false)
+}
+
+fn render(fleet: &FleetTelemetry, openmetrics: bool) -> String {
+    let devices: Vec<(&str, &DeviceRecord)> = fleet.devices().collect();
+    let mut out = String::new();
+
+    // 1. mcu_fps (gauge)
+    if devices.iter().any(|(_, r)| r.device_stats.is_some()) {
+        out.push_str("# HELP mcu_fps Sustained pipeline frame rate in frames per second.\n");
+        out.push_str("# TYPE mcu_fps gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(ds) = rec.device_stats {
+                out.push_str("mcu_fps{device=\"");
+                write_escaped_label(&mut out, id);
+                out.push_str("\"} ");
+                write_tenths(&mut out, ds.fps_x10);
+                out.push('\n');
+            }
+        }
+    }
+
+    // 2. mcu_latency_us (gauge; avg/p50/p90/p99/max — strictly omitting min)
+    if devices.iter().any(|(_, r)| r.device_stats.is_some()) {
+        out.push_str(
+            "# HELP mcu_latency_us Pipeline frame latency in microseconds by statistic.\n",
+        );
+        out.push_str("# TYPE mcu_latency_us gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(ds) = rec.device_stats {
+                for &(stat, val) in &[
+                    ("avg", ds.avg_us),
+                    ("p50", ds.p50_us),
+                    ("p90", ds.p90_us),
+                    ("p99", ds.p99_us),
+                    ("max", ds.max_us),
+                ] {
+                    out.push_str("mcu_latency_us{device=\"");
+                    write_escaped_label(&mut out, id);
+                    let _ = writeln!(out, "\",stat=\"{stat}\"}} {val}");
+                }
+            }
+        }
+    }
+
+    // 3. mcu_cpu_core_pct (gauge)
+    if devices
+        .iter()
+        .any(|(_, r)| r.system_metrics.is_some_and(|s| s.core_count > 0))
+    {
+        out.push_str("# HELP mcu_cpu_core_pct Per-core smoothed CPU utilization percentage.\n");
+        out.push_str("# TYPE mcu_cpu_core_pct gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(sys) = rec.system_metrics {
+                let count = usize::from(sys.core_count).min(4);
+                for (core_idx, &pm) in sys.core_permille[..count].iter().enumerate() {
+                    out.push_str("mcu_cpu_core_pct{device=\"");
+                    write_escaped_label(&mut out, id);
+                    let _ = write!(out, "\",core=\"{core_idx}\"}} ");
+                    write_tenths(&mut out, u32::from(pm));
+                    out.push('\n');
+                }
+            }
+        }
+    }
+
+    // 4. mcu_temp_celsius (gauge; chip + optional external sensor, omitting TEMP_NA)
+    let has_temp = devices.iter().any(|(_, r)| {
+        chip_temp(r).is_some()
+            || r.system_metrics
+                .and_then(|s| s.sensor_temp_c_x10())
+                .is_some()
+    });
+    if has_temp {
+        out.push_str("# HELP mcu_temp_celsius Device and sensor temperature in degrees Celsius.\n");
+        out.push_str("# TYPE mcu_temp_celsius gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(t) = chip_temp(rec) {
+                out.push_str("mcu_temp_celsius{device=\"");
+                write_escaped_label(&mut out, id);
+                out.push_str("\",sensor=\"chip\"} ");
+                write_signed_tenths(&mut out, i32::from(t));
+                out.push('\n');
+            }
+            if let Some(t) = rec.system_metrics.and_then(|s| s.sensor_temp_c_x10()) {
+                out.push_str("mcu_temp_celsius{device=\"");
+                write_escaped_label(&mut out, id);
+                out.push_str("\",sensor=\"sensor\"} ");
+                write_signed_tenths(&mut out, i32::from(t));
+                out.push('\n');
+            }
+        }
+    }
+
+    // 5. mcu_sram_used_bytes (gauge)
+    if devices.iter().any(|(_, r)| {
+        r.system_metrics
+            .is_some_and(|s| s.sram_total_kb > 0 || s.sram_used_kb > 0)
+    }) {
+        out.push_str("# HELP mcu_sram_used_bytes Internal SRAM used in bytes.\n");
+        out.push_str("# TYPE mcu_sram_used_bytes gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(sys) = rec.system_metrics
+                && (sys.sram_total_kb > 0 || sys.sram_used_kb > 0)
+            {
+                let bytes = u64::from(sys.sram_used_kb) * 1024;
+                out.push_str("mcu_sram_used_bytes{device=\"");
+                write_escaped_label(&mut out, id);
+                let _ = writeln!(out, "\"}} {bytes}");
+            }
+        }
+    }
+
+    // 6. mcu_psram_used_bytes (gauge)
+    if devices.iter().any(|(_, r)| {
+        r.system_metrics
+            .is_some_and(|s| s.psram_total_kb > 0 || s.psram_used_kb > 0)
+    }) {
+        out.push_str("# HELP mcu_psram_used_bytes External PSRAM used in bytes.\n");
+        out.push_str("# TYPE mcu_psram_used_bytes gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(sys) = rec.system_metrics
+                && (sys.psram_total_kb > 0 || sys.psram_used_kb > 0)
+            {
+                let bytes = u64::from(sys.psram_used_kb) * 1024;
+                out.push_str("mcu_psram_used_bytes{device=\"");
+                write_escaped_label(&mut out, id);
+                let _ = writeln!(out, "\"}} {bytes}");
+            }
+        }
+    }
+
+    // 7. mcu_power_mw (gauge)
+    if devices.iter().any(|(_, r)| r.power_metrics.is_some()) {
+        out.push_str("# HELP mcu_power_mw Instantaneous bus power draw in milliwatts.\n");
+        out.push_str("# TYPE mcu_power_mw gauge\n");
+        for &(id, rec) in &devices {
+            if let Some(pwr) = rec.power_metrics {
+                out.push_str("mcu_power_mw{device=\"");
+                write_escaped_label(&mut out, id);
+                let _ = writeln!(out, "\"}} {}", pwr.power_mw);
+            }
+        }
+    }
+
+    // 8. mcu_drops_total (counter)
+    if devices.iter().any(|(_, r)| r.device_stats.is_some()) {
+        if openmetrics {
+            out.push_str("# HELP mcu_drops Total dropped pipeline frames.\n");
+            out.push_str("# TYPE mcu_drops counter\n");
+        } else {
+            out.push_str("# HELP mcu_drops_total Total dropped pipeline frames.\n");
+            out.push_str("# TYPE mcu_drops_total counter\n");
+        }
+        for &(id, rec) in &devices {
+            if let Some(ds) = rec.device_stats {
+                out.push_str("mcu_drops_total{device=\"");
+                write_escaped_label(&mut out, id);
+                let _ = writeln!(out, "\"}} {}", ds.drop_count);
+            }
+        }
+    }
+
+    if openmetrics {
+        out.push_str("# EOF\n");
+    }
+    out
+}
+
+fn chip_temp(rec: &DeviceRecord) -> Option<i16> {
+    rec.system_metrics
+        .and_then(|s| s.chip_temp_c_x10())
+        .or_else(|| rec.device_stats.and_then(|s| s.temp_c_x10()))
+}
+
+fn write_escaped_label(out: &mut String, value: &str) {
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            c => out.push(c),
+        }
+    }
+}
+
+fn write_tenths(out: &mut String, value_x10: u32) {
+    let _ = write!(out, "{}.{}", value_x10 / 10, value_x10 % 10);
+}
+
+fn write_signed_tenths(out: &mut String, value_x10: i32) {
+    if value_x10 < 0 {
+        out.push('-');
+        write_tenths(out, value_x10.unsigned_abs());
+    } else {
+        write_tenths(out, value_x10 as u32);
+    }
+}

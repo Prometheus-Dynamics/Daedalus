@@ -307,6 +307,18 @@ impl FleetTelemetry {
         crate::fleet_bench::FleetBenchTable::from_fleet(self)
     }
 
+    /// Renders deterministic OpenMetrics 1.0 text exposition output (sorted by `device_id`,
+    /// terminated with `# EOF\n`, zero external crates).
+    pub fn format_openmetrics(&self) -> String {
+        crate::fleet_openmetrics::format_openmetrics(self)
+    }
+
+    /// Renders deterministic Prometheus 0.0.4 text exposition output (sorted by `device_id`,
+    /// zero external crates).
+    pub fn format_prometheus(&self) -> String {
+        crate::fleet_openmetrics::format_prometheus(self)
+    }
+
     /// Serializes a deterministic RFC 8259 JSON snapshot of the entire fleet (`now_ms`,
     /// `stale_after_ms`, and `devices` sorted lexicographically by `device_id`) without external
     /// serialization crates.

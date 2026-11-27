@@ -42,6 +42,9 @@ mod chip_log_linear;
 #[cfg(feature = "chip")]
 #[path = "chip_metrics.rs"]
 mod chip_metrics;
+#[cfg(all(feature = "std", feature = "chip-params"))]
+#[path = "chip_openmetrics.rs"]
+mod chip_openmetrics;
 #[cfg(feature = "chip")]
 #[path = "chip_power.rs"]
 mod chip_power;
