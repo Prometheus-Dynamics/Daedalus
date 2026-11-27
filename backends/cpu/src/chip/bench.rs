@@ -5,6 +5,7 @@
 //! `avg_us`, `p50_us`, `p90_us`, `p99_us`, `max_us`, and `fps_x10`, checks [`PerfTier`] ladders,
 //! and formats a compact zero-`core::fmt` report line into [`StrBuf`].
 
+use super::log_linear_hist::LogLinearHist;
 use super::metrics::StageClock;
 use super::stats::{LatencyHist, PerfTier, period_us_to_fps_x10};
 use super::str_buf::StrBuf;
@@ -58,6 +59,11 @@ impl BenchSummary {
             max_us: hist.max_us(),
             fps_x10: period_us_to_fps_x10(avg_us),
         }
+    }
+
+    /// Summarizes any populated [`LogLinearHist`] into a [`BenchSummary`].
+    pub fn from_log_linear<const OCTAVES: usize>(hist: &LogLinearHist<OCTAVES>) -> Self {
+        hist.to_bench_summary()
     }
 
     /// Returns the highest-FPS [`PerfTier`] in `tiers` matching `(width, height)` met by this

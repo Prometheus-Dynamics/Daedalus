@@ -25,6 +25,9 @@ mod chip_fault_load;
 #[path = "chip_fleet_json.rs"]
 mod chip_fleet_json;
 #[cfg(feature = "chip")]
+#[path = "chip_log_linear.rs"]
+mod chip_log_linear;
+#[cfg(feature = "chip")]
 #[path = "chip_metrics.rs"]
 mod chip_metrics;
 #[cfg(feature = "chip")]
