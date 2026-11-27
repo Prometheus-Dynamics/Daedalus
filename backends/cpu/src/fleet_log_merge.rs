@@ -8,8 +8,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use std::io::{BufRead, Write};
 
+use crate::fleet::FleetTelemetry;
 use crate::fleet_anomalies::{AnomalyConfig, AnomalyReport};
 use crate::fleet_log::{FleetLogEntry, FleetLogError, FleetLogWriter, read_fleet_log};
+use crate::fleet_serial::SerialIngestSummary;
 
 /// Namespace for multi-stream fleet log timeline operations.
 pub struct FleetLog;
@@ -118,6 +120,16 @@ impl FleetLog {
     {
         let entries = Self::merge_readers(readers)?;
         Self::detect_anomalies(&entries)
+    }
+
+    /// Streams serial capture JSONL (`{ts_ms, seq, port, serial, line}`), parses firmware `BENCH`
+    /// and heartbeat lines into canonical wire-encoded [`FleetLogEntry`] records, and optionally
+    /// updates a live [`FleetTelemetry`] aggregator in one pass.
+    pub fn ingest_serial_jsonl<R: BufRead>(
+        reader: R,
+        fleet: Option<&mut FleetTelemetry>,
+    ) -> Result<SerialIngestSummary, FleetLogError> {
+        crate::fleet_serial::ingest_serial_jsonl(reader, fleet)
     }
 }
 

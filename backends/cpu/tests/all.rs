@@ -84,6 +84,9 @@ mod chip_scalar;
 #[cfg(feature = "chip")]
 #[path = "chip_sensor.rs"]
 mod chip_sensor;
+#[cfg(all(feature = "std", feature = "chip-params"))]
+#[path = "chip_serial_ingest.rs"]
+mod chip_serial_ingest;
 #[cfg(feature = "chip")]
 #[path = "chip_slot_ring.rs"]
 mod chip_slot_ring;

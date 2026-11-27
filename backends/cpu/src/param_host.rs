@@ -38,6 +38,10 @@ pub use crate::fleet_log::{
     replay_fleet_log_until, slice_time_range, summarize, summarize_reader,
 };
 pub use crate::fleet_log_merge::{FleetLog, detect_anomalies, export_html_timeline, merge_readers};
+pub use crate::fleet_serial::{
+    SerialCaptureRecord, SerialIngestSummary, ingest_serial_jsonl, parse_serial_jsonl_line,
+    parse_telemetry_line,
+};
 
 fn checked_update(
     names: &[&str],
