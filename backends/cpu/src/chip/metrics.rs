@@ -4,6 +4,7 @@
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
 
+use super::stats::ratio_to_permille;
 use super::wire::{
     Reader, SliceWriter, TAG_PIPELINE_BUDGET, TAG_STAGE_METRICS, WIRE_VERSION, WireError, Write,
 };
@@ -210,6 +211,40 @@ impl<const N: usize> StageMetrics<N> {
         best
     }
 
+    /// Computes each stage's smoothed (`ema_us`) share of [`Self::total_ema_us`] in integer
+    /// permille (`0..=1000`, zero floats, zero 64-bit division), ready for stacked-bar widgets.
+    pub fn stage_shares_permille(&self) -> [u16; N] {
+        self.stage_shares_of_permille(self.total_ema_us())
+    }
+
+    /// Computes each stage's smoothed (`ema_us`) share relative to an explicit denominator
+    /// `denom_us` (e.g. a frame period budget `target_us`) in permille (`0..=1000` per stage,
+    /// zero floats, zero 64-bit division). Returns all zeros when `denom_us == 0`.
+    pub fn stage_shares_of_permille(&self, denom_us: u32) -> [u16; N] {
+        let mut shares = [0u16; N];
+        if denom_us == 0 {
+            return shares;
+        }
+        for (slot, s) in shares.iter_mut().zip(self.stages.iter()) {
+            *slot = ratio_to_permille(s.ema_us, denom_us);
+        }
+        shares
+    }
+
+    /// Computes each stage's instantaneous (`last_us`) share of [`Self::total_last_us`] in integer
+    /// permille (`0..=1000`, zero floats, zero 64-bit division).
+    pub fn last_stage_shares_permille(&self) -> [u16; N] {
+        let total = self.total_last_us();
+        let mut shares = [0u16; N];
+        if total == 0 {
+            return shares;
+        }
+        for (slot, s) in shares.iter_mut().zip(self.stages.iter()) {
+            *slot = ratio_to_permille(s.last_us, total);
+        }
+        shares
+    }
+
     /// Encodes a deterministic little-endian report frame into `buf` (`4 + 20 * N` bytes).
     ///
     /// Fails with [`WireError`] if `N > 255` or `buf` is smaller than [`Self::WIRE_LEN`].
@@ -376,6 +411,25 @@ impl<const N: usize> PipelineBudget<N> {
 
     pub const fn metrics(&self) -> &StageMetrics<N> {
         &self.metrics
+    }
+
+    /// Computes each stage's smoothed (`ema_us`) share relative to `target_us` in permille
+    /// (`0..=1000` per stage; falls back to total stage EMA time when `target_us == 0`).
+    ///
+    /// Uses pure 32-bit unsigned arithmetic (zero floats, zero 64-bit division), ready to feed a
+    /// stacked budget bar showing per-stage cost and remaining frame headroom.
+    pub fn stage_shares_permille(&self) -> [u16; N] {
+        if self.target_us > 0 {
+            self.metrics.stage_shares_of_permille(self.target_us)
+        } else {
+            self.metrics.stage_shares_permille()
+        }
+    }
+
+    /// Computes each stage's smoothed (`ema_us`) share relative to the sum of all stage EMAs
+    /// (`100%`-normalized stacked bar, regardless of `target_us`).
+    pub fn stage_shares_of_total_permille(&self) -> [u16; N] {
+        self.metrics.stage_shares_permille()
     }
 
     pub const fn frames(&self) -> u32 {

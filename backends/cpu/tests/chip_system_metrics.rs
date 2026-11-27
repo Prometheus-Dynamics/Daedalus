@@ -397,3 +397,122 @@ fn host_wire_dispatch_and_fleet_telemetry_ingest_stream_info_table_and_json() {
     assert!(json.contains("\"stream_info\":{\"width\":1280,\"height\":720,\"fourcc\":\"RAW8\",\"detected_count\":3,\"flags\":3,\"live_camera\":true,\"full_search\":true,\"tier_met_fps\":30}"));
     assert_eq!(json, fleet.to_json(4_200, 2_000));
 }
+
+#[test]
+fn stage_shares_permille_and_chip_telemetry_all_tags_0x02_to_0x08_allocate_nothing() {
+    use daedalus_cpu::chip::{PipelineBudget, StageMetrics};
+
+    let mut metrics = StageMetrics::<4>::new();
+    let mut budget = PipelineBudget::<4>::new(20_000);
+    let mut unbounded = PipelineBudget::<4>::new(0);
+
+    let ((empty_s, rel_s, last_s, bud_s, unb_s, over_s), allocated) = counted(|| {
+        let empty_s = metrics.stage_shares_permille();
+        metrics.record_all(&[2_000, 3_000, 4_000, 1_000]); // total = 10_000 -> [200, 300, 400, 100]
+        let rel_s = metrics.stage_shares_permille();
+
+        // Update with a new instantaneous frame to distinguish last vs EMA.
+        metrics.record_all(&[1_000, 1_000, 6_000, 2_000]); // last total = 10_000 -> [100, 100, 600, 200]
+        let last_s = metrics.last_stage_shares_permille();
+
+        // Budget target = 20_000 us, stages = [2_000, 3_000, 4_000, 1_000] -> [100, 150, 200, 50] (50% headroom!).
+        budget.record_frame(&[2_000, 3_000, 4_000, 1_000]);
+        let bud_s = budget.stage_shares_permille();
+
+        // Target == 0 falls back to normalized shares of total stage EMA time.
+        unbounded.record_frame(&[2_000, 3_000, 4_000, 1_000]);
+        let unb_s = unbounded.stage_shares_permille();
+
+        // Single over-budget stage clamps cleanly to 1000.
+        let mut over = PipelineBudget::<2>::new(10_000);
+        over.record_frame(&[15_000, 5_000]);
+        let over_s = over.stage_shares_permille();
+
+        (empty_s, rel_s, last_s, bud_s, unb_s, over_s)
+    });
+
+    assert_eq!(allocated, 0);
+    assert_eq!(empty_s, [0, 0, 0, 0]);
+    assert_eq!(rel_s, [200, 300, 400, 100]);
+    assert_eq!(last_s, [100, 100, 600, 200]);
+    assert_eq!(bud_s, [100, 150, 200, 50]);
+    assert_eq!(
+        budget.stage_shares_of_total_permille(),
+        [200, 300, 400, 100]
+    );
+    assert_eq!(unb_s, [200, 300, 400, 100]);
+    assert_eq!(over_s, [1000, 500]);
+}
+
+#[cfg(all(feature = "std", feature = "chip-params"))]
+#[test]
+fn chip_telemetry_full_emits_all_tags_0x02_through_0x08_in_strict_priority_with_zero_alloc() {
+    use daedalus_cpu::chip::wire::{
+        TAG_DEVICE_STATS, TAG_FAULT_LOG, TAG_PARAM_PATCH, TAG_PARAM_SNAPSHOT, TAG_PIPELINE_BUDGET,
+    };
+    use daedalus_cpu::chip::{
+        ChipTelemetry, DeviceContext, FaultEvent, ParamSpec, ParamTable, Scalar, ScalarKind,
+    };
+
+    const SPECS: [ParamSpec; 1] = [ParamSpec::full(ScalarKind::U8)];
+
+    let mut tel = ChipTelemetry::<2, 4>::with_cadence(33_333, 1, 0)
+        .with_system_metrics()
+        .with_stream_info();
+    let mut params = ParamTable::new(&SPECS, [Scalar::U8(1)]);
+    let ctx = DeviceContext::EMPTY;
+    let sys = SystemMetrics {
+        core_count: 1,
+        core_permille: [400, 0, 0, 0],
+        sram_used_kb: 32,
+        sram_total_kb: 256,
+        ..SystemMetrics::EMPTY
+    };
+    let stream = StreamInfo {
+        width: 640,
+        height: 480,
+        fourcc: *b"RAW8",
+        detected_count: 4,
+        flags: StreamInfo::FLAG_LIVE_CAMERA,
+        tier_met_fps: 60,
+    };
+    let mut tx = [0u8; 160];
+    let mut tags = [0u8; 8];
+    let mut emitted = 0usize;
+
+    let ((), allocated) = counted(|| {
+        tel.record_stage(0, 4_000);
+        tel.record_stage(1, 6_000);
+        tel.record_frame(10_000, 33_333);
+        tel.record_fault(500, 1, FaultEvent::SEVERITY_WARN, 1, 0);
+        params.set(0, 7u8).unwrap();
+
+        while let Some(len) = tel.poll_next_wire_frame_full(
+            &ctx,
+            Some(&sys),
+            Some(&stream),
+            Some(&mut params),
+            &mut tx,
+        ) {
+            tags[emitted] = tx[0];
+            emitted += 1;
+            assert!(len >= 4);
+        }
+    });
+
+    assert_eq!(allocated, 0);
+    assert_eq!(emitted, 7);
+    assert_eq!(
+        &tags[..7],
+        &[
+            TAG_FAULT_LOG,
+            TAG_PARAM_PATCH,
+            TAG_DEVICE_STATS,
+            TAG_SYSTEM_METRICS,
+            TAG_STREAM_INFO,
+            TAG_PIPELINE_BUDGET,
+            TAG_PARAM_SNAPSHOT,
+        ]
+    );
+    assert!(!tel.has_pending_frame());
+}
