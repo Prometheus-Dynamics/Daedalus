@@ -12,7 +12,7 @@ use daedalus_cpu::chip::wire::{
 };
 use daedalus_cpu::chip::{
     BudgetStatus, DeviceStats, FpsMeter, LatencyHist, PipelineBudget, PipelineRunner, StageClock,
-    StageMetrics, StageStat, TelemetryConfig, TelemetryDue, TelemetryScheduler,
+    StageMetrics, StageStat, StrBuf, TelemetryConfig, TelemetryDue, TelemetryScheduler,
     decode_pipeline_budget, decode_stage_metrics, period_us_to_fps_x10,
 };
 
@@ -526,4 +526,49 @@ fn device_stats_round_trips_44_bytes_with_zero_alloc_and_temp_na() {
     assert_eq!(DeviceStats::decode(&buf[..43]), Err(WireError));
     let mut tiny = [0u8; 16];
     assert_eq!(stats.encode(&mut tiny), Err(WireError));
+}
+
+#[test]
+fn str_buf_formats_device_hud_edge_cases_and_truncates_utf8_with_zero_alloc() {
+    let ((), allocated) = counted(|| {
+        // Exact live HUD formatting without core::fmt or floats.
+        let mut hud = StrBuf::<64>::new();
+        assert!(hud.is_empty());
+        assert_eq!(hud.capacity(), 64);
+        assert!(hud.push_tenths(230));
+        assert!(hud.push_str(" FPS "));
+        assert!(hud.push_ms_tenths(43_400));
+        assert!(hud.push_str("ms P95:"));
+        assert!(hud.push_ms(46_000));
+        assert!(hud.push_str("ms HEAP:"));
+        assert!(hud.push_kib(264 * 1024));
+        assert!(!hud.is_truncated());
+        assert_eq!(hud.as_str(), "23.0 FPS 43.4ms P95:46ms HEAP:264K");
+        assert_eq!(hud.as_bytes(), b"23.0 FPS 43.4ms P95:46ms HEAP:264K");
+
+        // Edge integers, signed tenths, hex, rounding, and clear().
+        hud.clear();
+        assert!(hud.is_empty());
+        assert!(hud.push_i32(i32::MIN));
+        assert!(hud.push_byte(b' '));
+        assert!(hud.push_u32(u32::MAX));
+        assert!(hud.push_byte(b' '));
+        assert!(hud.push_signed_tenths(-45));
+        assert!(hud.push_str("C 0x"));
+        assert!(hud.push_hex_u16(0x04af));
+        assert_eq!(hud.as_str(), "-2147483648 4294967295 -4.5C 0x04AF");
+        assert!(!hud.push_byte(0x80)); // non-ASCII byte refused
+
+        // UTF-8 safe truncation at capacity boundary.
+        let mut small = StrBuf::<5>::new();
+        assert!(!small.push_str("ab\u{00e9}cd")); // "ab" (2) + 'é' (2) = 4, 'c' (1) = 5, 'd' overflows
+        assert!(small.is_truncated());
+        assert_eq!(small.as_str(), "ab\u{00e9}c");
+
+        let mut tiny_utf8 = StrBuf::<3>::new();
+        assert!(!tiny_utf8.push_str("ab\u{00e9}")); // 'é' doesn't fit in 1 byte -> cuts cleanly to "ab"
+        assert!(tiny_utf8.is_truncated());
+        assert_eq!(tiny_utf8.as_str(), "ab");
+    });
+    assert_eq!(allocated, 0);
 }
