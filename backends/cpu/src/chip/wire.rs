@@ -18,6 +18,8 @@ pub const TAG_PIPELINE_BUDGET: u8 = 0x02;
 pub const TAG_PARAM_SNAPSHOT: u8 = 0x03;
 /// Frame tag for framed [`super::Tunable`] parameter patches.
 pub const TAG_PARAM_PATCH: u8 = 0x04;
+/// Frame tag for [`super::DeviceStats`] telemetry reports.
+pub const TAG_DEVICE_STATS: u8 = 0x05;
 
 /// Malformed or truncated input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +87,10 @@ impl<'a> Reader<'a> {
     pub fn zigzag(&mut self) -> Result<i64, WireError> {
         let v = self.varint()?;
         Ok((v >> 1) as i64 ^ -((v & 1) as i64))
+    }
+
+    pub fn i16_le(&mut self) -> Result<i16, WireError> {
+        Ok(i16::from_le_bytes(self.bytes()?))
     }
 
     pub fn u16_le(&mut self) -> Result<u16, WireError> {
@@ -166,6 +172,10 @@ pub trait Write {
 
     fn zigzag(&mut self, value: i64) {
         self.varint(((value << 1) ^ (value >> 63)) as u64);
+    }
+
+    fn i16_le(&mut self, value: i16) {
+        self.put(&value.to_le_bytes());
     }
 
     fn u16_le(&mut self, value: u16) {

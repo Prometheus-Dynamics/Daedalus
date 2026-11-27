@@ -1,5 +1,8 @@
-//! Zero-float, zero-alloc frame-rate metering ([`FpsMeter`]) and compact power-of-two microsecond
-//! latency histograms ([`LatencyHist`]) for bare-metal device-stats dashboards.
+//! Zero-float, zero-alloc frame-rate metering ([`FpsMeter`]), compact power-of-two microsecond
+//! latency histograms ([`LatencyHist`]), and fixed-width [`DeviceStats`] telemetry (`tag = 0x05`)
+//! for bare-metal device-stats dashboards.
+
+use super::wire::{Reader, SliceWriter, TAG_DEVICE_STATS, WIRE_VERSION, WireError, Write};
 
 const MAX_EMA_SHIFT: u8 = 15;
 const MAX_BASE_SHIFT: u8 = 24;
@@ -311,5 +314,139 @@ impl<const B: usize> LatencyHist<B> {
         self.total = 0;
         self.max_us = 0;
         self.buckets = [0; B];
+    }
+}
+
+/// Compact zero-float device telemetry snapshot (`44` bytes fixed-width little-endian, tag `0x05`).
+///
+/// Combines frame rate, latency percentiles, heap usage, chip temperature, uptime, CPU clock,
+/// active core count, and frame/drop counters in a single deterministic byte frame suitable for
+/// serial or network telemetry topics without `serde_json` or heap allocation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct DeviceStats {
+    /// Smoothed frame rate in tenths of FPS (e.g. `300` = `30.0 FPS`).
+    pub fps_x10: u32,
+    /// Median frame latency upper bound in microseconds.
+    pub p50_us: u32,
+    /// 95th-percentile frame latency upper bound in microseconds.
+    pub p95_us: u32,
+    /// 99th-percentile frame latency upper bound in microseconds.
+    pub p99_us: u32,
+    /// Used heap memory in bytes (`0` on heapless firmware).
+    pub heap_used_bytes: u32,
+    /// Free heap memory in bytes (`0` when unknown).
+    pub heap_free_bytes: u32,
+    /// Device uptime in seconds.
+    pub uptime_s: u32,
+    /// Total frames processed.
+    pub frame_count: u32,
+    /// Total frames dropped or overwritten.
+    pub drop_count: u32,
+    /// Die or board temperature in tenths of degrees Celsius ([`Self::TEMP_NA`] = unavailable).
+    pub temp_c_x10: i16,
+    /// Active CPU frequency in MHz (`0` when unknown).
+    pub cpu_mhz: u16,
+    /// Number of active processing cores (`1` for single-core, `2` for dual-core, etc.).
+    pub active_cores: u8,
+}
+
+impl Default for DeviceStats {
+    fn default() -> Self {
+        Self::EMPTY
+    }
+}
+
+impl DeviceStats {
+    /// Sentinel value for [`Self::temp_c_x10`] when no temperature sensor is present.
+    pub const TEMP_NA: i16 = i16::MIN;
+
+    /// Exact deterministic little-endian wire size in bytes (`4`-byte header + `40`-byte body).
+    pub const WIRE_LEN: usize = 44;
+
+    /// Zeroed stats with [`Self::TEMP_NA`] temperature.
+    pub const EMPTY: Self = Self {
+        fps_x10: 0,
+        p50_us: 0,
+        p95_us: 0,
+        p99_us: 0,
+        heap_used_bytes: 0,
+        heap_free_bytes: 0,
+        uptime_s: 0,
+        frame_count: 0,
+        drop_count: 0,
+        temp_c_x10: Self::TEMP_NA,
+        cpu_mhz: 0,
+        active_cores: 0,
+    };
+
+    /// Populates `fps_x10`, `p50_us`, `p95_us`, `p99_us`, and `frame_count` directly from an
+    /// [`FpsMeter`] and [`LatencyHist`], leaving system fields at [`Self::EMPTY`] defaults.
+    pub fn from_meters<const B: usize>(fps: &FpsMeter, hist: &LatencyHist<B>) -> Self {
+        Self {
+            fps_x10: fps.fps_x10(),
+            p50_us: hist.p50_us(),
+            p95_us: hist.p95_us(),
+            p99_us: hist.p99_us(),
+            frame_count: fps.frames(),
+            ..Self::EMPTY
+        }
+    }
+
+    /// Returns `Some(temp_c_x10)` when a valid temperature reading is present, or `None` for
+    /// [`Self::TEMP_NA`].
+    #[inline]
+    pub const fn temp_c_x10(&self) -> Option<i16> {
+        if self.temp_c_x10 == Self::TEMP_NA {
+            None
+        } else {
+            Some(self.temp_c_x10)
+        }
+    }
+
+    /// Encodes a deterministic 44-byte little-endian `DeviceStats` frame (`tag = 0x05`) into `buf`.
+    pub fn encode(&self, buf: &mut [u8]) -> Result<usize, WireError> {
+        let mut out = SliceWriter::new(buf);
+        out.put(&[TAG_DEVICE_STATS, WIRE_VERSION, self.active_cores, 0]);
+        out.u32_le(self.fps_x10);
+        out.u32_le(self.p50_us);
+        out.u32_le(self.p95_us);
+        out.u32_le(self.p99_us);
+        out.u32_le(self.heap_used_bytes);
+        out.u32_le(self.heap_free_bytes);
+        out.u32_le(self.uptime_s);
+        out.u32_le(self.frame_count);
+        out.u32_le(self.drop_count);
+        out.i16_le(self.temp_c_x10);
+        out.u16_le(self.cpu_mhz);
+        out.finish()
+    }
+
+    /// Decodes a deterministic 44-byte little-endian `DeviceStats` frame (`tag = 0x05`).
+    pub fn decode(frame: &[u8]) -> Result<Self, WireError> {
+        let mut reader = Reader::new(frame);
+        let tag = reader.u8()?;
+        let version = reader.u8()?;
+        let active_cores = reader.u8()?;
+        let reserved = reader.u8()?;
+        if tag != TAG_DEVICE_STATS || version != WIRE_VERSION || reserved != 0 {
+            return Err(WireError);
+        }
+        let stats = Self {
+            fps_x10: reader.u32_le()?,
+            p50_us: reader.u32_le()?,
+            p95_us: reader.u32_le()?,
+            p99_us: reader.u32_le()?,
+            heap_used_bytes: reader.u32_le()?,
+            heap_free_bytes: reader.u32_le()?,
+            uptime_s: reader.u32_le()?,
+            frame_count: reader.u32_le()?,
+            drop_count: reader.u32_le()?,
+            temp_c_x10: reader.i16_le()?,
+            cpu_mhz: reader.u16_le()?,
+            active_cores,
+        };
+        reader.finish()?;
+        Ok(stats)
     }
 }

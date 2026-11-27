@@ -441,8 +441,8 @@ fn framed_le_param_patch_and_snapshot_round_trip_atomically_with_zero_device_all
 
 #[cfg(feature = "std")]
 #[test]
-fn decode_chip_frame_multiplexes_all_four_wire_tags() {
-    use daedalus_cpu::chip::PipelineBudget;
+fn decode_chip_frame_multiplexes_all_five_wire_tags() {
+    use daedalus_cpu::chip::{DeviceStats, PipelineBudget};
     use daedalus_cpu::param_host::{
         ChipWireFrame, NamedChipWireFrame, decode_chip_frame, decode_chip_frame_named,
         encode_patch_frame,
@@ -537,6 +537,32 @@ fn decode_chip_frame_multiplexes_all_four_wire_tags() {
         decode_chip_frame_named(&NAMES, &b_buf[..b_len]).unwrap(),
         NamedChipWireFrame::PipelineBudget(_)
     ));
+
+    // Tag 0x05: DeviceStats
+    let dev = DeviceStats {
+        fps_x10: 600,
+        p50_us: 16_384,
+        p95_us: 16_384,
+        p99_us: 32_768,
+        heap_used_bytes: 128 * 1024,
+        heap_free_bytes: 384 * 1024,
+        uptime_s: 42,
+        frame_count: 2520,
+        drop_count: 1,
+        temp_c_x10: 415,
+        cpu_mhz: 240,
+        active_cores: 2,
+    };
+    let mut d_buf = [0u8; DeviceStats::WIRE_LEN];
+    let d_len = dev.encode(&mut d_buf).unwrap();
+    assert_eq!(
+        decode_chip_frame(&d_buf[..d_len]).unwrap(),
+        ChipWireFrame::DeviceStats(dev)
+    );
+    assert_eq!(
+        decode_chip_frame_named(&NAMES, &d_buf[..d_len]).unwrap(),
+        NamedChipWireFrame::DeviceStats(dev)
+    );
 
     // Empty and unknown-tag frames fail cleanly.
     assert_eq!(decode_chip_frame(&[]), Err(ParamError::Malformed));

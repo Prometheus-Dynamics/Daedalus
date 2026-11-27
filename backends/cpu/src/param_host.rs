@@ -5,12 +5,12 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::chip::wire::{
-    Reader, TAG_PARAM_PATCH, TAG_PARAM_SNAPSHOT, TAG_PIPELINE_BUDGET, TAG_STAGE_METRICS,
-    WIRE_VERSION,
+    Reader, TAG_DEVICE_STATS, TAG_PARAM_PATCH, TAG_PARAM_SNAPSHOT, TAG_PIPELINE_BUDGET,
+    TAG_STAGE_METRICS, WIRE_VERSION,
 };
 use crate::chip::{
-    PARAM_ENTRY_MAX_LEN, PARAM_FRAME_HEADER_LEN, ParamError, ParamFrameKind, ParamSpec,
-    ParamUpdate, Scalar, encode_param_frame,
+    DeviceStats, PARAM_ENTRY_MAX_LEN, PARAM_FRAME_HEADER_LEN, ParamError, ParamFrameKind,
+    ParamSpec, ParamUpdate, Scalar, encode_param_frame,
 };
 pub use crate::chip::{
     PipelineBudgetReport, StageMetricsReport, decode_pipeline_budget, decode_stage_metrics,
@@ -157,7 +157,7 @@ pub fn decode_param_frame<'a>(
     Ok(ParamFrame { kind, entries })
 }
 
-/// Any versioned chip binary wire frame (`0x01..=0x04`), decoded without needing a name table.
+/// Any versioned chip binary wire frame (`0x01..=0x05`), decoded without needing a name table.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ChipWireFrame {
     /// Tag `0x01`: per-stage integer microsecond timing report.
@@ -168,9 +168,11 @@ pub enum ChipWireFrame {
     ParamSnapshot(Vec<ParamUpdate>),
     /// Tag `0x04`: parameter patch (`(id, Scalar)` entries).
     ParamPatch(Vec<ParamUpdate>),
+    /// Tag `0x05`: compact device-stats telemetry snapshot (`44` bytes LE).
+    DeviceStats(DeviceStats),
 }
 
-/// Any versioned chip binary wire frame (`0x01..=0x04`), with parameter ids resolved to names.
+/// Any versioned chip binary wire frame (`0x01..=0x05`), with parameter ids resolved to names.
 #[derive(Clone, Debug, PartialEq)]
 pub enum NamedChipWireFrame<'a> {
     /// Tag `0x01`: per-stage integer microsecond timing report.
@@ -181,9 +183,11 @@ pub enum NamedChipWireFrame<'a> {
     ParamSnapshot(Vec<(&'a str, Scalar)>),
     /// Tag `0x04`: named parameter patch.
     ParamPatch(Vec<(&'a str, Scalar)>),
+    /// Tag `0x05`: compact device-stats telemetry snapshot (`44` bytes LE).
+    DeviceStats(DeviceStats),
 }
 
-/// Dispatches any versioned chip binary wire frame (`0x01..=0x04`) by its leading tag byte.
+/// Dispatches any versioned chip binary wire frame (`0x01..=0x05`) by its leading tag byte.
 pub fn decode_chip_frame(frame: &[u8]) -> Result<ChipWireFrame, ParamError> {
     match frame.first().copied() {
         Some(TAG_STAGE_METRICS) => Ok(ChipWireFrame::StageMetrics(decode_stage_metrics(frame)?)),
@@ -198,11 +202,12 @@ pub fn decode_chip_frame(frame: &[u8]) -> Result<ChipWireFrame, ParamError> {
             let (_, entries) = decode_param_frame_raw(frame)?;
             Ok(ChipWireFrame::ParamPatch(entries))
         }
+        Some(TAG_DEVICE_STATS) => Ok(ChipWireFrame::DeviceStats(DeviceStats::decode(frame)?)),
         _ => Err(ParamError::Malformed),
     }
 }
 
-/// Dispatches any versioned chip binary wire frame (`0x01..=0x04`), resolving parameter ids against
+/// Dispatches any versioned chip binary wire frame (`0x01..=0x05`), resolving parameter ids against
 /// `names`.
 pub fn decode_chip_frame_named<'a>(
     names: &'a [&str],
@@ -223,6 +228,7 @@ pub fn decode_chip_frame_named<'a>(
             let decoded = decode_param_frame(names, frame)?;
             Ok(NamedChipWireFrame::ParamPatch(decoded.entries))
         }
+        Some(TAG_DEVICE_STATS) => Ok(NamedChipWireFrame::DeviceStats(DeviceStats::decode(frame)?)),
         _ => Err(ParamError::Malformed),
     }
 }

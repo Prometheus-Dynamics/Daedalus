@@ -7,11 +7,13 @@ use core::cell::Cell;
 use core::mem::size_of;
 
 use daedalus_abi::counting::counted;
-use daedalus_cpu::chip::wire::{TAG_PIPELINE_BUDGET, TAG_STAGE_METRICS, WIRE_VERSION, WireError};
+use daedalus_cpu::chip::wire::{
+    TAG_DEVICE_STATS, TAG_PIPELINE_BUDGET, TAG_STAGE_METRICS, WIRE_VERSION, WireError,
+};
 use daedalus_cpu::chip::{
-    BudgetStatus, FpsMeter, LatencyHist, PipelineBudget, PipelineRunner, StageClock, StageMetrics,
-    StageStat, TelemetryConfig, TelemetryDue, TelemetryScheduler, decode_pipeline_budget,
-    decode_stage_metrics, period_us_to_fps_x10,
+    BudgetStatus, DeviceStats, FpsMeter, LatencyHist, PipelineBudget, PipelineRunner, StageClock,
+    StageMetrics, StageStat, TelemetryConfig, TelemetryDue, TelemetryScheduler,
+    decode_pipeline_budget, decode_stage_metrics, period_us_to_fps_x10,
 };
 
 #[test]
@@ -475,4 +477,53 @@ fn latency_hist_tracks_log2_p50_p95_p99_in_compact_ram_with_zero_alloc() {
     assert_eq!(long_run.p50_us(), 4_096);
     assert_eq!(long_run.p95_us(), 4_096);
     assert_eq!(long_run.p99_us(), 16_384);
+}
+
+#[test]
+fn device_stats_round_trips_44_bytes_with_zero_alloc_and_temp_na() {
+    assert_eq!(size_of::<DeviceStats>(), 44);
+    assert_eq!(DeviceStats::WIRE_LEN, 44);
+    assert_eq!(DeviceStats::EMPTY.temp_c_x10(), None);
+
+    let mut fps = FpsMeter::new();
+    let mut hist = LatencyHist::<14>::with_base_shift(4);
+    for _ in 0..10 {
+        fps.tick_period(16_667);
+        hist.record(15_500);
+    }
+
+    let mut stats = DeviceStats::from_meters(&fps, &hist);
+    stats.heap_used_bytes = 264 * 1024;
+    stats.heap_free_bytes = 512 * 1024;
+    stats.temp_c_x10 = -45; // -4.5 C tests signed i16 LE round-trip
+    stats.uptime_s = 3_600;
+    stats.cpu_mhz = 360;
+    stats.active_cores = 2;
+    stats.drop_count = 3;
+    assert_eq!(stats.temp_c_x10(), Some(-45));
+
+    let mut buf = [0u8; DeviceStats::WIRE_LEN];
+    let ((len, decoded), allocated) = counted(|| {
+        let len = stats.encode(&mut buf).unwrap();
+        let decoded = DeviceStats::decode(&buf[..len]).unwrap();
+        (len, decoded)
+    });
+    assert_eq!(allocated, 0);
+    assert_eq!(len, 44);
+    assert_eq!(&buf[..4], &[TAG_DEVICE_STATS, WIRE_VERSION, 2, 0]);
+    assert_eq!(decoded, stats);
+
+    // Malformed / bad tag / bad version / reserved non-zero / truncated / tiny buffer rejected.
+    let mut bad = buf;
+    bad[0] = TAG_PIPELINE_BUDGET;
+    assert_eq!(DeviceStats::decode(&bad), Err(WireError));
+    let mut bad_ver = buf;
+    bad_ver[1] = WIRE_VERSION + 1;
+    assert_eq!(DeviceStats::decode(&bad_ver), Err(WireError));
+    let mut bad_res = buf;
+    bad_res[3] = 1;
+    assert_eq!(DeviceStats::decode(&bad_res), Err(WireError));
+    assert_eq!(DeviceStats::decode(&buf[..43]), Err(WireError));
+    let mut tiny = [0u8; 16];
+    assert_eq!(stats.encode(&mut tiny), Err(WireError));
 }
