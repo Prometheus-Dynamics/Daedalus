@@ -25,6 +25,7 @@ mod mcu_boot_health;
 mod mcu_byte_ring;
 mod mcu_calib_blob;
 mod mcu_calib_health;
+mod mcu_camera_fault;
 mod mcu_config_blob;
 mod mcu_diag_ring;
 mod mcu_exposure_pacer;
@@ -129,6 +130,13 @@ pub use mcu_calib_health::{
     DEFAULT_MAX_DRIFT_PERMILLE, DEFAULT_MAX_REPROJ_MILLI_PX, DEFAULT_MAX_SPREAD_PERMILLE,
     FX_X10_LOWER_BOUND, FX_X10_UPPER_BOUND, McuCalibHealthConfig, McuCalibHealthMonitor,
     McuCalibHealthSummary, write_calib_health_json,
+};
+pub use mcu_camera_fault::{
+    CAM_FAULT_BLANK_ZERO, CAM_FAULT_BUS_UNDERRUN, CAM_FAULT_CSI_TIMEOUT, CAM_FAULT_FIFO_OVERFLOW,
+    CAM_FAULT_FLAT_CONSTANT, CAM_FAULT_GREEN_STALL, CAM_FAULT_MASK_ALL, CAM_FAULT_STATIC_BARS,
+    CameraFaultConfig, CameraFaultOutcome, CameraFaultSnapshot, CameraFaultState,
+    CameraRecoveryAction, DEFAULT_CAMERA_FAULT_WINDOW, DEFAULT_CAMERA_INITIAL_BACKOFF_US,
+    MAX_CAMERA_BACKOFF_US, McuCameraFaultDetector, write_fault_json,
 };
 pub use mcu_config_blob::{
     ConfigAbSelection, ConfigBlobError, ConfigSlot, MCU_CONFIG_BLOB_LEN, MCU_CONFIG_BLOB_MAGIC,
