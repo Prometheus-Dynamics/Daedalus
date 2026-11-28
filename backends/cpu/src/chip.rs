@@ -20,6 +20,7 @@ mod health;
 mod jitter;
 mod link;
 mod log_linear_hist;
+mod mcu_diag_ring;
 mod mcu_fault_event;
 mod mcu_fault_watchdog;
 mod mcu_pipeline;
@@ -87,6 +88,10 @@ pub use health::{DeadlinePacer, HealthMonitor};
 pub use jitter::JitterTracker;
 pub use link::LinkMetrics;
 pub use log_linear_hist::{LogLinearHist, RollingLogLinearHist, SUB_BUCKETS_PER_OCTAVE};
+pub use mcu_diag_ring::{
+    DEFAULT_DIAG_FAULTS_CAP, DEFAULT_DIAG_SNAPSHOTS_CAP, DiagFaultRecord, DiagFreezePolicy,
+    DiagSnapshotRecord, McuDiagRing, write_diag_ring_json_no_std,
+};
 pub use mcu_fault_event::{
     FAULT_BIT_BLANK_FRAME, FAULT_BIT_CSI_TIMEOUT, FAULT_BIT_DMA_UNDERRUN, FAULT_BIT_ISP_ERROR,
     FAULT_BIT_SENSOR_ERROR, FAULT_MASK_ALL, McuCameraFault, McuFaultCounts, McuFaultEvent,
