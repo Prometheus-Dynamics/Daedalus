@@ -55,6 +55,7 @@ mod mcu_frame_budget_governor;
 mod mcu_frame_pacer;
 mod mcu_health_beacon;
 mod mcu_health_rollup;
+mod mcu_isr_latency_monitor;
 mod mcu_latency_guard;
 mod mcu_link_health;
 mod mcu_media_pipeline_receipt;
@@ -378,6 +379,15 @@ pub use mcu_health_rollup::{
     DEFAULT_WARN_PENALTY_PERMILLE, HealthRollupConfig, LatencyGuardSummary, McuSystemHealthRollup,
     ROLLUP_SUBSYSTEM_COUNT, RollupSubsystem, StageProfilerSummary, SubsystemRollupEntry,
     SubsystemVerdict, SystemHealthInputs, SystemHealthRollup, write_health_rollup_json,
+};
+pub use mcu_isr_latency_monitor::{
+    DEFAULT_ISR_BUSY_DUTY_PERMILLE, DEFAULT_ISR_BUSY_HANDLER_P99_US, DEFAULT_ISR_BUSY_MISSED,
+    DEFAULT_ISR_BUSY_OVERRUNS, DEFAULT_ISR_IRQS, DEFAULT_ISR_OCTAVES,
+    DEFAULT_ISR_OVERRUN_BUDGET_US, DEFAULT_ISR_STORM_DUTY_PERMILLE,
+    DEFAULT_ISR_STORM_HANDLER_P99_US, DEFAULT_ISR_STORM_MISSED, DEFAULT_ISR_STORM_OVERRUNS,
+    DEFAULT_ISR_WINDOW, ISR_IRQ_TAG_LEN, ISR_NO_IRQ, IrqCounts, IrqSlotSnapshot, IsrDistStats,
+    IsrFireSample, IsrLatencyConfig, IsrLatencySnapshot, IsrMonitorError, IsrVerdict,
+    McuIsrLatencyMonitor, sanitize_isr_irq_tag, write_isr_latency_health_json,
 };
 pub use mcu_latency_guard::{
     DEFAULT_CHRONIC_BREACH_COUNT, DEFAULT_CHRONIC_BREACH_STREAK, DEFAULT_HYSTERESIS_CLEAN_FRAMES,
