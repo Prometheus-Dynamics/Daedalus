@@ -8,13 +8,13 @@
 use daedalus_abi::counting::counted;
 use daedalus_cpu::chip::web_frame::WebFrameError;
 use daedalus_cpu::chip::{
-    CalibDriftConfig, CoreStackSample, ExposureTelemetryConfig, FleetPeerRole,
+    CalibDriftConfig, CoreBalanceConfig, CoreStackSample, ExposureTelemetryConfig, FleetPeerRole,
     FramePacerDisciplineConfig, FramePacingSample, LatencyGuardConfig, LinkTransportKind,
-    McuCalibrationDriftMonitor, McuExposureTelemetryMonitor, McuFleetPeerTable,
-    McuFramePacerDiscipline, McuMaxLatencyGuard, McuMemoryHeadroomMonitor, McuNetworkHealthMonitor,
-    McuPipelineStageProfiler, McuPowerRailMonitor, McuSerialTunnelMonitor, McuSystemHealthRollup,
-    McuVisionSessionLedger, MemoryHeadroomConfig, MemoryHeadroomSample, NetAddrMode,
-    NetHealthConfig, NetPollSample, PeerUpdate, PowerRailConfig, RollupSubsystem,
+    McuCalibrationDriftMonitor, McuDualCoreBalanceMonitor, McuExposureTelemetryMonitor,
+    McuFleetPeerTable, McuFramePacerDiscipline, McuMaxLatencyGuard, McuMemoryHeadroomMonitor,
+    McuNetworkHealthMonitor, McuPipelineStageProfiler, McuPowerRailMonitor, McuSerialTunnelMonitor,
+    McuSystemHealthRollup, McuVisionSessionLedger, MemoryHeadroomConfig, MemoryHeadroomSample,
+    NetAddrMode, NetHealthConfig, NetPollSample, PeerUpdate, PowerRailConfig, RollupSubsystem,
     SerialTunnelConfig, SerialTunnelKind, SerialTunnelSample, StageProfilerSummary,
     SubsystemVerdict, SystemHealthInputs, VisionSessionConfig, write_health_rollup_json,
 };
@@ -144,7 +144,12 @@ fn all_nine_live_monitors_healthy_mixed_and_saturated() {
     let _ = lat_guard.register_stage("det", 20_000);
     let _ = lat_guard.record_frame(16_000, &[12_000]);
 
-    // All 11 healthy -> Ok, score = 1000, mask = 0x7FF.
+    // 12. Dual-core balance monitor (Balanced).
+    let mut cores: McuDualCoreBalanceMonitor =
+        McuDualCoreBalanceMonitor::new(CoreBalanceConfig::new());
+    let _ = cores.record_frame(10_000, 10_000, 20_000);
+
+    // All 12 healthy -> Ok, score = 1000, mask = 0xFFF.
     let p_snap = power.snapshot();
     let f_snap = peers.snapshot();
     let s_snap = StageProfilerSummary::from_profiler(&stages);
@@ -156,6 +161,7 @@ fn all_nine_live_monitors_healthy_mixed_and_saturated() {
     let st_snap = serial.snapshot(1_000);
     let v_snap = vision.snapshot();
     let lg_snap = lat_guard.snapshot();
+    let cb_snap = cores.snapshot();
 
     let all_ok = evaluator.evaluate(&SystemHealthInputs {
         power: Some(&p_snap),
@@ -169,12 +175,13 @@ fn all_nine_live_monitors_healthy_mixed_and_saturated() {
         serial_tunnel: Some(&st_snap),
         vision: Some(&v_snap),
         latency_guard: Some(&lg_snap),
+        core_balance: Some(&cb_snap),
     });
     assert_eq!(all_ok.overall, SubsystemVerdict::Ok);
     assert_eq!(all_ok.health_score_permille, 1_000);
-    assert_eq!(all_ok.active_count, 11);
-    assert_eq!(all_ok.ok_count, 11);
-    assert_eq!(all_ok.active_subsystem_mask, 0x7FF);
+    assert_eq!(all_ok.active_count, 12);
+    assert_eq!(all_ok.ok_count, 12);
+    assert_eq!(all_ok.active_subsystem_mask, 0xFFF);
     assert_eq!(all_ok.worst_subsystem, None);
     assert_eq!(all_ok.worst_subsystem_tag, [0; 8]);
 
@@ -204,15 +211,29 @@ fn all_nine_live_monitors_healthy_mixed_and_saturated() {
         serial_tunnel: Some(&st_snap),
         vision: Some(&v_snap),
         latency_guard: Some(&lg_snap),
+        core_balance: Some(&cb_snap),
     });
     assert_eq!(mixed.overall, SubsystemVerdict::Critical);
-    assert_eq!(mixed.ok_count, 8);
+    assert_eq!(mixed.ok_count, 9);
     assert_eq!(mixed.warn_count, 1);
     assert_eq!(mixed.degraded_count, 1);
     assert_eq!(mixed.critical_count, 1);
     assert_eq!(mixed.health_score_permille, 325);
     assert_eq!(mixed.worst_subsystem, Some(RollupSubsystem::FramePacer));
     assert_eq!(mixed.worst_subsystem_tag, *b"pacer\0\0\0");
+
+    // CoreBalance Starved (72.5% / 29.0%) -> Degraded standalone check.
+    let mut starved_cores: McuDualCoreBalanceMonitor =
+        McuDualCoreBalanceMonitor::new(CoreBalanceConfig::new());
+    let _ = starved_cores.record_frame(14_500, 5_800, 20_000);
+    let cb_starved = starved_cores.snapshot();
+    let cb_only = evaluator.evaluate(&SystemHealthInputs {
+        core_balance: Some(&cb_starved),
+        ..SystemHealthInputs::default()
+    });
+    assert_eq!(cb_only.overall, SubsystemVerdict::Degraded);
+    assert_eq!(cb_only.worst_subsystem, Some(RollupSubsystem::CoreBalance));
+    assert_eq!(cb_only.worst_subsystem_tag, *b"cores\0\0\0");
 
     // LatencyGuard ChronicBreach -> Critical standalone check.
     let _ = lat_guard.record_frame(60_000, &[40_000]);

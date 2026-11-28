@@ -35,6 +35,7 @@ mod mcu_config_blob;
 mod mcu_core_balance;
 mod mcu_diag_archive;
 mod mcu_diag_ring;
+mod mcu_dma_contention;
 mod mcu_exposure_pacer;
 mod mcu_exposure_telemetry;
 mod mcu_fault_event;
@@ -218,6 +219,15 @@ pub use mcu_diag_archive::{
 pub use mcu_diag_ring::{
     DEFAULT_DIAG_FAULTS_CAP, DEFAULT_DIAG_SNAPSHOTS_CAP, DiagFaultRecord, DiagFreezePolicy,
     DiagSnapshotRecord, McuDiagRing, write_diag_ring_json_no_std,
+};
+pub use mcu_dma_contention::{
+    DEFAULT_DMA_BUS_BUDGET_KIB_PER_S, DEFAULT_DMA_CHANNELS, DEFAULT_DMA_CONTENDED_STALL_US,
+    DEFAULT_DMA_CONTENDED_UTIL_PERMILLE, DEFAULT_DMA_CONTENTION_OCTAVES,
+    DEFAULT_DMA_CONTENTION_WINDOW, DEFAULT_DMA_SATURATED_STALL_US,
+    DEFAULT_DMA_SATURATED_UTIL_PERMILLE, DEFAULT_DMA_UNDERRUN_THRESHOLD, DMA_CHANNEL_TAG_LEN,
+    DmaBusHealth, DmaBusOutcome, DmaBusSnapshot, DmaChannelSample, DmaChannelSnapshot,
+    DmaContentionConfig, DmaContentionError, DmaDistStats, McuDmaBusContentionMonitor,
+    bytes_to_kib_per_s, sanitize_dma_channel_tag, write_dma_contention_json,
 };
 pub use mcu_exposure_pacer::{
     AntiFlickerMode, ExposureCommand, ExposureConfig, ExposureMode, FLICKER_PERIOD_50HZ_US,

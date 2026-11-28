@@ -1,16 +1,17 @@
 //! Zero-alloc, zero-`unsafe`, zero-float, zero-`div64`, zero-`core::fmt` `#![no_std]`
 //! unified MCU multi-subsystem health rollup ([`McuSystemHealthRollup`], [`SystemHealthRollup`]).
 //!
-//! Composes optional borrowed snapshots from up to 11 independent MCU health monitors
+//! Composes optional borrowed snapshots from up to 12 independent MCU health monitors
 //! (`power`, `peers`, `stages`, `net`, `pacer`, `memory`, `exposure`, `calib`, `serial`, `vision`,
-//! `latency`) via [`SystemHealthInputs`] into a single deterministic [`SystemHealthRollup`]: maps
-//! each present subsystem to a unified [`SubsystemVerdict`] (`Ok | Warn | Degraded | Critical`),
-//! computes worst-case `overall`, `warn_count`, `degraded_count`, `critical_count`,
-//! `active_subsystem_mask`, `worst_subsystem_tag`, and integer `health_score_permille`
-//! (`0..=1000`), and exports compact single-call `/v1/health/rollup` JSON via
-//! [`write_health_rollup_json`] (strictly omitting any `min` keys).
+//! `latency`, `cores`) via [`SystemHealthInputs`] into a single deterministic
+//! [`SystemHealthRollup`]: maps each present subsystem to a unified [`SubsystemVerdict`] (`Ok |
+//! Warn | Degraded | Critical`), computes worst-case `overall`, `warn_count`, `degraded_count`,
+//! `critical_count`, `active_subsystem_mask`, `worst_subsystem_tag`, and integer
+//! `health_score_permille` (`0..=1000`), and exports compact single-call `/v1/health/rollup` JSON
+//! via [`write_health_rollup_json`] (strictly omitting any `min` keys).
 
 use super::mcu_calib_drift::{CalibDriftSnapshot, CalibrationHealth};
+use super::mcu_core_balance::{CoreBalanceHealth, CoreBalanceSnapshot};
 use super::mcu_exposure_telemetry::{ExposureHealth, ExposureTelemetrySnapshot};
 use super::mcu_fleet_peers::FleetPeersSnapshot;
 use super::mcu_frame_pacer::{FramePacerSnapshot, FramePacingHealth};
@@ -26,8 +27,8 @@ use super::web_frame::{ByteWriter, WebFrameError};
 /// Compact const-generic-free summary of [`super::McuMaxLatencyGuard`] for [`SystemHealthInputs`].
 pub type LatencyGuardSummary = LatencyGuardSnapshot;
 
-/// Total number of subsystems supported by [`McuSystemHealthRollup`] (`11`).
-pub const ROLLUP_SUBSYSTEM_COUNT: usize = 11;
+/// Total number of subsystems supported by [`McuSystemHealthRollup`] (`12`).
+pub const ROLLUP_SUBSYSTEM_COUNT: usize = 12;
 /// Default health-score penalty deducted per [`SubsystemVerdict::Warn`] subsystem (`75` permille).
 pub const DEFAULT_WARN_PENALTY_PERMILLE: u16 = 75;
 /// Default health-score penalty deducted per [`SubsystemVerdict::Degraded`] subsystem (`200`).
@@ -51,6 +52,7 @@ pub enum RollupSubsystem {
     SerialTunnel = 8,
     Vision = 9,
     LatencyGuard = 10,
+    CoreBalance = 11,
 }
 
 impl RollupSubsystem {
@@ -81,6 +83,7 @@ impl RollupSubsystem {
             Self::SerialTunnel => "serial",
             Self::Vision => "vision",
             Self::LatencyGuard => "latency",
+            Self::CoreBalance => "cores",
         }
     }
 
@@ -207,6 +210,7 @@ pub struct SystemHealthInputs<'a> {
     pub serial_tunnel: Option<&'a SerialTunnelSnapshot>,
     pub vision: Option<&'a VisionSessionSnapshot>,
     pub latency_guard: Option<&'a LatencyGuardSummary>,
+    pub core_balance: Option<&'a CoreBalanceSnapshot>,
 }
 
 /// Per-subsystem evaluated entry inside [`SystemHealthRollup`].
@@ -299,6 +303,7 @@ impl McuSystemHealthRollup {
             SubsystemRollupEntry::absent(RollupSubsystem::SerialTunnel),
             SubsystemRollupEntry::absent(RollupSubsystem::Vision),
             SubsystemRollupEntry::absent(RollupSubsystem::LatencyGuard),
+            SubsystemRollupEntry::absent(RollupSubsystem::CoreBalance),
         ];
 
         if let Some(p) = inputs.power {
@@ -352,6 +357,11 @@ impl McuSystemHealthRollup {
             let (v, d) = eval_latency_guard(lg);
             entries[RollupSubsystem::LatencyGuard.index()] =
                 present_entry(RollupSubsystem::LatencyGuard, v, d);
+        }
+        if let Some(cb) = inputs.core_balance {
+            let (v, d) = eval_core_balance(cb);
+            entries[RollupSubsystem::CoreBalance.index()] =
+                present_entry(RollupSubsystem::CoreBalance, v, d);
         }
 
         let mut overall = SubsystemVerdict::Ok;
@@ -568,6 +578,16 @@ const fn eval_latency_guard(g: &LatencyGuardSummary) -> (SubsystemVerdict, u32) 
         LatencySlaVerdict::ChronicBreach => SubsystemVerdict::Critical,
     };
     (verdict, g.compliance_permille as u32)
+}
+
+const fn eval_core_balance(cb: &CoreBalanceSnapshot) -> (SubsystemVerdict, u32) {
+    let verdict = match cb.health {
+        CoreBalanceHealth::Balanced => SubsystemVerdict::Ok,
+        CoreBalanceHealth::Skewed => SubsystemVerdict::Warn,
+        CoreBalanceHealth::Starved => SubsystemVerdict::Degraded,
+        CoreBalanceHealth::Saturated => SubsystemVerdict::Critical,
+    };
+    (verdict, cb.parallel_efficiency_permille as u32)
 }
 
 fn kv_u32(w: &mut ByteWriter<'_>, key: &[u8], val: u32) -> Result<(), WebFrameError> {

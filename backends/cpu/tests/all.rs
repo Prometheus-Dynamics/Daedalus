@@ -130,6 +130,9 @@ mod chip_mcu_diag_archive;
 #[path = "chip_mcu_diag_ring.rs"]
 mod chip_mcu_diag_ring;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_dma_contention.rs"]
+mod chip_mcu_dma_contention;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_exposure_pacer.rs"]
 mod chip_mcu_exposure_pacer;
 #[cfg(feature = "chip")]
