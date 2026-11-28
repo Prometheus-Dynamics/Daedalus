@@ -72,6 +72,7 @@ mod mcu_power_rails;
 mod mcu_quad_stability;
 mod mcu_relay_link_monitor;
 mod mcu_runtime_supervisor;
+mod mcu_sensor_clock_monitor;
 mod mcu_sensor_mode_gov;
 mod mcu_serial_tunnel;
 mod mcu_stage_breakdown;
@@ -467,6 +468,15 @@ pub use mcu_relay_link_monitor::{
 pub use mcu_runtime_supervisor::{
     DEFAULT_SUPERVISOR_RING, McuFramePlan, McuRuntimeSupervisor, McuSupervisorConfig,
     McuSupervisorTick, SUPERVISOR_STAGES,
+};
+pub use mcu_sensor_clock_monitor::{
+    ClockDistStats, ClockVerdict, DEFAULT_CLOCK_DRIFTING_ERR_P99_US, DEFAULT_CLOCK_DRIFTING_GAPS,
+    DEFAULT_CLOCK_DRIFTING_PPM, DEFAULT_CLOCK_DRIFTING_SHORTS, DEFAULT_CLOCK_GAP_PERMILLE,
+    DEFAULT_CLOCK_SHORT_PERMILLE, DEFAULT_CLOCK_UNSTABLE_ERR_P99_US, DEFAULT_CLOCK_UNSTABLE_GAPS,
+    DEFAULT_CLOCK_UNSTABLE_PPM, DEFAULT_CLOCK_UNSTABLE_SHORTS, DEFAULT_SENSOR_CLOCK_OCTAVES,
+    DEFAULT_SENSOR_CLOCK_PERIOD_US, DEFAULT_SENSOR_CLOCK_WINDOW, McuSensorClockMonitor,
+    SensorClockConfig, SensorClockCounts, SensorClockOutcome, SensorClockSnapshot,
+    fps_x10_from_period_us, period_drift_ppm_i32, write_sensor_clock_health_json,
 };
 pub use mcu_sensor_mode_gov::{
     DEFAULT_DOWNSHIFT_BREACHES, DEFAULT_SENSOR_MODE_CAP, DEFAULT_THERMAL_RECOVER_C_X10,

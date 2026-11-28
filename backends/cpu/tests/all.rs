@@ -235,6 +235,9 @@ mod chip_mcu_relay_link_monitor;
 #[path = "chip_mcu_runtime_supervisor.rs"]
 mod chip_mcu_runtime_supervisor;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_sensor_clock_monitor.rs"]
+mod chip_mcu_sensor_clock_monitor;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_sensor_mode_gov.rs"]
 mod chip_mcu_sensor_mode_gov;
 #[cfg(feature = "chip")]
