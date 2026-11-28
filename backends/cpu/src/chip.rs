@@ -38,6 +38,7 @@ mod mcu_frame_budget;
 mod mcu_frame_budget_governor;
 mod mcu_link_health;
 mod mcu_memory_bus;
+mod mcu_nvram_ring;
 mod mcu_ota_rollout;
 mod mcu_pacer_thermal;
 mod mcu_pipeline;
@@ -207,6 +208,11 @@ pub use mcu_memory_bus::{
     DEFAULT_MEMORY_BUS_WINDOW, MEMORY_BUS_CHANNEL_NAMES, MEMORY_BUS_CHANNELS, McuMemoryBusConfig,
     McuMemoryBusGuard, McuMemoryBusSummary, MemoryBusChannel, MemoryPressure, PeakBusFrame,
     write_memory_bus_json,
+};
+pub use mcu_nvram_ring::{
+    DEFAULT_NVRAM_RING_SLOTS, McuNvramRingLog, NVRAM_EVENT_KIND_COUNT, NVRAM_RECORD_LEN,
+    NVRAM_RECORD_MAGIC, NVRAM_RECORD_VERSION, NvramEventKind, NvramEventRecord, NvramRecordError,
+    NvramRingIter, NvramRingSnapshot, write_nvram_ring_json, write_nvram_ring_recent_json,
 };
 pub use mcu_ota_rollout::{
     DEFAULT_MAX_TRIAL_BOOTS, DEFAULT_MAX_UNHEALTHY_TICKS, DEFAULT_REQUIRED_HEALTHY_TICKS,
