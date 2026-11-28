@@ -124,6 +124,9 @@ mod chip_mcu_diag_ring;
 #[path = "chip_mcu_exposure_pacer.rs"]
 mod chip_mcu_exposure_pacer;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_exposure_telemetry.rs"]
+mod chip_mcu_exposure_telemetry;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_fault_watchdog.rs"]
 mod chip_mcu_fault_watchdog;
 #[cfg(feature = "chip")]

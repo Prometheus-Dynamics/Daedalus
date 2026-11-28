@@ -33,6 +33,7 @@ mod mcu_config_blob;
 mod mcu_diag_archive;
 mod mcu_diag_ring;
 mod mcu_exposure_pacer;
+mod mcu_exposure_telemetry;
 mod mcu_fault_event;
 mod mcu_fault_watchdog;
 mod mcu_fleet_clock;
@@ -190,6 +191,15 @@ pub use mcu_diag_ring::{
 pub use mcu_exposure_pacer::{
     AntiFlickerMode, ExposureCommand, ExposureConfig, ExposureMode, FLICKER_PERIOD_50HZ_US,
     FLICKER_PERIOD_60HZ_US, GAIN_Q8_UNIT, McuExposurePacer, write_exposure_json,
+};
+pub use mcu_exposure_telemetry::{
+    DEFAULT_BUDGET_LIMITED_WINDOW_PERMILLE, DEFAULT_CLIP_PERMILLE_LIMIT,
+    DEFAULT_CLIPPED_WINDOW_PERMILLE, DEFAULT_DARK_LUMA_FLOOR, DEFAULT_DARK_PERMILLE_LIMIT,
+    DEFAULT_DIM_HIGH_GAIN_WINDOW_PERMILLE, DEFAULT_EXPOSURE_FAULT_FRAMES,
+    DEFAULT_EXPOSURE_TELEMETRY_OCTAVES, DEFAULT_EXPOSURE_TELEMETRY_WINDOW, DEFAULT_WARN_GAIN_Q8,
+    ExposureDistStats, ExposureHealth, ExposureTelemetryConfig, ExposureTelemetryOutcome,
+    ExposureTelemetrySample, ExposureTelemetrySnapshot, ExposureWindowCounts,
+    McuExposureTelemetryMonitor, write_exposure_telemetry_json,
 };
 pub use mcu_fault_event::{
     FAULT_BIT_BLANK_FRAME, FAULT_BIT_CSI_TIMEOUT, FAULT_BIT_DMA_UNDERRUN, FAULT_BIT_ISP_ERROR,
