@@ -436,12 +436,19 @@ pub struct McuStageBus {
     pub width: u16,
     pub height: u16,
     pub mean_luma: u8,
+    pub min_luma: u8,
+    pub max_luma: u8,
     pub flags: u8,
+    pub luma_variance: u16,
     pub detected_tags: u16,
     pub pose_count: u16,
-    pub preview_bytes: u32,
     pub primary_tag_id: u16,
     pub primary_range_mm: u16,
+    pub dma_underrun_count: u16,
+    pub sensor_error_code: u16,
+    pub preview_bytes: u32,
+    pub isp_error_mask: u32,
+    pub capture_elapsed_us: u32,
 }
 
 impl McuStageBus {
@@ -458,12 +465,19 @@ impl McuStageBus {
         width: 0,
         height: 0,
         mean_luma: 0,
+        min_luma: 0,
+        max_luma: 0,
         flags: 0,
+        luma_variance: 0,
         detected_tags: 0,
         pose_count: 0,
-        preview_bytes: 0,
         primary_tag_id: 0,
         primary_range_mm: 0,
+        dma_underrun_count: 0,
+        sensor_error_code: 0,
+        preview_bytes: 0,
+        isp_error_mask: 0,
+        capture_elapsed_us: 0,
     };
 
     /// Resets per-frame stage outputs for the next frame boundary without heap allocation.
@@ -474,6 +488,21 @@ impl McuStageBus {
             capture_ts_us,
             ..Self::EMPTY
         };
+    }
+
+    /// Populates integer luma statistics observed by capture/ISP for blank-frame monitoring.
+    #[inline]
+    pub fn set_luma_stats(
+        &mut self,
+        mean_luma: u8,
+        min_luma: u8,
+        max_luma: u8,
+        luma_variance: u16,
+    ) {
+        self.mean_luma = mean_luma;
+        self.min_luma = min_luma;
+        self.max_luma = max_luma;
+        self.luma_variance = luma_variance;
     }
 }
 
@@ -658,6 +687,9 @@ impl<const N: usize, const STAGES: usize, const WINDOW: usize> McuBankRunner<N, 
                 let start = clock.now_us();
                 let res = exec_stage(slot_idx, i, desc.kind, &cfg, bus);
                 let elapsed = clock.now_us().wrapping_sub(start);
+                if desc.kind == McuStageKind::Capture && bus.capture_elapsed_us == 0 {
+                    bus.capture_elapsed_us = elapsed;
+                }
                 let _ = self.profilers[slot_idx].record_stage(i, elapsed);
                 let _ = timeline.record(desc.kind.to_stage_id(), elapsed);
                 total_us = total_us.saturating_add(elapsed);

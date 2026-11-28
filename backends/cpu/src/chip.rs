@@ -20,6 +20,8 @@ mod health;
 mod jitter;
 mod link;
 mod log_linear_hist;
+mod mcu_fault_event;
+mod mcu_fault_watchdog;
 mod mcu_pipeline;
 mod mcu_pipeline_bank;
 mod mcu_pipeline_config;
@@ -85,6 +87,16 @@ pub use health::{DeadlinePacer, HealthMonitor};
 pub use jitter::JitterTracker;
 pub use link::LinkMetrics;
 pub use log_linear_hist::{LogLinearHist, RollingLogLinearHist, SUB_BUCKETS_PER_OCTAVE};
+pub use mcu_fault_event::{
+    FAULT_BIT_BLANK_FRAME, FAULT_BIT_CSI_TIMEOUT, FAULT_BIT_DMA_UNDERRUN, FAULT_BIT_ISP_ERROR,
+    FAULT_BIT_SENSOR_ERROR, FAULT_MASK_ALL, McuCameraFault, McuFaultCounts, McuFaultEvent,
+    McuFrameHealthSample, McuWatchdogState, PIPELINE_ID_NONE,
+};
+pub use mcu_fault_watchdog::{
+    DEFAULT_CAPTURE_TIMEOUT_US, DEFAULT_CONSECUTIVE_FAULT_LIMIT, DEFAULT_INITIAL_BACKOFF_US,
+    DEFAULT_RECOVERY_HEALTHY_FRAMES, MAX_WATCHDOG_BACKOFF_US, McuFaultWatchdog,
+    McuFaultWatchdogConfig, McuWatchdogAction, McuWatchdogOutcome,
+};
 pub use mcu_pipeline::{
     DEFAULT_MCU_PIPELINE_STAGES, DEFAULT_MCU_PROFILER_WINDOW, FrameExecOutcome, HotReconfigTable,
     McuPipelineConfig, McuPipelinePlan, McuPipelineRunner, McuStageDesc, McuStageKind,

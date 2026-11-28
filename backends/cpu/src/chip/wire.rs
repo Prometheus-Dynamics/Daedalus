@@ -64,6 +64,8 @@ pub const TAG_SAFETY_WATCHDOG: u8 = 0x19;
 pub const TAG_POWER_BUDGET: u8 = 0x1A;
 /// Frame tag for [`super::McuStageSnapshot`] CRC-32C binary MCU pipeline stage snapshot (`184` B LE).
 pub const TAG_MCU_STAGE_SNAPSHOT: u8 = 0x1B;
+/// Frame tag for [`super::McuFaultEvent`] CRC-32C binary MCU camera/pipeline fault event (`48` B LE).
+pub const TAG_MCU_FAULT_EVENT: u8 = 0x1C;
 
 /// Malformed or truncated input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
