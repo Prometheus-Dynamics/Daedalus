@@ -85,6 +85,9 @@ mod chip_link;
 #[path = "chip_log_linear.rs"]
 mod chip_log_linear;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_pipeline.rs"]
+mod chip_mcu_pipeline;
+#[cfg(feature = "chip")]
 #[path = "chip_metrics.rs"]
 mod chip_metrics;
 #[cfg(feature = "chip")]

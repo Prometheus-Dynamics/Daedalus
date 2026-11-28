@@ -20,6 +20,8 @@ mod health;
 mod jitter;
 mod link;
 mod log_linear_hist;
+mod mcu_pipeline;
+mod mcu_pipeline_config;
 mod memory;
 mod metrics;
 mod multi_tag_pose;
@@ -38,6 +40,7 @@ mod scalar;
 mod sensor;
 mod slot_ring;
 mod stage_timeline;
+mod stage_window_profiler;
 mod stall;
 mod stats;
 mod stereo;
@@ -80,6 +83,12 @@ pub use health::{DeadlinePacer, HealthMonitor};
 pub use jitter::JitterTracker;
 pub use link::LinkMetrics;
 pub use log_linear_hist::{LogLinearHist, RollingLogLinearHist, SUB_BUCKETS_PER_OCTAVE};
+pub use mcu_pipeline::{
+    DEFAULT_MCU_PIPELINE_STAGES, DEFAULT_MCU_PROFILER_WINDOW, FrameExecOutcome, HotReconfigTable,
+    McuPipelineConfig, McuPipelinePlan, McuPipelineRunner, McuStageDesc, McuStageKind,
+    PipelineConfigError, PipelineConfigPatch, PipelinePlanFull, StageExecError,
+    parse_patch_pipeline_path,
+};
 pub use memory::MemoryBreakdown;
 pub use metrics::{
     BudgetStatus, FrameTimer, PipelineBudget, PipelineRunner, STAGE_STAT_WIRE_LEN, StageClock,
@@ -113,6 +122,7 @@ pub use scalar::{Scalar, ScalarType};
 pub use sensor::SensorMetrics;
 pub use slot_ring::SlotRing;
 pub use stage_timeline::{StageId, StageSample, StageTimeline};
+pub use stage_window_profiler::{StageWindow, StageWindowStats, WindowStageProfiler};
 pub use stall::{StallDetector, StallReport};
 pub use stats::{
     CpuLoadMeter, DeviceStats, FpsMeter, LatencyHist, PerfTier, period_us_to_fps_x10,
