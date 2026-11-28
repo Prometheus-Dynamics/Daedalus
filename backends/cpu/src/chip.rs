@@ -45,6 +45,7 @@ mod mcu_quad_stability;
 mod mcu_runtime_supervisor;
 mod mcu_stage_breakdown;
 mod mcu_stage_snapshot;
+mod mcu_stream_rate;
 mod mcu_telemetry_mux;
 mod memory;
 mod metrics;
@@ -229,6 +230,13 @@ pub use mcu_stage_breakdown::{
 pub use mcu_stage_snapshot::{
     MAX_SNAPSHOT_STAGES, McuStageSnapshot, McuStageSnapshotEntry,
     write_pipeline_templates_json_no_std,
+};
+pub use mcu_stream_rate::{
+    CongestionState, DEFAULT_CEILING_JPEG_QUALITY, DEFAULT_CEILING_PREVIEW_PERIOD_MS,
+    DEFAULT_CEILING_TELEMETRY_PERIOD_MS, DEFAULT_FLOOR_JPEG_QUALITY,
+    DEFAULT_FLOOR_PREVIEW_PERIOD_MS, DEFAULT_FLOOR_TELEMETRY_PERIOD_MS, DEFAULT_STREAM_RATE_WINDOW,
+    McuStreamRateController, StreamRateConfig, StreamRatePlan, StreamRateSnapshot,
+    write_stream_rate_json,
 };
 pub use mcu_telemetry_mux::{
     DEFAULT_FAULT_REPEAT_INITIAL_US, DEFAULT_SNAPSHOT_INTERVAL_US, FaultEmitReason,

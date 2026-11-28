@@ -151,6 +151,9 @@ mod chip_mcu_runtime_supervisor;
 #[path = "chip_mcu_stage_breakdown.rs"]
 mod chip_mcu_stage_breakdown;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_stream_rate.rs"]
+mod chip_mcu_stream_rate;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_telemetry_mux.rs"]
 mod chip_mcu_telemetry_mux;
 #[cfg(feature = "chip")]
