@@ -68,6 +68,7 @@ mod mcu_pipeline_config;
 mod mcu_pose_stability;
 mod mcu_power_rails;
 mod mcu_quad_stability;
+mod mcu_relay_link_monitor;
 mod mcu_runtime_supervisor;
 mod mcu_sensor_mode_gov;
 mod mcu_serial_tunnel;
@@ -435,6 +436,16 @@ pub use mcu_quad_stability::{
     DEFAULT_MAX_SIDE_DELTA_PERMILLE, DEFAULT_QUAD_MAX_TAGS, DEFAULT_QUAD_WINDOW,
     McuQuadStabilityConfig, McuQuadStabilityGuard, McuQuadStabilitySummary, QuadStabilitySample,
     QuadStabilityVerdict, write_quad_stability_json,
+};
+pub use mcu_relay_link_monitor::{
+    DEFAULT_RELAY_LOSSY_CRC_PERMILLE, DEFAULT_RELAY_LOSSY_DROP_PERMILLE,
+    DEFAULT_RELAY_LOSSY_LATENCY_P99_US, DEFAULT_RELAY_OCTAVES, DEFAULT_RELAY_SINKS,
+    DEFAULT_RELAY_STALE_TIMEOUT_MS, DEFAULT_RELAY_STALLED_CRC_PERMILLE,
+    DEFAULT_RELAY_STALLED_DROP_PERMILLE, DEFAULT_RELAY_STALLED_LATENCY_P99_US,
+    DEFAULT_RELAY_WINDOW, McuRelayLinkMonitor, RELAY_SINK_TAG_LEN, RelayLatencyDistStats,
+    RelayLinkConfig, RelayLinkError, RelayLinkHealthSnapshot, RelaySinkCounts, RelaySinkSnapshot,
+    RelaySinkTxSample, RelayVerdict, sanitize_relay_sink_tag, throughput_kbps_u32,
+    write_relay_link_health_json,
 };
 pub use mcu_runtime_supervisor::{
     DEFAULT_SUPERVISOR_RING, McuFramePlan, McuRuntimeSupervisor, McuSupervisorConfig,
