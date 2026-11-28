@@ -43,6 +43,7 @@ mod mcu_frame_budget_governor;
 mod mcu_frame_pacer;
 mod mcu_link_health;
 mod mcu_memory_bus;
+mod mcu_memory_headroom;
 mod mcu_net_health;
 mod mcu_nvram_ring;
 mod mcu_ota_rollout;
@@ -247,6 +248,15 @@ pub use mcu_memory_bus::{
     DEFAULT_MEMORY_BUS_WINDOW, MEMORY_BUS_CHANNEL_NAMES, MEMORY_BUS_CHANNELS, McuMemoryBusConfig,
     McuMemoryBusGuard, McuMemoryBusSummary, MemoryBusChannel, MemoryPressure, PeakBusFrame,
     write_memory_bus_json,
+};
+pub use mcu_memory_headroom::{
+    CoreStackSample, CoreStackSnapshot, DEFAULT_EXHAUSTED_OOM_EVENTS, DEFAULT_MEM_HEADROOM_OCTAVES,
+    DEFAULT_MEM_HEADROOM_WINDOW, DEFAULT_PSRAM_CRITICAL_PERMILLE, DEFAULT_PSRAM_EXHAUSTED_PERMILLE,
+    DEFAULT_PSRAM_TIGHT_PERMILLE, DEFAULT_SRAM_CRITICAL_PERMILLE, DEFAULT_SRAM_EXHAUSTED_PERMILLE,
+    DEFAULT_SRAM_TIGHT_PERMILLE, DEFAULT_STACK_CRITICAL_PERMILLE, DEFAULT_STACK_EXHAUSTED_PERMILLE,
+    DEFAULT_STACK_TIGHT_PERMILLE, HeapRegionSnapshot, MAX_MEMORY_CORES, McuMemoryHeadroomMonitor,
+    MemoryHeadroomConfig, MemoryHeadroomOutcome, MemoryHeadroomSample, MemoryHeadroomSnapshot,
+    MemoryHealth, MemoryUsageStats, heap_frag_permille, write_memory_headroom_json,
 };
 pub use mcu_net_health::{
     DEFAULT_NET_DEGRADED_DROP_PERMILLE, DEFAULT_NET_DEGRADED_POLL_MAX_US,
