@@ -223,6 +223,9 @@ mod chip_mcu_telemetry_bundle;
 #[path = "chip_mcu_telemetry_mux.rs"]
 mod chip_mcu_telemetry_mux;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_thermal_optics.rs"]
+mod chip_mcu_thermal_optics;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_thermal_power.rs"]
 mod chip_mcu_thermal_power;
 #[cfg(feature = "chip")]

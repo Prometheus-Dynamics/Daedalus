@@ -8,16 +8,17 @@
 use daedalus_abi::counting::counted;
 use daedalus_cpu::chip::web_frame::WebFrameError;
 use daedalus_cpu::chip::{
-    CalibDriftConfig, CoreBalanceConfig, CoreStackSample, DmaChannelSample, DmaContentionConfig,
-    ExposureTelemetryConfig, FleetPeerRole, FramePacerDisciplineConfig, FramePacingSample,
-    LatencyGuardConfig, LinkTransportKind, McuCalibrationDriftMonitor, McuDmaBusContentionMonitor,
-    McuDualCoreBalanceMonitor, McuExposureTelemetryMonitor, McuFleetPeerTable,
-    McuFramePacerDiscipline, McuMaxLatencyGuard, McuMemoryHeadroomMonitor, McuNetworkHealthMonitor,
-    McuPipelineStageProfiler, McuPowerRailMonitor, McuSerialTunnelMonitor, McuSystemHealthRollup,
-    McuVisionSessionLedger, MemoryHeadroomConfig, MemoryHeadroomSample, NetAddrMode,
-    NetHealthConfig, NetPollSample, PeerUpdate, PowerRailConfig, RollupSubsystem,
-    SerialTunnelConfig, SerialTunnelKind, SerialTunnelSample, StageProfilerSummary,
-    SubsystemVerdict, SystemHealthInputs, VisionSessionConfig, write_health_rollup_json,
+    BootLoopConfig, CalibDriftConfig, CoreBalanceConfig, CoreStackSample, DmaChannelSample,
+    DmaContentionConfig, ExposureTelemetryConfig, FleetPeerRole, FramePacerDisciplineConfig,
+    FramePacingSample, LatencyGuardConfig, LinkTransportKind, McuBootLoopGuard,
+    McuCalibrationDriftMonitor, McuDmaBusContentionMonitor, McuDualCoreBalanceMonitor,
+    McuExposureTelemetryMonitor, McuFleetPeerTable, McuFramePacerDiscipline, McuMaxLatencyGuard,
+    McuMemoryHeadroomMonitor, McuNetworkHealthMonitor, McuPipelineStageProfiler,
+    McuPowerRailMonitor, McuSerialTunnelMonitor, McuSystemHealthRollup, McuVisionSessionLedger,
+    MemoryHeadroomConfig, MemoryHeadroomSample, NetAddrMode, NetHealthConfig, NetPollSample,
+    PeerUpdate, PowerRailConfig, ResetCause, RollupSubsystem, SerialTunnelConfig, SerialTunnelKind,
+    SerialTunnelSample, StageProfilerSummary, SubsystemVerdict, SystemHealthInputs,
+    VisionSessionConfig, write_health_rollup_json,
 };
 
 #[test]
@@ -169,7 +170,11 @@ fn all_nine_live_monitors_healthy_mixed_and_saturated() {
         ],
     );
 
-    // All 13 healthy -> Ok, score = 1000, mask = 0x1FFF.
+    // 14. Boot-loop guard (healthy clean power-on boot).
+    let mut boot_loop = McuBootLoopGuard::new(BootLoopConfig::new());
+    let _ = boot_loop.record_boot(ResetCause::PowerOn);
+
+    // All 14 healthy -> Ok, score = 1000, mask = 0x3FFF.
     let p_snap = power.snapshot();
     let f_snap = peers.snapshot();
     let s_snap = StageProfilerSummary::from_profiler(&stages);
@@ -183,6 +188,7 @@ fn all_nine_live_monitors_healthy_mixed_and_saturated() {
     let lg_snap = lat_guard.snapshot();
     let cb_snap = cores.snapshot();
     let dma_snap = dma.snapshot();
+    let bl_snap = boot_loop.snapshot();
 
     let all_ok = evaluator.evaluate(&SystemHealthInputs {
         power: Some(&p_snap),
@@ -198,12 +204,13 @@ fn all_nine_live_monitors_healthy_mixed_and_saturated() {
         latency_guard: Some(&lg_snap),
         core_balance: Some(&cb_snap),
         dma_bus: Some(&dma_snap),
+        boot_loop: Some(&bl_snap),
     });
     assert_eq!(all_ok.overall, SubsystemVerdict::Ok);
     assert_eq!(all_ok.health_score_permille, 1_000);
-    assert_eq!(all_ok.active_count, 13);
-    assert_eq!(all_ok.ok_count, 13);
-    assert_eq!(all_ok.active_subsystem_mask, 0x1FFF);
+    assert_eq!(all_ok.active_count, 14);
+    assert_eq!(all_ok.ok_count, 14);
+    assert_eq!(all_ok.active_subsystem_mask, 0x3FFF);
     assert_eq!(all_ok.worst_subsystem, None);
     assert_eq!(all_ok.worst_subsystem_tag, [0; 8]);
 
@@ -235,15 +242,49 @@ fn all_nine_live_monitors_healthy_mixed_and_saturated() {
         latency_guard: Some(&lg_snap),
         core_balance: Some(&cb_snap),
         dma_bus: Some(&dma_snap),
+        boot_loop: Some(&bl_snap),
     });
     assert_eq!(mixed.overall, SubsystemVerdict::Critical);
-    assert_eq!(mixed.ok_count, 10);
+    assert_eq!(mixed.ok_count, 11);
     assert_eq!(mixed.warn_count, 1);
     assert_eq!(mixed.degraded_count, 1);
     assert_eq!(mixed.critical_count, 1);
     assert_eq!(mixed.health_score_permille, 325);
     assert_eq!(mixed.worst_subsystem, Some(RollupSubsystem::FramePacer));
     assert_eq!(mixed.worst_subsystem_tag, *b"pacer\0\0\0");
+
+    // BootLoop escalation: 1 unclean -> Warn, SafeMode (2) -> Degraded, RollbackOta (4) -> Critical.
+    let _ = boot_loop.record_boot(ResetCause::TaskWdt);
+    let bl_warn = boot_loop.snapshot();
+    let bl_warn_r = evaluator.evaluate(&SystemHealthInputs {
+        boot_loop: Some(&bl_warn),
+        ..SystemHealthInputs::default()
+    });
+    assert_eq!(bl_warn_r.overall, SubsystemVerdict::Warn);
+    assert_eq!(bl_warn_r.worst_subsystem, Some(RollupSubsystem::BootLoop));
+    assert_eq!(bl_warn_r.worst_subsystem_tag, *b"boot\0\0\0\0");
+    assert_eq!(bl_warn_r.get(RollupSubsystem::BootLoop).unwrap().detail, 1);
+
+    let _ = boot_loop.record_boot(ResetCause::Brownout);
+    let bl_deg = boot_loop.snapshot();
+    let bl_deg_r = evaluator.evaluate(&SystemHealthInputs {
+        boot_loop: Some(&bl_deg),
+        ..SystemHealthInputs::default()
+    });
+    assert_eq!(bl_deg_r.overall, SubsystemVerdict::Degraded);
+    assert_eq!(bl_deg_r.get(RollupSubsystem::BootLoop).unwrap().detail, 2);
+
+    let _ = boot_loop.record_boot(ResetCause::Panic);
+    let _ = boot_loop.record_boot(ResetCause::IntWdt);
+    let bl_crit = boot_loop.snapshot();
+    let bl_crit_r = evaluator.evaluate(&SystemHealthInputs {
+        boot_loop: Some(&bl_crit),
+        ..SystemHealthInputs::default()
+    });
+    assert_eq!(bl_crit_r.overall, SubsystemVerdict::Critical);
+    assert_eq!(bl_crit_r.worst_subsystem, Some(RollupSubsystem::BootLoop));
+    assert_eq!(bl_crit_r.worst_subsystem_tag, *b"boot\0\0\0\0");
+    assert_eq!(bl_crit_r.get(RollupSubsystem::BootLoop).unwrap().detail, 4);
 
     // DmaBus Underrun -> Critical standalone check.
     let _ = dma.record_frame(

@@ -1,15 +1,16 @@
 //! Zero-alloc, zero-`unsafe`, zero-float, zero-`div64`, zero-`core::fmt` `#![no_std]`
 //! unified MCU multi-subsystem health rollup ([`McuSystemHealthRollup`], [`SystemHealthRollup`]).
 //!
-//! Composes optional borrowed snapshots from up to 13 independent MCU health monitors
+//! Composes optional borrowed snapshots from up to 14 independent MCU health monitors
 //! (`power`, `peers`, `stages`, `net`, `pacer`, `memory`, `exposure`, `calib`, `serial`, `vision`,
-//! `latency`, `cores`, `dma`) via [`SystemHealthInputs`] into a single deterministic
+//! `latency`, `cores`, `dma`, `boot`) via [`SystemHealthInputs`] into a single deterministic
 //! [`SystemHealthRollup`]: maps each present subsystem to a unified [`SubsystemVerdict`] (`Ok |
 //! Warn | Degraded | Critical`), computes worst-case `overall`, `warn_count`, `degraded_count`,
 //! `critical_count`, `active_subsystem_mask`, `worst_subsystem_tag`, and integer
 //! `health_score_permille` (`0..=1000`), and exports compact single-call `/v1/health/rollup` JSON
 //! via [`write_health_rollup_json`] (strictly omitting any `min` keys).
 
+use super::mcu_boot_loop_guard::{BootLoopAction, BootLoopSnapshot};
 use super::mcu_calib_drift::{CalibDriftSnapshot, CalibrationHealth};
 use super::mcu_core_balance::{CoreBalanceHealth, CoreBalanceSnapshot};
 use super::mcu_dma_contention::{DmaBusHealth, DmaBusSnapshot};
@@ -28,8 +29,8 @@ use super::web_frame::{ByteWriter, WebFrameError};
 /// Compact const-generic-free summary of [`super::McuMaxLatencyGuard`] for [`SystemHealthInputs`].
 pub type LatencyGuardSummary = LatencyGuardSnapshot;
 
-/// Total number of subsystems supported by [`McuSystemHealthRollup`] (`13`).
-pub const ROLLUP_SUBSYSTEM_COUNT: usize = 13;
+/// Total number of subsystems supported by [`McuSystemHealthRollup`] (`14`).
+pub const ROLLUP_SUBSYSTEM_COUNT: usize = 14;
 /// Default health-score penalty deducted per [`SubsystemVerdict::Warn`] subsystem (`75` permille).
 pub const DEFAULT_WARN_PENALTY_PERMILLE: u16 = 75;
 /// Default health-score penalty deducted per [`SubsystemVerdict::Degraded`] subsystem (`200`).
@@ -55,6 +56,7 @@ pub enum RollupSubsystem {
     LatencyGuard = 10,
     CoreBalance = 11,
     DmaBus = 12,
+    BootLoop = 13,
 }
 
 impl RollupSubsystem {
@@ -87,6 +89,7 @@ impl RollupSubsystem {
             Self::LatencyGuard => "latency",
             Self::CoreBalance => "cores",
             Self::DmaBus => "dma",
+            Self::BootLoop => "boot",
         }
     }
 
@@ -215,6 +218,7 @@ pub struct SystemHealthInputs<'a> {
     pub latency_guard: Option<&'a LatencyGuardSummary>,
     pub core_balance: Option<&'a CoreBalanceSnapshot>,
     pub dma_bus: Option<&'a DmaBusSnapshot>,
+    pub boot_loop: Option<&'a BootLoopSnapshot>,
 }
 
 /// Per-subsystem evaluated entry inside [`SystemHealthRollup`].
@@ -309,6 +313,7 @@ impl McuSystemHealthRollup {
             SubsystemRollupEntry::absent(RollupSubsystem::LatencyGuard),
             SubsystemRollupEntry::absent(RollupSubsystem::CoreBalance),
             SubsystemRollupEntry::absent(RollupSubsystem::DmaBus),
+            SubsystemRollupEntry::absent(RollupSubsystem::BootLoop),
         ];
 
         if let Some(p) = inputs.power {
@@ -371,6 +376,11 @@ impl McuSystemHealthRollup {
         if let Some(dma) = inputs.dma_bus {
             let (v, d) = eval_dma_bus(dma);
             entries[RollupSubsystem::DmaBus.index()] = present_entry(RollupSubsystem::DmaBus, v, d);
+        }
+        if let Some(bl) = inputs.boot_loop {
+            let (v, d) = eval_boot_loop(bl);
+            entries[RollupSubsystem::BootLoop.index()] =
+                present_entry(RollupSubsystem::BootLoop, v, d);
         }
 
         let mut overall = SubsystemVerdict::Ok;
@@ -607,6 +617,21 @@ const fn eval_dma_bus(d: &DmaBusSnapshot) -> (SubsystemVerdict, u32) {
         DmaBusHealth::Underrun => SubsystemVerdict::Critical,
     };
     (verdict, d.peak_util_permille as u32)
+}
+
+const fn eval_boot_loop(b: &BootLoopSnapshot) -> (SubsystemVerdict, u32) {
+    let verdict = match b.action {
+        BootLoopAction::Normal => {
+            if b.state.unclean_reset_streak == 0 {
+                SubsystemVerdict::Ok
+            } else {
+                SubsystemVerdict::Warn
+            }
+        }
+        BootLoopAction::SafeMode => SubsystemVerdict::Degraded,
+        BootLoopAction::RollbackOta | BootLoopAction::HaltDiagnostic => SubsystemVerdict::Critical,
+    };
+    (verdict, b.state.unclean_reset_streak)
 }
 
 fn kv_u32(w: &mut ByteWriter<'_>, key: &[u8], val: u32) -> Result<(), WebFrameError> {

@@ -69,6 +69,7 @@ mod mcu_stage_snapshot;
 mod mcu_stream_rate;
 mod mcu_telemetry_bundle;
 mod mcu_telemetry_mux;
+mod mcu_thermal_optics;
 mod mcu_thermal_power;
 mod mcu_vision_mode;
 mod mcu_vision_orchestrator;
@@ -416,6 +417,14 @@ pub use mcu_telemetry_mux::{
     DEFAULT_FAULT_REPEAT_INITIAL_US, DEFAULT_SNAPSHOT_INTERVAL_US, FaultEmitReason,
     MAX_FAULT_REPEAT_BACKOFF_US, MAX_MUX_WIRE_LEN, McuTelemetryMux, McuTelemetryMuxConfig,
     SnapshotEmitReason, TelemetryMuxTick, write_full_status_json_no_std,
+};
+pub use mcu_thermal_optics::{
+    CompensatedIntrinsics, DEFAULT_COMPENSATING_PERMILLE, DEFAULT_HIGH_TEMP_C_X10,
+    DEFAULT_LOW_TEMP_C_X10, DEFAULT_MAX_DELTA_PERMILLE, DEFAULT_NOMINAL_BAND_C_X10,
+    DEFAULT_REF_TEMP_C_X10, DEFAULT_THERMAL_OPTICS_OCTAVES, DEFAULT_THERMAL_OPTICS_WINDOW,
+    McuThermalOpticsCompensator, THERMAL_OPTICS_TEMP_NA, ThermalOpticsConfig, ThermalOpticsCounts,
+    ThermalOpticsDistStats, ThermalOpticsHealth, ThermalOpticsSnapshot, mul_ppm_round_u32,
+    write_thermal_optics_json,
 };
 pub use mcu_thermal_power::{
     DEFAULT_THERMAL_POWER_WINDOW, DEFAULT_ZONE_PROFILES, McuThermalPowerBudget, PowerWindowStats,
