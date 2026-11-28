@@ -178,6 +178,9 @@ mod chip_mcu_telemetry_mux;
 #[path = "chip_mcu_thermal_power.rs"]
 mod chip_mcu_thermal_power;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_vision_mode.rs"]
+mod chip_mcu_vision_mode;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_watchdog.rs"]
 mod chip_mcu_watchdog;
 #[cfg(feature = "chip")]
