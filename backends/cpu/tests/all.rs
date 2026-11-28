@@ -85,6 +85,9 @@ mod chip_link;
 #[path = "chip_log_linear.rs"]
 mod chip_log_linear;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_config_blob.rs"]
+mod chip_mcu_config_blob;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_diag_ring.rs"]
 mod chip_mcu_diag_ring;
 #[cfg(feature = "chip")]
