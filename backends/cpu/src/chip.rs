@@ -21,7 +21,9 @@ mod jitter;
 mod link;
 mod log_linear_hist;
 mod mcu_pipeline;
+mod mcu_pipeline_bank;
 mod mcu_pipeline_config;
+mod mcu_stage_snapshot;
 mod memory;
 mod metrics;
 mod multi_tag_pose;
@@ -88,6 +90,15 @@ pub use mcu_pipeline::{
     McuPipelineConfig, McuPipelinePlan, McuPipelineRunner, McuStageDesc, McuStageKind,
     PipelineConfigError, PipelineConfigPatch, PipelinePlanFull, StageExecError,
     parse_patch_pipeline_path,
+};
+pub use mcu_pipeline_bank::{
+    BankFrameOutcome, DEFAULT_MCU_PIPELINE_BANK_LEN, McuBankRunner, McuPipelineBank,
+    McuPipelineRoute, McuPipelineSlot, McuStageBus, PIPELINE_SLOT_NONE, PipelineBankError,
+    parse_pipeline_route,
+};
+pub use mcu_stage_snapshot::{
+    MAX_SNAPSHOT_STAGES, McuStageSnapshot, McuStageSnapshotEntry,
+    write_pipeline_templates_json_no_std,
 };
 pub use memory::MemoryBreakdown;
 pub use metrics::{

@@ -39,6 +39,22 @@ pub enum McuStageKind {
 }
 
 impl McuStageKind {
+    /// Decodes a wire byte into an [`McuStageKind`].
+    #[inline]
+    pub const fn from_u8(code: u8) -> Option<Self> {
+        match code {
+            0 => Some(Self::Capture),
+            1 => Some(Self::Isp),
+            2 => Some(Self::Detect),
+            3 => Some(Self::PoseFilter),
+            4 => Some(Self::PreviewEncode),
+            5 => Some(Self::Publish),
+            6 => Some(Self::User0),
+            7 => Some(Self::User1),
+            _ => None,
+        }
+    }
+
     /// Short lowercase stage tag for compact HUDs and JSON.
     #[inline]
     pub const fn short_name(self) -> &'static str {
@@ -167,6 +183,15 @@ impl<const STAGES: usize> McuPipelinePlan<STAGES> {
         self.stages[idx] = desc;
         self.len += 1;
         Ok(idx)
+    }
+
+    /// Const-time builder appending `desc` when space remains.
+    pub const fn with_stage_const(mut self, desc: McuStageDesc) -> Self {
+        if self.len < STAGES {
+            self.stages[self.len] = desc;
+            self.len += 1;
+        }
+        self
     }
 
     #[inline]
@@ -470,7 +495,7 @@ impl<const STAGES: usize, const WINDOW: usize> McuPipelineRunner<STAGES, WINDOW>
     }
 }
 
-fn write_window_stats_json(
+pub(super) fn write_window_stats_json(
     w: &mut ByteWriter<'_>,
     s: &StageWindowStats,
 ) -> Result<(), WebFrameError> {

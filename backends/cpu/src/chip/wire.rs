@@ -62,6 +62,8 @@ pub const TAG_MULTI_TAG_POSE: u8 = 0x18;
 pub const TAG_SAFETY_WATCHDOG: u8 = 0x19;
 /// Frame tag for [`super::PowerBudgetMetrics`] pack fuel-gauge, rails & brownout governor (`24` B LE).
 pub const TAG_POWER_BUDGET: u8 = 0x1A;
+/// Frame tag for [`super::McuStageSnapshot`] CRC-32C binary MCU pipeline stage snapshot (`184` B LE).
+pub const TAG_MCU_STAGE_SNAPSHOT: u8 = 0x1B;
 
 /// Malformed or truncated input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
