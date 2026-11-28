@@ -40,6 +40,7 @@ mod mcu_fleet_peers;
 mod mcu_focus_assist;
 mod mcu_frame_budget;
 mod mcu_frame_budget_governor;
+mod mcu_frame_pacer;
 mod mcu_link_health;
 mod mcu_memory_bus;
 mod mcu_net_health;
@@ -228,6 +229,14 @@ pub use mcu_frame_budget_governor::{
     DEFAULT_TARGET_PERIOD_US, DEFAULT_TIGHT_SLACK_US, FrameBudgetGovernorConfig,
     FrameBudgetGovernorSnapshot, FrameBudgetPlan, FrameStageCosts, McuFrameBudgetGovernor,
     StageBudgetHints, write_budget_json,
+};
+pub use mcu_frame_pacer::{
+    DEFAULT_FRAME_PACER_MARGIN_US, DEFAULT_FRAME_PACER_OCTAVES, DEFAULT_FRAME_PACER_WINDOW,
+    DEFAULT_LOCKED_ON_TIME_PERMILLE, DEFAULT_SLIPPING_ON_TIME_PERMILLE,
+    DEFAULT_SLIPPING_SINGLE_SLIPS, DEFAULT_STALLED_ON_TIME_PERMILLE, DEFAULT_STALLED_SEVERE_SLIPS,
+    DEFAULT_STALLED_VSYNC_TIMEOUTS, FramePacerDisciplineConfig, FramePacerSnapshot,
+    FramePacingHealth, FramePacingOutcome, FramePacingSample, FrameSlipClass, FrameSlipCounts,
+    McuFramePacerDiscipline, PacingLatencyStats, classify_frame_period, write_frame_pacer_json,
 };
 pub use mcu_link_health::{
     DEFAULT_DEGRADED_LOSS_PERMILLE, DEFAULT_DEGRADED_RTT_US, DEFAULT_LINK_COUNT,
