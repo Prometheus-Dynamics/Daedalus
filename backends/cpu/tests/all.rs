@@ -109,6 +109,9 @@ mod chip_mcu_fault_watchdog;
 #[path = "chip_mcu_frame_budget.rs"]
 mod chip_mcu_frame_budget;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_link_health.rs"]
+mod chip_mcu_link_health;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_memory_bus.rs"]
 mod chip_mcu_memory_bus;
 #[cfg(feature = "chip")]

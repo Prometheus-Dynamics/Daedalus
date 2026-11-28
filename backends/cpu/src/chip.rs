@@ -29,6 +29,7 @@ mod mcu_diag_ring;
 mod mcu_fault_event;
 mod mcu_fault_watchdog;
 mod mcu_frame_budget;
+mod mcu_link_health;
 mod mcu_memory_bus;
 mod mcu_pacer_thermal;
 mod mcu_pipeline;
@@ -142,6 +143,11 @@ pub use mcu_frame_budget::{
     DEADLINE_30FPS_US, DEADLINE_60FPS_US, DEFAULT_COMMIT_RESERVE_US, FrameBudgetOutcome,
     McuFrameBudgetConfig, McuFrameBudgetGuard, SHED_BIT_CUBES, SHED_BIT_HUD, SHED_BIT_PREVIEW,
     SHED_BIT_STAGE, write_frame_budget_json_no_std,
+};
+pub use mcu_link_health::{
+    DEFAULT_DEGRADED_LOSS_PERMILLE, DEFAULT_DEGRADED_RTT_US, DEFAULT_LINK_COUNT,
+    DEFAULT_LINK_RTT_WINDOW, DEFAULT_PROMOTE_STREAK_REQUIRED, LinkSlotConfig, LinkSlotSnapshot,
+    LinkState, LinkTransportKind, McuLinkHealthTracker, write_links_json,
 };
 pub use mcu_memory_bus::{
     DEFAULT_MEMORY_BUS_WINDOW, MEMORY_BUS_CHANNEL_NAMES, MEMORY_BUS_CHANNELS, McuMemoryBusConfig,
