@@ -78,6 +78,7 @@ mod mcu_vision_mode;
 mod mcu_vision_orchestrator;
 mod mcu_vision_session;
 mod mcu_watchdog;
+mod mcu_work_scheduler;
 mod memory;
 mod metrics;
 mod multi_tag_pose;
@@ -475,6 +476,12 @@ pub use mcu_watchdog::{
     WATCHDOG_NO_TASK, WatchdogAction, WatchdogBreadcrumbError, WatchdogCrashBreadcrumb,
     WatchdogDecision, WatchdogError, WatchdogSnapshot, WatchdogTaskConfig, WatchdogTaskSnapshot,
     write_watchdog_json,
+};
+pub use mcu_work_scheduler::{
+    DEFAULT_EWMA_ALPHA_SHIFT, DEFAULT_HEAVY_JOB_THRESHOLD_US, DEFAULT_WORK_SCHEDULER_JOBS,
+    DEFAULT_WORK_SCHEDULER_WINDOW, McuFrameWorkScheduler, WORK_JOB_TAG_LEN, WorkDistStats,
+    WorkJobConfig, WorkJobSnapshot, WorkSchedulerConfig, WorkSchedulerError, WorkSchedulerHealth,
+    WorkSchedulerSnapshot, sanitize_work_job_tag, update_ewma_u32, write_work_scheduler_json,
 };
 pub use memory::MemoryBreakdown;
 pub use metrics::{
