@@ -67,6 +67,7 @@ mod mcu_memory_headroom;
 mod mcu_memory_pool_profiler;
 mod mcu_multicam_sync;
 mod mcu_net_health;
+mod mcu_network_time_sync_monitor;
 mod mcu_node_executive_receipt;
 mod mcu_nvram_ring;
 mod mcu_ota_rollout;
@@ -475,6 +476,15 @@ pub use mcu_net_health::{
     DEFAULT_NET_HEALTH_OCTAVES, DEFAULT_NET_HEALTH_WINDOW, DEFAULT_NET_TCP_SOCKET_CAP,
     McuNetworkHealthMonitor, NetAddrMode, NetHealthConfig, NetHealthSnapshot, NetLatencyStats,
     NetLinkHealth, NetPollOutcome, NetPollSample, NetTrafficSnapshot, write_net_health_json,
+};
+pub use mcu_network_time_sync_monitor::{
+    DEFAULT_TIME_SYNC_HOLDOVER_ENTER_MS, DEFAULT_TIME_SYNC_HOLDOVER_EXPIRE_MS,
+    DEFAULT_TIME_SYNC_LOCK_STREAK_TARGET, DEFAULT_TIME_SYNC_LOCKED_DRIFT_PPM_X10,
+    DEFAULT_TIME_SYNC_LOCKED_OFFSET_US, DEFAULT_TIME_SYNC_OCTAVES,
+    DEFAULT_TIME_SYNC_REJECT_STREAK_UNLOCK, DEFAULT_TIME_SYNC_UNLOCKED_DRIFT_PPM_X10,
+    DEFAULT_TIME_SYNC_UNLOCKED_OFFSET_US, DEFAULT_TIME_SYNC_WINDOW, McuNetworkTimeSyncMonitor,
+    NetworkTimeSyncConfig, NetworkTimeSyncSnapshot, TimeSyncDistStats, TimeSyncSample,
+    TimeSyncSource, TimeSyncVerdict, write_network_time_sync_json,
 };
 pub use mcu_node_executive_receipt::{
     DEFAULT_EXECUTIVE_BLOCKED_PENALTY, DEFAULT_EXECUTIVE_DEGRADED_PENALTY, ExecutiveDomain,

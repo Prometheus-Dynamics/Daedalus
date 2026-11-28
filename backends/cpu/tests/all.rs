@@ -223,6 +223,9 @@ mod chip_mcu_multicam_sync;
 #[path = "chip_mcu_net_health.rs"]
 mod chip_mcu_net_health;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_network_time_sync_monitor.rs"]
+mod chip_mcu_network_time_sync_monitor;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_node_executive_receipt.rs"]
 mod chip_mcu_node_executive_receipt;
 #[cfg(feature = "chip")]
