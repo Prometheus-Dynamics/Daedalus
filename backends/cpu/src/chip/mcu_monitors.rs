@@ -568,6 +568,12 @@ pub use super::mcu_watchdog::{
     WatchdogDecision, WatchdogError, WatchdogSnapshot, WatchdogTaskConfig, WatchdogTaskSnapshot,
     write_watchdog_json,
 };
+pub use super::mcu_watchdog_reset_monitor::{
+    DEFAULT_WDT_FAULT_NEAR_MISSES, DEFAULT_WDT_NEAR_MISS_PERMILLE, DEFAULT_WDT_RESET_OCTAVES,
+    DEFAULT_WDT_RESET_WINDOW, DEFAULT_WDT_TIMEOUT_MS, DEFAULT_WDT_UNEXPECTED_SOAK_S,
+    McuWatchdogResetMonitor, WatchdogDistStats, WatchdogResetConfig, WatchdogResetSnapshot,
+    WatchdogVerdict, WdtResetCause, write_watchdog_reset_health_json,
+};
 pub use super::mcu_work_scheduler::{
     DEFAULT_EWMA_ALPHA_SHIFT, DEFAULT_HEAVY_JOB_THRESHOLD_US, DEFAULT_WORK_SCHEDULER_JOBS,
     DEFAULT_WORK_SCHEDULER_WINDOW, McuFrameWorkScheduler, WORK_JOB_TAG_LEN, WorkDistStats,

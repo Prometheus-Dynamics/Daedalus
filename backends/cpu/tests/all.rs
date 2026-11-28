@@ -337,6 +337,9 @@ mod chip_mcu_vision_session;
 #[path = "chip_mcu_watchdog.rs"]
 mod chip_mcu_watchdog;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_watchdog_reset_monitor.rs"]
+mod chip_mcu_watchdog_reset_monitor;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_work_scheduler.rs"]
 mod chip_mcu_work_scheduler;
 #[cfg(feature = "chip")]

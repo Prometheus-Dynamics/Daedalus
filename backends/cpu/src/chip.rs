@@ -108,6 +108,7 @@ mod mcu_vision_orchestrator;
 mod mcu_vision_pipeline_budget;
 mod mcu_vision_session;
 mod mcu_watchdog;
+mod mcu_watchdog_reset_monitor;
 mod mcu_work_scheduler;
 mod memory;
 mod metrics;
