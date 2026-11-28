@@ -94,6 +94,9 @@ mod chip_mcu_awb_controller;
 #[path = "chip_mcu_boot_health.rs"]
 mod chip_mcu_boot_health;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_boot_selftest.rs"]
+mod chip_mcu_boot_selftest;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_byte_ring.rs"]
 mod chip_mcu_byte_ring;
 #[cfg(feature = "chip")]

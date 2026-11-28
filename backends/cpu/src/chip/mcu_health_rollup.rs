@@ -1,9 +1,9 @@
 //! Zero-alloc, zero-`unsafe`, zero-float, zero-`div64`, zero-`core::fmt` `#![no_std]`
 //! unified MCU multi-subsystem health rollup ([`McuSystemHealthRollup`], [`SystemHealthRollup`]).
 //!
-//! Composes optional borrowed snapshots from up to 9 independent MCU health monitors
-//! (`power`, `peers`, `stages`, `net`, `pacer`, `memory`, `exposure`, `calib`, `serial`) via
-//! [`SystemHealthInputs`] into a single deterministic [`SystemHealthRollup`]: maps each present
+//! Composes optional borrowed snapshots from up to 10 independent MCU health monitors
+//! (`power`, `peers`, `stages`, `net`, `pacer`, `memory`, `exposure`, `calib`, `serial`, `vision`)
+//! via [`SystemHealthInputs`] into a single deterministic [`SystemHealthRollup`]: maps each present
 //! subsystem to a unified [`SubsystemVerdict`] (`Ok | Warn | Degraded | Critical`), computes
 //! worst-case `overall`, `warn_count`, `degraded_count`, `critical_count`,
 //! `active_subsystem_mask`, `worst_subsystem_tag`, and integer `health_score_permille`
@@ -19,10 +19,11 @@ use super::mcu_net_health::{NetHealthSnapshot, NetLinkHealth};
 use super::mcu_power_rails::PowerRailsSnapshot;
 use super::mcu_serial_tunnel::{SerialTunnelHealth, SerialTunnelSnapshot};
 use super::mcu_stage_profiler::{McuPipelineStageProfiler, STAGE_IDX_NONE};
+use super::mcu_vision_session::{VisionSessionSnapshot, VisionTrackingHealth};
 use super::web_frame::{ByteWriter, WebFrameError};
 
-/// Total number of subsystems supported by [`McuSystemHealthRollup`] (`9`).
-pub const ROLLUP_SUBSYSTEM_COUNT: usize = 9;
+/// Total number of subsystems supported by [`McuSystemHealthRollup`] (`10`).
+pub const ROLLUP_SUBSYSTEM_COUNT: usize = 10;
 /// Default health-score penalty deducted per [`SubsystemVerdict::Warn`] subsystem (`75` permille).
 pub const DEFAULT_WARN_PENALTY_PERMILLE: u16 = 75;
 /// Default health-score penalty deducted per [`SubsystemVerdict::Degraded`] subsystem (`200`).
@@ -44,6 +45,7 @@ pub enum RollupSubsystem {
     Exposure = 6,
     CalibDrift = 7,
     SerialTunnel = 8,
+    Vision = 9,
 }
 
 impl RollupSubsystem {
@@ -72,6 +74,7 @@ impl RollupSubsystem {
             Self::Exposure => "exposure",
             Self::CalibDrift => "calib",
             Self::SerialTunnel => "serial",
+            Self::Vision => "vision",
         }
     }
 
@@ -196,6 +199,7 @@ pub struct SystemHealthInputs<'a> {
     pub exposure: Option<&'a ExposureTelemetrySnapshot>,
     pub calib_drift: Option<&'a CalibDriftSnapshot>,
     pub serial_tunnel: Option<&'a SerialTunnelSnapshot>,
+    pub vision: Option<&'a VisionSessionSnapshot>,
 }
 
 /// Per-subsystem evaluated entry inside [`SystemHealthRollup`].
@@ -286,6 +290,7 @@ impl McuSystemHealthRollup {
             SubsystemRollupEntry::absent(RollupSubsystem::Exposure),
             SubsystemRollupEntry::absent(RollupSubsystem::CalibDrift),
             SubsystemRollupEntry::absent(RollupSubsystem::SerialTunnel),
+            SubsystemRollupEntry::absent(RollupSubsystem::Vision),
         ];
 
         if let Some(p) = inputs.power {
@@ -330,6 +335,10 @@ impl McuSystemHealthRollup {
             let (v, d) = eval_serial_tunnel(st);
             entries[RollupSubsystem::SerialTunnel.index()] =
                 present_entry(RollupSubsystem::SerialTunnel, v, d);
+        }
+        if let Some(vis) = inputs.vision {
+            let (v, d) = eval_vision(vis);
+            entries[RollupSubsystem::Vision.index()] = present_entry(RollupSubsystem::Vision, v, d);
         }
 
         let mut overall = SubsystemVerdict::Ok;
@@ -526,6 +535,16 @@ const fn eval_serial_tunnel(st: &SerialTunnelSnapshot) -> (SubsystemVerdict, u32
         SerialTunnelHealth::Stalled => SubsystemVerdict::Critical,
     };
     (verdict, st.error_permille as u32)
+}
+
+const fn eval_vision(v: &VisionSessionSnapshot) -> (SubsystemVerdict, u32) {
+    let verdict = match v.health {
+        VisionTrackingHealth::Locked => SubsystemVerdict::Ok,
+        VisionTrackingHealth::Searching => SubsystemVerdict::Warn,
+        VisionTrackingHealth::Intermittent => SubsystemVerdict::Degraded,
+        VisionTrackingHealth::Blind => SubsystemVerdict::Critical,
+    };
+    (verdict, v.lock_permille as u32)
 }
 
 fn kv_u32(w: &mut ByteWriter<'_>, key: &[u8], val: u32) -> Result<(), WebFrameError> {

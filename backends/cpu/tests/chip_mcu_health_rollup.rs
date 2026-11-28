@@ -12,10 +12,11 @@ use daedalus_cpu::chip::{
     FramePacerDisciplineConfig, FramePacingSample, LinkTransportKind, McuCalibrationDriftMonitor,
     McuExposureTelemetryMonitor, McuFleetPeerTable, McuFramePacerDiscipline,
     McuMemoryHeadroomMonitor, McuNetworkHealthMonitor, McuPipelineStageProfiler,
-    McuPowerRailMonitor, McuSerialTunnelMonitor, McuSystemHealthRollup, MemoryHeadroomConfig,
-    MemoryHeadroomSample, NetAddrMode, NetHealthConfig, NetPollSample, PeerUpdate, PowerRailConfig,
-    RollupSubsystem, SerialTunnelConfig, SerialTunnelKind, SerialTunnelSample,
-    StageProfilerSummary, SubsystemVerdict, SystemHealthInputs, write_health_rollup_json,
+    McuPowerRailMonitor, McuSerialTunnelMonitor, McuSystemHealthRollup, McuVisionSessionLedger,
+    MemoryHeadroomConfig, MemoryHeadroomSample, NetAddrMode, NetHealthConfig, NetPollSample,
+    PeerUpdate, PowerRailConfig, RollupSubsystem, SerialTunnelConfig, SerialTunnelKind,
+    SerialTunnelSample, StageProfilerSummary, SubsystemVerdict, SystemHealthInputs,
+    VisionSessionConfig, write_health_rollup_json,
 };
 
 #[test]
@@ -131,7 +132,12 @@ fn all_nine_live_monitors_healthy_mixed_and_saturated() {
         },
     );
 
-    // All 9 healthy -> Ok, score = 1000, mask = 0x1FF.
+    // 10. Vision session ledger (Locked).
+    let mut vision: McuVisionSessionLedger =
+        McuVisionSessionLedger::new(VisionSessionConfig::new());
+    let _ = vision.record_frame(2, 2, false, 8_500, 0x03);
+
+    // All 10 healthy -> Ok, score = 1000, mask = 0x3FF.
     let p_snap = power.snapshot();
     let f_snap = peers.snapshot();
     let s_snap = StageProfilerSummary::from_profiler(&stages);
@@ -141,6 +147,7 @@ fn all_nine_live_monitors_healthy_mixed_and_saturated() {
     let e_snap = exp.snapshot();
     let c_snap = calib.snapshot();
     let st_snap = serial.snapshot(1_000);
+    let v_snap = vision.snapshot();
 
     let all_ok = evaluator.evaluate(&SystemHealthInputs {
         power: Some(&p_snap),
@@ -152,12 +159,13 @@ fn all_nine_live_monitors_healthy_mixed_and_saturated() {
         exposure: Some(&e_snap),
         calib_drift: Some(&c_snap),
         serial_tunnel: Some(&st_snap),
+        vision: Some(&v_snap),
     });
     assert_eq!(all_ok.overall, SubsystemVerdict::Ok);
     assert_eq!(all_ok.health_score_permille, 1_000);
-    assert_eq!(all_ok.active_count, 9);
-    assert_eq!(all_ok.ok_count, 9);
-    assert_eq!(all_ok.active_subsystem_mask, 0x1FF);
+    assert_eq!(all_ok.active_count, 10);
+    assert_eq!(all_ok.ok_count, 10);
+    assert_eq!(all_ok.active_subsystem_mask, 0x3FF);
     assert_eq!(all_ok.worst_subsystem, None);
     assert_eq!(all_ok.worst_subsystem_tag, [0; 8]);
 
@@ -185,15 +193,29 @@ fn all_nine_live_monitors_healthy_mixed_and_saturated() {
         exposure: Some(&e_bad),
         calib_drift: Some(&c_bad),
         serial_tunnel: Some(&st_snap),
+        vision: Some(&v_snap),
     });
     assert_eq!(mixed.overall, SubsystemVerdict::Critical);
-    assert_eq!(mixed.ok_count, 6);
+    assert_eq!(mixed.ok_count, 7);
     assert_eq!(mixed.warn_count, 1);
     assert_eq!(mixed.degraded_count, 1);
     assert_eq!(mixed.critical_count, 1);
     assert_eq!(mixed.health_score_permille, 325);
     assert_eq!(mixed.worst_subsystem, Some(RollupSubsystem::FramePacer));
     assert_eq!(mixed.worst_subsystem_tag, *b"pacer\0\0\0");
+
+    // Vision Blind -> Critical standalone check.
+    let mut blind_vision: McuVisionSessionLedger =
+        McuVisionSessionLedger::new(VisionSessionConfig::new());
+    let _ = blind_vision.record_frame(0, 0, true, 16_000, 0);
+    let v_blind = blind_vision.snapshot();
+    let vis_only = evaluator.evaluate(&SystemHealthInputs {
+        vision: Some(&v_blind),
+        ..SystemHealthInputs::default()
+    });
+    assert_eq!(vis_only.overall, SubsystemVerdict::Critical);
+    assert_eq!(vis_only.worst_subsystem, Some(RollupSubsystem::Vision));
+    assert_eq!(vis_only.worst_subsystem_tag, *b"vision\0\0");
 
     // Multi-critical saturation clamps score cleanly to 0 and breaks ties to lowest bit (Power).
     let _ = power.record_reading(r0, 4_200, 2_500); // critical rail brownout

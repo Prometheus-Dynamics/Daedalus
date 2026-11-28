@@ -23,6 +23,7 @@ mod log_linear_hist;
 mod mcu_alert_engine;
 mod mcu_awb_controller;
 mod mcu_boot_health;
+mod mcu_boot_selftest;
 mod mcu_byte_ring;
 mod mcu_calib_blob;
 mod mcu_calib_drift;
@@ -144,6 +145,11 @@ pub use mcu_boot_health::{
     DEFAULT_MAX_BOOT_ATTEMPTS, DEFAULT_STABLE_FRAMES_REQUIRED, MCU_BOOT_HEALTH_LEN,
     MCU_BOOT_HEALTH_MAGIC, MCU_BOOT_HEALTH_PAYLOAD_LEN, MCU_BOOT_HEALTH_VERSION,
     McuBootHealthAbStore, McuBootHealthBlob, McuBootHealthGuard, write_boot_health_json,
+};
+pub use mcu_boot_selftest::{
+    BootReadiness, BootSelfTestSnapshot, DEFAULT_BOOT_SELFTEST_CHECKS, McuBootSelfTestLedger,
+    SELFTEST_TAG_LEN, SelfTestError, SelfTestOutcome, SelfTestRecord, sanitize_selftest_tag,
+    sanitize_selftest_tag_bytes, write_boot_selftest_json,
 };
 pub use mcu_byte_ring::{McuAtomicByteRing, McuRingStats, write_ring_stats_json};
 pub use mcu_calib_blob::{
