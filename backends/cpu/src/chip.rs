@@ -39,6 +39,7 @@ mod mcu_coplanar_consensus;
 mod mcu_core_balance;
 mod mcu_diag_archive;
 mod mcu_diag_ring;
+mod mcu_discovery_schedule_monitor;
 mod mcu_display_pipeline_monitor;
 mod mcu_dma_contention;
 mod mcu_exposure_pacer;
@@ -269,6 +270,16 @@ pub use mcu_diag_archive::{
 pub use mcu_diag_ring::{
     DEFAULT_DIAG_FAULTS_CAP, DEFAULT_DIAG_SNAPSHOTS_CAP, DiagFaultRecord, DiagFreezePolicy,
     DiagSnapshotRecord, McuDiagRing, write_diag_ring_json_no_std,
+};
+pub use mcu_discovery_schedule_monitor::{
+    DEFAULT_DISCOVERY_OCTAVES, DEFAULT_DISCOVERY_OVERLOADED_BARRIERS_X100,
+    DEFAULT_DISCOVERY_OVERLOADED_RATIO_X100, DEFAULT_DISCOVERY_OVERLOADED_SLICE_P99_US,
+    DEFAULT_DISCOVERY_SKEWED_BARRIERS_X100, DEFAULT_DISCOVERY_SKEWED_RATIO_X100,
+    DEFAULT_DISCOVERY_SKEWED_SLICE_P99_US, DEFAULT_DISCOVERY_TIERS, DEFAULT_DISCOVERY_WINDOW,
+    DISCOVERY_NO_TIER, DISCOVERY_TIER_TAG_LEN, DiscoveryDistStats, DiscoveryScheduleConfig,
+    DiscoveryScheduleError, DiscoveryScheduleSnapshot, DiscoveryScheduleVerdict,
+    DiscoverySliceSample, DiscoveryTierCounts, DiscoveryTierSnapshot, McuDiscoveryScheduleMonitor,
+    ratio_x100_u32, sanitize_discovery_tier_tag, write_discovery_schedule_json,
 };
 pub use mcu_display_pipeline_monitor::{
     DEFAULT_DISPLAY_FB_PIXELS, DEFAULT_DISPLAY_OCTAVES, DEFAULT_DISPLAY_TARGET_PERIOD_US,
