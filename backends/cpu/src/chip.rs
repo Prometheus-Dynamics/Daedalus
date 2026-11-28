@@ -49,6 +49,7 @@ mod mcu_runtime_supervisor;
 mod mcu_stage_breakdown;
 mod mcu_stage_snapshot;
 mod mcu_stream_rate;
+mod mcu_telemetry_bundle;
 mod mcu_telemetry_mux;
 mod mcu_thermal_power;
 mod mcu_watchdog;
@@ -259,6 +260,10 @@ pub use mcu_stream_rate::{
     DEFAULT_FLOOR_PREVIEW_PERIOD_MS, DEFAULT_FLOOR_TELEMETRY_PERIOD_MS, DEFAULT_STREAM_RATE_WINDOW,
     McuStreamRateController, StreamRateConfig, StreamRatePlan, StreamRateSnapshot,
     write_stream_rate_json,
+};
+pub use mcu_telemetry_bundle::{
+    MCU_DIAGNOSTICS_SCHEMA_VERSION, McuDiagnosticsBundle, McuTelemetryBundleWriter,
+    ThermalBudgetSnapshot, write_diagnostics_bundle_json,
 };
 pub use mcu_telemetry_mux::{
     DEFAULT_FAULT_REPEAT_INITIAL_US, DEFAULT_SNAPSHOT_INTERVAL_US, FaultEmitReason,
