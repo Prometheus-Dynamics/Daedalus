@@ -14,10 +14,11 @@ use daedalus_cpu::chip::{
     McuCalibrationDriftMonitor, McuDmaBusContentionMonitor, McuDualCoreBalanceMonitor,
     McuExposureTelemetryMonitor, McuFleetPeerTable, McuFramePacerDiscipline, McuMaxLatencyGuard,
     McuMemoryHeadroomMonitor, McuNetworkHealthMonitor, McuPipelineStageProfiler,
-    McuPowerRailMonitor, McuSerialTunnelMonitor, McuSystemHealthRollup, McuVisionSessionLedger,
-    MemoryHeadroomConfig, MemoryHeadroomSample, NetAddrMode, NetHealthConfig, NetPollSample,
-    PeerUpdate, PowerRailConfig, ResetCause, RollupSubsystem, SerialTunnelConfig, SerialTunnelKind,
-    SerialTunnelSample, StageProfilerSummary, SubsystemVerdict, SystemHealthInputs,
+    McuPowerRailMonitor, McuSerialTunnelMonitor, McuSystemHealthRollup,
+    McuThermalOpticsCompensator, McuVisionSessionLedger, MemoryHeadroomConfig,
+    MemoryHeadroomSample, NetAddrMode, NetHealthConfig, NetPollSample, PeerUpdate, PowerRailConfig,
+    ResetCause, RollupSubsystem, SerialTunnelConfig, SerialTunnelKind, SerialTunnelSample,
+    StageProfilerSummary, SubsystemVerdict, SystemHealthInputs, ThermalOpticsConfig,
     VisionSessionConfig, write_health_rollup_json,
 };
 
@@ -174,7 +175,14 @@ fn all_nine_live_monitors_healthy_mixed_and_saturated() {
     let mut boot_loop = McuBootLoopGuard::new(BootLoopConfig::new());
     let _ = boot_loop.record_boot(ResetCause::PowerOn);
 
-    // All 14 healthy -> Ok, score = 1000, mask = 0x3FFF.
+    // 15. Thermal optics compensator (healthy at reference 25.0 C).
+    let mut to_cfg = ThermalOpticsConfig::new(250, 6_000, 6_000, 3_200, 2_400);
+    to_cfg.df_ppm_per_c_x10 = -20;
+    to_cfg.max_delta_permille = 15;
+    let mut optics: McuThermalOpticsCompensator = McuThermalOpticsCompensator::new(to_cfg);
+    let _ = optics.compensate(250);
+
+    // All 15 healthy -> Ok, score = 1000, mask = 0x7FFF.
     let p_snap = power.snapshot();
     let f_snap = peers.snapshot();
     let s_snap = StageProfilerSummary::from_profiler(&stages);
@@ -189,6 +197,7 @@ fn all_nine_live_monitors_healthy_mixed_and_saturated() {
     let cb_snap = cores.snapshot();
     let dma_snap = dma.snapshot();
     let bl_snap = boot_loop.snapshot();
+    let to_snap = optics.snapshot();
 
     let all_ok = evaluator.evaluate(&SystemHealthInputs {
         power: Some(&p_snap),
@@ -205,12 +214,13 @@ fn all_nine_live_monitors_healthy_mixed_and_saturated() {
         core_balance: Some(&cb_snap),
         dma_bus: Some(&dma_snap),
         boot_loop: Some(&bl_snap),
+        thermal_optics: Some(&to_snap),
     });
     assert_eq!(all_ok.overall, SubsystemVerdict::Ok);
     assert_eq!(all_ok.health_score_permille, 1_000);
-    assert_eq!(all_ok.active_count, 14);
-    assert_eq!(all_ok.ok_count, 14);
-    assert_eq!(all_ok.active_subsystem_mask, 0x3FFF);
+    assert_eq!(all_ok.active_count, 15);
+    assert_eq!(all_ok.ok_count, 15);
+    assert_eq!(all_ok.active_subsystem_mask, 0x7FFF);
     assert_eq!(all_ok.worst_subsystem, None);
     assert_eq!(all_ok.worst_subsystem_tag, [0; 8]);
 
@@ -243,15 +253,62 @@ fn all_nine_live_monitors_healthy_mixed_and_saturated() {
         core_balance: Some(&cb_snap),
         dma_bus: Some(&dma_snap),
         boot_loop: Some(&bl_snap),
+        thermal_optics: Some(&to_snap),
     });
     assert_eq!(mixed.overall, SubsystemVerdict::Critical);
-    assert_eq!(mixed.ok_count, 11);
+    assert_eq!(mixed.ok_count, 12);
     assert_eq!(mixed.warn_count, 1);
     assert_eq!(mixed.degraded_count, 1);
     assert_eq!(mixed.critical_count, 1);
     assert_eq!(mixed.health_score_permille, 325);
     assert_eq!(mixed.worst_subsystem, Some(RollupSubsystem::FramePacer));
     assert_eq!(mixed.worst_subsystem_tag, *b"pacer\0\0\0");
+
+    // ThermalOptics escalation: Compensating -> Warn, Clamped -> Degraded, OutOfRange -> Critical.
+    let _ = optics.compensate(750); // -10 permille -> Compensating
+    let to_warn = optics.snapshot();
+    let to_warn_r = evaluator.evaluate(&SystemHealthInputs {
+        thermal_optics: Some(&to_warn),
+        ..SystemHealthInputs::default()
+    });
+    assert_eq!(to_warn_r.overall, SubsystemVerdict::Warn);
+    assert_eq!(
+        to_warn_r.worst_subsystem,
+        Some(RollupSubsystem::ThermalOptics)
+    );
+    assert_eq!(to_warn_r.worst_subsystem_tag, *b"optics\0\0");
+    assert_eq!(
+        to_warn_r
+            .get(RollupSubsystem::ThermalOptics)
+            .unwrap()
+            .detail,
+        10
+    );
+
+    let _ = optics.compensate(1_050); // +80 C -> -16 permille > 15 -> Clamped
+    let to_deg = optics.snapshot();
+    let to_deg_r = evaluator.evaluate(&SystemHealthInputs {
+        thermal_optics: Some(&to_deg),
+        ..SystemHealthInputs::default()
+    });
+    assert_eq!(to_deg_r.overall, SubsystemVerdict::Degraded);
+    assert_eq!(
+        to_deg_r.get(RollupSubsystem::ThermalOptics).unwrap().detail,
+        15
+    );
+
+    let _ = optics.compensate(1_200); // > 105 C -> OutOfRange
+    let to_crit = optics.snapshot();
+    let to_crit_r = evaluator.evaluate(&SystemHealthInputs {
+        thermal_optics: Some(&to_crit),
+        ..SystemHealthInputs::default()
+    });
+    assert_eq!(to_crit_r.overall, SubsystemVerdict::Critical);
+    assert_eq!(
+        to_crit_r.worst_subsystem,
+        Some(RollupSubsystem::ThermalOptics)
+    );
+    assert_eq!(to_crit_r.worst_subsystem_tag, *b"optics\0\0");
 
     // BootLoop escalation: 1 unclean -> Warn, SafeMode (2) -> Degraded, RollbackOta (4) -> Critical.
     let _ = boot_loop.record_boot(ResetCause::TaskWdt);

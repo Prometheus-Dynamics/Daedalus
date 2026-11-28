@@ -62,6 +62,7 @@ mod mcu_pipeline_config;
 mod mcu_power_rails;
 mod mcu_quad_stability;
 mod mcu_runtime_supervisor;
+mod mcu_sensor_mode_gov;
 mod mcu_serial_tunnel;
 mod mcu_stage_breakdown;
 mod mcu_stage_profiler;
@@ -378,6 +379,14 @@ pub use mcu_quad_stability::{
 pub use mcu_runtime_supervisor::{
     DEFAULT_SUPERVISOR_RING, McuFramePlan, McuRuntimeSupervisor, McuSupervisorConfig,
     McuSupervisorTick, SUPERVISOR_STAGES,
+};
+pub use mcu_sensor_mode_gov::{
+    DEFAULT_DOWNSHIFT_BREACHES, DEFAULT_SENSOR_MODE_CAP, DEFAULT_THERMAL_RECOVER_C_X10,
+    DEFAULT_THERMAL_STEPDOWN_C_X10, DEFAULT_UPSHIFT_CLEAN_WINDOWS,
+    DEFAULT_UPSHIFT_HEADROOM_PERMILLE, McuSensorModeGovernor, ModeGovernorConfig,
+    ModeGovernorDecision, ModeGovernorHealth, ModeShiftReason, ModeWindowSample,
+    SENSOR_MODE_TAG_LEN, SENSOR_MODE_TEMP_NA, SensorModeError, SensorModeGovSnapshot,
+    SensorModeProfile, permille_of_u32, sanitize_mode_tag, write_sensor_mode_gov_json,
 };
 pub use mcu_serial_tunnel::{
     DEFAULT_SERIAL_TUNNEL_OCTAVES, DEFAULT_SERIAL_TUNNEL_WINDOW, DEFAULT_SERIAL_TX_QUEUE_CAP_BYTES,

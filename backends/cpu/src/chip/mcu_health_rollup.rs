@@ -1,14 +1,15 @@
 //! Zero-alloc, zero-`unsafe`, zero-float, zero-`div64`, zero-`core::fmt` `#![no_std]`
 //! unified MCU multi-subsystem health rollup ([`McuSystemHealthRollup`], [`SystemHealthRollup`]).
 //!
-//! Composes optional borrowed snapshots from up to 14 independent MCU health monitors
+//! Composes optional borrowed snapshots from up to 15 independent MCU health monitors
 //! (`power`, `peers`, `stages`, `net`, `pacer`, `memory`, `exposure`, `calib`, `serial`, `vision`,
-//! `latency`, `cores`, `dma`, `boot`) via [`SystemHealthInputs`] into a single deterministic
-//! [`SystemHealthRollup`]: maps each present subsystem to a unified [`SubsystemVerdict`] (`Ok |
-//! Warn | Degraded | Critical`), computes worst-case `overall`, `warn_count`, `degraded_count`,
-//! `critical_count`, `active_subsystem_mask`, `worst_subsystem_tag`, and integer
-//! `health_score_permille` (`0..=1000`), and exports compact single-call `/v1/health/rollup` JSON
-//! via [`write_health_rollup_json`] (strictly omitting any `min` keys).
+//! `latency`, `cores`, `dma`, `boot`, `optics`) via [`SystemHealthInputs`] into a single
+//! deterministic [`SystemHealthRollup`]: maps each present subsystem to a unified
+//! [`SubsystemVerdict`] (`Ok | Warn | Degraded | Critical`), computes worst-case `overall`,
+//! `warn_count`, `degraded_count`, `critical_count`, `active_subsystem_mask`,
+//! `worst_subsystem_tag`, and integer `health_score_permille` (`0..=1000`), and exports compact
+//! single-call `/v1/health/rollup` JSON via [`write_health_rollup_json`] (strictly omitting any
+//! `min` keys).
 
 use super::mcu_boot_loop_guard::{BootLoopAction, BootLoopSnapshot};
 use super::mcu_calib_drift::{CalibDriftSnapshot, CalibrationHealth};
@@ -23,14 +24,15 @@ use super::mcu_net_health::{NetHealthSnapshot, NetLinkHealth};
 use super::mcu_power_rails::PowerRailsSnapshot;
 use super::mcu_serial_tunnel::{SerialTunnelHealth, SerialTunnelSnapshot};
 use super::mcu_stage_profiler::{McuPipelineStageProfiler, STAGE_IDX_NONE};
+use super::mcu_thermal_optics::{ThermalOpticsHealth, ThermalOpticsSnapshot};
 use super::mcu_vision_session::{VisionSessionSnapshot, VisionTrackingHealth};
 use super::web_frame::{ByteWriter, WebFrameError};
 
 /// Compact const-generic-free summary of [`super::McuMaxLatencyGuard`] for [`SystemHealthInputs`].
 pub type LatencyGuardSummary = LatencyGuardSnapshot;
 
-/// Total number of subsystems supported by [`McuSystemHealthRollup`] (`14`).
-pub const ROLLUP_SUBSYSTEM_COUNT: usize = 14;
+/// Total number of subsystems supported by [`McuSystemHealthRollup`] (`15`).
+pub const ROLLUP_SUBSYSTEM_COUNT: usize = 15;
 /// Default health-score penalty deducted per [`SubsystemVerdict::Warn`] subsystem (`75` permille).
 pub const DEFAULT_WARN_PENALTY_PERMILLE: u16 = 75;
 /// Default health-score penalty deducted per [`SubsystemVerdict::Degraded`] subsystem (`200`).
@@ -57,6 +59,7 @@ pub enum RollupSubsystem {
     CoreBalance = 11,
     DmaBus = 12,
     BootLoop = 13,
+    ThermalOptics = 14,
 }
 
 impl RollupSubsystem {
@@ -90,6 +93,7 @@ impl RollupSubsystem {
             Self::CoreBalance => "cores",
             Self::DmaBus => "dma",
             Self::BootLoop => "boot",
+            Self::ThermalOptics => "optics",
         }
     }
 
@@ -219,6 +223,7 @@ pub struct SystemHealthInputs<'a> {
     pub core_balance: Option<&'a CoreBalanceSnapshot>,
     pub dma_bus: Option<&'a DmaBusSnapshot>,
     pub boot_loop: Option<&'a BootLoopSnapshot>,
+    pub thermal_optics: Option<&'a ThermalOpticsSnapshot>,
 }
 
 /// Per-subsystem evaluated entry inside [`SystemHealthRollup`].
@@ -314,6 +319,7 @@ impl McuSystemHealthRollup {
             SubsystemRollupEntry::absent(RollupSubsystem::CoreBalance),
             SubsystemRollupEntry::absent(RollupSubsystem::DmaBus),
             SubsystemRollupEntry::absent(RollupSubsystem::BootLoop),
+            SubsystemRollupEntry::absent(RollupSubsystem::ThermalOptics),
         ];
 
         if let Some(p) = inputs.power {
@@ -381,6 +387,11 @@ impl McuSystemHealthRollup {
             let (v, d) = eval_boot_loop(bl);
             entries[RollupSubsystem::BootLoop.index()] =
                 present_entry(RollupSubsystem::BootLoop, v, d);
+        }
+        if let Some(to) = inputs.thermal_optics {
+            let (v, d) = eval_thermal_optics(to);
+            entries[RollupSubsystem::ThermalOptics.index()] =
+                present_entry(RollupSubsystem::ThermalOptics, v, d);
         }
 
         let mut overall = SubsystemVerdict::Ok;
@@ -632,6 +643,16 @@ const fn eval_boot_loop(b: &BootLoopSnapshot) -> (SubsystemVerdict, u32) {
         BootLoopAction::RollbackOta | BootLoopAction::HaltDiagnostic => SubsystemVerdict::Critical,
     };
     (verdict, b.state.unclean_reset_streak)
+}
+
+const fn eval_thermal_optics(t: &ThermalOpticsSnapshot) -> (SubsystemVerdict, u32) {
+    let verdict = match t.health {
+        ThermalOpticsHealth::Nominal => SubsystemVerdict::Ok,
+        ThermalOpticsHealth::Compensating => SubsystemVerdict::Warn,
+        ThermalOpticsHealth::Clamped => SubsystemVerdict::Degraded,
+        ThermalOpticsHealth::OutOfRange => SubsystemVerdict::Critical,
+    };
+    (verdict, t.last.focal_shift_permille.unsigned_abs() as u32)
 }
 
 fn kv_u32(w: &mut ByteWriter<'_>, key: &[u8], val: u32) -> Result<(), WebFrameError> {

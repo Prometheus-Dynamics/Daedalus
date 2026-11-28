@@ -205,6 +205,9 @@ mod chip_mcu_quad_stability;
 #[path = "chip_mcu_runtime_supervisor.rs"]
 mod chip_mcu_runtime_supervisor;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_sensor_mode_gov.rs"]
+mod chip_mcu_sensor_mode_gov;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_serial_tunnel.rs"]
 mod chip_mcu_serial_tunnel;
 #[cfg(feature = "chip")]
