@@ -74,6 +74,7 @@ mod mcu_node_executive_receipt;
 mod mcu_nvram_ring;
 mod mcu_ops_health_receipt;
 mod mcu_ota_rollout;
+mod mcu_ota_update_monitor;
 mod mcu_pacer_thermal;
 mod mcu_pipeline;
 mod mcu_pipeline_bank;

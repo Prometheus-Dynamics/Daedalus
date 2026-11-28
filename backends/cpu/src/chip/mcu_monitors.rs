@@ -351,6 +351,12 @@ pub use super::mcu_ota_rollout::{
     DEFAULT_REQUIRED_UPTIME_MS, DEFAULT_TRIAL_DEADLINE_MS, McuOtaRolloutGuard, OtaAction,
     OtaRolloutConfig, OtaRolloutSnapshot, OtaRolloutState, RollbackReason, write_ota_rollout_json,
 };
+pub use super::mcu_ota_update_monitor::{
+    DEFAULT_OTA_FAULT_CHUNK_WRITE_P99_US, DEFAULT_OTA_FAULT_CRC_ERRORS,
+    DEFAULT_OTA_FAULT_DOWNGRADE_REJECTS, DEFAULT_OTA_UPDATE_OCTAVES, DEFAULT_OTA_UPDATE_WINDOW,
+    McuOtaUpdateMonitor, OtaChunkSample, OtaDistStats, OtaHealthVerdict, OtaStage, OtaUpdateConfig,
+    OtaUpdateSnapshot, write_ota_update_health_json,
+};
 pub use super::mcu_pacer_thermal::{
     DEFAULT_JITTER_TOLERANCE_US, DEFAULT_PACER_WINDOW, FramePacerSample, McuFramePacer,
     McuFramePacerConfig, McuThermalConfig, McuThermalGuard, McuThermalPolicy, McuThermalState,

@@ -241,6 +241,9 @@ mod chip_mcu_ops_health_receipt;
 #[path = "chip_mcu_ota_rollout.rs"]
 mod chip_mcu_ota_rollout;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_ota_update_monitor.rs"]
+mod chip_mcu_ota_update_monitor;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_pacer_thermal.rs"]
 mod chip_mcu_pacer_thermal;
 #[cfg(feature = "chip")]
