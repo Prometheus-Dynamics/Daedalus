@@ -52,6 +52,7 @@ mod mcu_power_rails;
 mod mcu_quad_stability;
 mod mcu_runtime_supervisor;
 mod mcu_stage_breakdown;
+mod mcu_stage_profiler;
 mod mcu_stage_snapshot;
 mod mcu_stream_rate;
 mod mcu_telemetry_bundle;
@@ -281,6 +282,12 @@ pub use mcu_runtime_supervisor::{
 pub use mcu_stage_breakdown::{
     DEFAULT_BREAKDOWN_STAGES, DEFAULT_BREAKDOWN_WINDOW, DEFAULT_DETECTOR_STAGE_NAMES,
     McuStageTimingBreakdown, PeakFrameBreakdown, write_breakdown_json, write_breakdown_line,
+};
+pub use mcu_stage_profiler::{
+    DEFAULT_SPIKE_THRESHOLD_US, DEFAULT_STAGE_PROFILER_OCTAVES, DEFAULT_STAGE_PROFILER_STAGES,
+    DEFAULT_STAGE_PROFILER_WINDOW, FrameProfileOutcome, McuPipelineStageProfiler, STAGE_IDX_NONE,
+    STAGE_TAG_LEN, StageLatencyStats, StageProfilerError, WorstFrameRecord, sanitize_stage_tag,
+    sanitize_stage_tag_bytes, write_stage_profiler_json,
 };
 pub use mcu_stage_snapshot::{
     MAX_SNAPSHOT_STAGES, McuStageSnapshot, McuStageSnapshotEntry,
