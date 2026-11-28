@@ -100,6 +100,9 @@ mod chip_mcu_calib_blob;
 #[path = "chip_mcu_calib_health.rs"]
 mod chip_mcu_calib_health;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_calib_session.rs"]
+mod chip_mcu_calib_session;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_camera_fault.rs"]
 mod chip_mcu_camera_fault;
 #[cfg(feature = "chip")]

@@ -25,6 +25,7 @@ mod mcu_boot_health;
 mod mcu_byte_ring;
 mod mcu_calib_blob;
 mod mcu_calib_health;
+mod mcu_calib_session;
 mod mcu_camera_fault;
 mod mcu_config_blob;
 mod mcu_diag_ring;
@@ -132,6 +133,13 @@ pub use mcu_calib_health::{
     DEFAULT_MAX_DRIFT_PERMILLE, DEFAULT_MAX_REPROJ_MILLI_PX, DEFAULT_MAX_SPREAD_PERMILLE,
     FX_X10_LOWER_BOUND, FX_X10_UPPER_BOUND, McuCalibHealthConfig, McuCalibHealthMonitor,
     McuCalibHealthSummary, write_calib_health_json,
+};
+pub use mcu_calib_session::{
+    CALIB_GRID_CELLS, CALIB_GRID_COLS, CALIB_GRID_ROWS, CALIB_SCALE_ALL, CALIB_SCALE_FAR,
+    CALIB_SCALE_MID, CALIB_SCALE_NEAR, CALIB_TILT_ALL, CALIB_TILT_PITCH_NEG, CALIB_TILT_PITCH_POS,
+    CALIB_TILT_YAW_NEG, CALIB_TILT_YAW_POS, CalibCaptureDecision, CalibObservation,
+    CalibRejectReason, CalibSessionConfig, CalibSessionSnapshot, McuSensorCalibSession,
+    write_calib_session_json,
 };
 pub use mcu_camera_fault::{
     CAM_FAULT_BLANK_ZERO, CAM_FAULT_BUS_UNDERRUN, CAM_FAULT_CSI_TIMEOUT, CAM_FAULT_FIFO_OVERFLOW,
