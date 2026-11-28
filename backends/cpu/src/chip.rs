@@ -58,6 +58,7 @@ mod mcu_frame_budget_governor;
 mod mcu_frame_pacer;
 mod mcu_health_beacon;
 mod mcu_health_rollup;
+mod mcu_i2c_bus_health_monitor;
 mod mcu_isr_latency_monitor;
 mod mcu_latency_guard;
 mod mcu_link_health;

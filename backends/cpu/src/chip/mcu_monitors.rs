@@ -249,6 +249,15 @@ pub use super::mcu_health_rollup::{
     ROLLUP_SUBSYSTEM_COUNT, RollupSubsystem, StageProfilerSummary, SubsystemRollupEntry,
     SubsystemVerdict, SystemHealthInputs, SystemHealthRollup, write_health_rollup_json,
 };
+pub use super::mcu_i2c_bus_health_monitor::{
+    DEFAULT_I2C_BUSES, DEFAULT_I2C_CONTENDED_ERR_PERMILLE, DEFAULT_I2C_CONTENDED_RECOVERIES,
+    DEFAULT_I2C_CONTENDED_TXN_P99_US, DEFAULT_I2C_FAULTED_ERR_PERMILLE,
+    DEFAULT_I2C_FAULTED_RECOVERIES, DEFAULT_I2C_FAULTED_TIMEOUTS, DEFAULT_I2C_FAULTED_TXN_P99_US,
+    DEFAULT_I2C_OCTAVES, DEFAULT_I2C_WINDOW, I2C_BUS_TAG_LEN, I2C_NO_BUS, I2cBusError,
+    I2cBusHealthConfig, I2cBusHealthSnapshot, I2cBusSnapshot, I2cBusVerdict, I2cDistStats,
+    I2cTxnSample, I2cTxnStatus, McuI2cBusHealthMonitor, sanitize_i2c_bus_tag,
+    write_i2c_bus_health_json,
+};
 pub use super::mcu_isr_latency_monitor::{
     DEFAULT_ISR_BUSY_DUTY_PERMILLE, DEFAULT_ISR_BUSY_HANDLER_P99_US, DEFAULT_ISR_BUSY_MISSED,
     DEFAULT_ISR_BUSY_OVERRUNS, DEFAULT_ISR_IRQS, DEFAULT_ISR_OCTAVES,
