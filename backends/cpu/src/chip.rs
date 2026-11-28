@@ -110,6 +110,7 @@ mod mcu_stream_quality;
 mod mcu_stream_rate;
 mod mcu_telemetry_bundle;
 mod mcu_telemetry_mux;
+mod mcu_thermal_headroom_advisor;
 mod mcu_thermal_optics;
 mod mcu_thermal_power;
 mod mcu_touch_ui_latency_monitor;

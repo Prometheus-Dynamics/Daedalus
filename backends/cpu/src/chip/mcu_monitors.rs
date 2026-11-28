@@ -591,6 +591,13 @@ pub use super::mcu_telemetry_mux::{
     MAX_FAULT_REPEAT_BACKOFF_US, MAX_MUX_WIRE_LEN, McuTelemetryMux, McuTelemetryMuxConfig,
     SnapshotEmitReason, TelemetryMuxTick, write_full_status_json_no_std,
 };
+pub use super::mcu_thermal_headroom_advisor::{
+    DEFAULT_CRIT_TEMP_MC, DEFAULT_MAX_RISE_MC_PER_S, DEFAULT_THERMAL_ADVISOR_WINDOW,
+    DEFAULT_THERMAL_HYSTERESIS_MC, DEFAULT_THROTTLE_TEMP_MC, DEFAULT_WARN_TEMP_MC,
+    McuThermalHeadroomAdvisor, TIME_TO_THROTTLE_INF_S, ThermalAdvice, ThermalHeadroomConfig,
+    ThermalHeadroomDistStats, ThermalHeadroomSample, ThermalHeadroomSnapshot,
+    compute_rise_mc_per_s, compute_time_to_throttle_s, write_thermal_headroom_advisor_json,
+};
 pub use super::mcu_thermal_optics::{
     CompensatedIntrinsics, DEFAULT_COMPENSATING_PERMILLE, DEFAULT_HIGH_TEMP_C_X10,
     DEFAULT_LOW_TEMP_C_X10, DEFAULT_MAX_DELTA_PERMILLE, DEFAULT_NOMINAL_BAND_C_X10,
