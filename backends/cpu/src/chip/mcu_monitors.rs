@@ -238,6 +238,13 @@ pub use super::mcu_frame_pacer::{
     FramePacingHealth, FramePacingOutcome, FramePacingSample, FrameSlipClass, FrameSlipCounts,
     McuFramePacerDiscipline, PacingLatencyStats, classify_frame_period, write_frame_pacer_json,
 };
+pub use super::mcu_full_node_health_receipt::{
+    DEFAULT_FULL_NODE_DEGRADED_PENALTY, DEFAULT_FULL_NODE_FAULTED_PENALTY, DFN1_MAGIC,
+    DFN1_VERSION, DFN1_WIRE_LEN, Dfn1Error, FULL_NODE_DOMAIN_COUNT, FULL_NODE_DOMAIN_MASK_ALL,
+    FULL_NODE_TAG_LEN, FullNodeDomain, FullNodeDomainEntry, FullNodeHealthConfig,
+    FullNodeHealthInputs, FullNodeHealthReceipt, FullNodeVerdict, McuFullNodeHealthReceipt,
+    decode_dfn1, encode_dfn1, write_full_node_health_receipt_json,
+};
 pub use super::mcu_health_beacon::{
     BEACON_TEMP_NA, BEACON_WORST_NONE, HEALTH_BEACON_LEN, HEALTH_BEACON_MAGIC, HealthBeaconError,
     HealthBeaconMeta, McuCompactHealthBeacon, fnv1a_node_id_hash, pack_rollup_verdicts,
