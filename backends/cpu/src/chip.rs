@@ -37,6 +37,7 @@ mod mcu_frame_budget;
 mod mcu_frame_budget_governor;
 mod mcu_link_health;
 mod mcu_memory_bus;
+mod mcu_ota_rollout;
 mod mcu_pacer_thermal;
 mod mcu_pipeline;
 mod mcu_pipeline_bank;
@@ -196,6 +197,11 @@ pub use mcu_memory_bus::{
     DEFAULT_MEMORY_BUS_WINDOW, MEMORY_BUS_CHANNEL_NAMES, MEMORY_BUS_CHANNELS, McuMemoryBusConfig,
     McuMemoryBusGuard, McuMemoryBusSummary, MemoryBusChannel, MemoryPressure, PeakBusFrame,
     write_memory_bus_json,
+};
+pub use mcu_ota_rollout::{
+    DEFAULT_MAX_TRIAL_BOOTS, DEFAULT_MAX_UNHEALTHY_TICKS, DEFAULT_REQUIRED_HEALTHY_TICKS,
+    DEFAULT_REQUIRED_UPTIME_MS, DEFAULT_TRIAL_DEADLINE_MS, McuOtaRolloutGuard, OtaAction,
+    OtaRolloutConfig, OtaRolloutSnapshot, OtaRolloutState, RollbackReason, write_ota_rollout_json,
 };
 pub use mcu_pacer_thermal::{
     DEFAULT_JITTER_TOLERANCE_US, DEFAULT_PACER_WINDOW, FramePacerSample, McuFramePacer,
