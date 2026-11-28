@@ -56,6 +56,7 @@ mod mcu_pipeline_config;
 mod mcu_power_rails;
 mod mcu_quad_stability;
 mod mcu_runtime_supervisor;
+mod mcu_serial_tunnel;
 mod mcu_stage_breakdown;
 mod mcu_stage_profiler;
 mod mcu_stage_snapshot;
@@ -326,6 +327,15 @@ pub use mcu_quad_stability::{
 pub use mcu_runtime_supervisor::{
     DEFAULT_SUPERVISOR_RING, McuFramePlan, McuRuntimeSupervisor, McuSupervisorConfig,
     McuSupervisorTick, SUPERVISOR_STAGES,
+};
+pub use mcu_serial_tunnel::{
+    DEFAULT_SERIAL_TUNNEL_OCTAVES, DEFAULT_SERIAL_TUNNEL_WINDOW, DEFAULT_SERIAL_TX_QUEUE_CAP_BYTES,
+    DEFAULT_TUNNEL_BP_DROP_PERMILLE, DEFAULT_TUNNEL_BP_QUEUE_PERMILLE,
+    DEFAULT_TUNNEL_NOISY_ERROR_PERMILLE, DEFAULT_TUNNEL_STALL_TIMEOUT_MS,
+    DEFAULT_TUNNEL_STALLED_ERROR_PERMILLE, DEFAULT_TUNNEL_STALLED_RTT_MAX_US,
+    McuSerialTunnelMonitor, SerialTunnelConfig, SerialTunnelCounts, SerialTunnelHealth,
+    SerialTunnelKind, SerialTunnelOutcome, SerialTunnelSample, SerialTunnelSnapshot,
+    TunnelDistStats, write_serial_tunnel_json,
 };
 pub use mcu_stage_breakdown::{
     DEFAULT_BREAKDOWN_STAGES, DEFAULT_BREAKDOWN_WINDOW, DEFAULT_DETECTOR_STAGE_NAMES,
