@@ -49,6 +49,7 @@ mod mcu_stage_breakdown;
 mod mcu_stage_snapshot;
 mod mcu_stream_rate;
 mod mcu_telemetry_mux;
+mod mcu_watchdog;
 mod memory;
 mod metrics;
 mod multi_tag_pose;
@@ -256,6 +257,13 @@ pub use mcu_telemetry_mux::{
     DEFAULT_FAULT_REPEAT_INITIAL_US, DEFAULT_SNAPSHOT_INTERVAL_US, FaultEmitReason,
     MAX_FAULT_REPEAT_BACKOFF_US, MAX_MUX_WIRE_LEN, McuTelemetryMux, McuTelemetryMuxConfig,
     SnapshotEmitReason, TelemetryMuxTick, write_full_status_json_no_std,
+};
+pub use mcu_watchdog::{
+    DEFAULT_WATCHDOG_TASKS, DEFAULT_WATCHDOG_WINDOW, HeartbeatGapStats, McuWatchdogSupervisor,
+    WATCHDOG_BREADCRUMB_LEN, WATCHDOG_BREADCRUMB_MAGIC, WATCHDOG_BREADCRUMB_VERSION,
+    WATCHDOG_NO_TASK, WatchdogAction, WatchdogBreadcrumbError, WatchdogCrashBreadcrumb,
+    WatchdogDecision, WatchdogError, WatchdogSnapshot, WatchdogTaskConfig, WatchdogTaskSnapshot,
+    write_watchdog_json,
 };
 pub use memory::MemoryBreakdown;
 pub use metrics::{
