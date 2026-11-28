@@ -36,6 +36,7 @@ mod mcu_calibration_integrity_monitor;
 mod mcu_camera_fault;
 mod mcu_camera_frame_integrity;
 mod mcu_command_queue;
+mod mcu_compute_efficiency_receipt;
 mod mcu_config_blob;
 mod mcu_coplanar_consensus;
 mod mcu_core_balance;

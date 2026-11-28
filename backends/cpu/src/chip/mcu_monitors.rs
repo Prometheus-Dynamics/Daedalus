@@ -104,6 +104,16 @@ pub use super::mcu_command_queue::{
     DEFAULT_CMD_ACK_WINDOW, DEFAULT_CMD_QUEUE_CAP, McuCommandAck, McuCommandQueue,
     McuControlCommand, write_command_queue_json,
 };
+pub use super::mcu_compute_efficiency_receipt::{
+    BOTTLENECK_TAG_BARRIER, BOTTLENECK_TAG_CORE_IMB, BOTTLENECK_TAG_CORE_SAT, BOTTLENECK_TAG_NONE,
+    BOTTLENECK_TAG_XIP_BUS, BOTTLENECK_TAG_XIP_BW, COMPUTE_EFF_MASK_ALL,
+    COMPUTE_EFF_MASK_DUAL_CORE, COMPUTE_EFF_MASK_FLASH_XIP, COMPUTE_EFF_TAG_LEN,
+    ComputeEfficiencyConfig, ComputeEfficiencyInputs, ComputeEfficiencyReceipt,
+    ComputeEfficiencyVerdict, DCE1_MAGIC, DCE1_VERSION, DCE1_WIRE_LEN,
+    DEFAULT_EFF_CORE_SAT_PENALTY, DEFAULT_EFF_CORE_SKEW_PENALTY, DEFAULT_EFF_XIP_BUS_PENALTY,
+    DEFAULT_EFF_XIP_BW_PENALTY, Dce1Error, McuComputeEfficiencyReceipt, decode_dce1, encode_dce1,
+    write_compute_efficiency_receipt_json,
+};
 pub use super::mcu_config_blob::{
     ConfigAbSelection, ConfigBlobError, ConfigSlot, MCU_CONFIG_BLOB_LEN, MCU_CONFIG_BLOB_MAGIC,
     MCU_CONFIG_BLOB_PAYLOAD_LEN, MCU_CONFIG_BLOB_VERSION, McuCameraDefaults, McuConfigAbStore,
