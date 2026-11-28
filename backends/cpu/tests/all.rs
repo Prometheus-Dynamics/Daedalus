@@ -223,6 +223,9 @@ mod chip_mcu_stage_breakdown;
 #[path = "chip_mcu_stage_profiler.rs"]
 mod chip_mcu_stage_profiler;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_stream_quality.rs"]
+mod chip_mcu_stream_quality;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_stream_rate.rs"]
 mod chip_mcu_stream_rate;
 #[cfg(feature = "chip")]

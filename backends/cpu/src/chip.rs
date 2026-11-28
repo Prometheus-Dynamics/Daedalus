@@ -69,6 +69,7 @@ mod mcu_serial_tunnel;
 mod mcu_stage_breakdown;
 mod mcu_stage_profiler;
 mod mcu_stage_snapshot;
+mod mcu_stream_quality;
 mod mcu_stream_rate;
 mod mcu_telemetry_bundle;
 mod mcu_telemetry_mux;
@@ -423,6 +424,13 @@ pub use mcu_stage_profiler::{
 pub use mcu_stage_snapshot::{
     MAX_SNAPSHOT_STAGES, McuStageSnapshot, McuStageSnapshotEntry,
     write_pipeline_templates_json_no_std,
+};
+pub use mcu_stream_quality::{
+    DEFAULT_STREAM_DOWNGRADE_STREAK, DEFAULT_STREAM_QUALITY_OCTAVES, DEFAULT_STREAM_QUALITY_WINDOW,
+    DEFAULT_STREAM_TIER_KNOBS, DEFAULT_STREAM_UPGRADE_CLEAN_FRAMES, McuStreamQualityGovernor,
+    STREAM_TIER_COUNT, StreamKnobs, StreamQualityConfig, StreamQualityDecision,
+    StreamQualityDistStats, StreamQualitySample, StreamQualitySnapshot, StreamTier,
+    write_stream_quality_json,
 };
 pub use mcu_stream_rate::{
     CongestionState, DEFAULT_CEILING_JPEG_QUALITY, DEFAULT_CEILING_PREVIEW_PERIOD_MS,
