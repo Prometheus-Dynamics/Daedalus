@@ -43,6 +43,7 @@ mod mcu_focus_assist;
 mod mcu_frame_budget;
 mod mcu_frame_budget_governor;
 mod mcu_frame_pacer;
+mod mcu_health_rollup;
 mod mcu_link_health;
 mod mcu_memory_bus;
 mod mcu_memory_headroom;
@@ -259,6 +260,12 @@ pub use mcu_frame_pacer::{
     DEFAULT_STALLED_VSYNC_TIMEOUTS, FramePacerDisciplineConfig, FramePacerSnapshot,
     FramePacingHealth, FramePacingOutcome, FramePacingSample, FrameSlipClass, FrameSlipCounts,
     McuFramePacerDiscipline, PacingLatencyStats, classify_frame_period, write_frame_pacer_json,
+};
+pub use mcu_health_rollup::{
+    DEFAULT_CRITICAL_PENALTY_PERMILLE, DEFAULT_DEGRADED_PENALTY_PERMILLE,
+    DEFAULT_WARN_PENALTY_PERMILLE, HealthRollupConfig, McuSystemHealthRollup,
+    ROLLUP_SUBSYSTEM_COUNT, RollupSubsystem, StageProfilerSummary, SubsystemRollupEntry,
+    SubsystemVerdict, SystemHealthInputs, SystemHealthRollup, write_health_rollup_json,
 };
 pub use mcu_link_health::{
     DEFAULT_DEGRADED_LOSS_PERMILLE, DEFAULT_DEGRADED_RTT_US, DEFAULT_LINK_COUNT,

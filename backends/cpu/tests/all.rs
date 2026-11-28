@@ -151,6 +151,9 @@ mod chip_mcu_frame_budget_governor;
 #[path = "chip_mcu_frame_pacer.rs"]
 mod chip_mcu_frame_pacer;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_health_rollup.rs"]
+mod chip_mcu_health_rollup;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_link_health.rs"]
 mod chip_mcu_link_health;
 #[cfg(feature = "chip")]
