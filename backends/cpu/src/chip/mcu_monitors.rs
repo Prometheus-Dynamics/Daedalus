@@ -238,6 +238,14 @@ pub use super::mcu_frame_pacer::{
     FramePacingHealth, FramePacingOutcome, FramePacingSample, FrameSlipClass, FrameSlipCounts,
     McuFramePacerDiscipline, PacingLatencyStats, classify_frame_period, write_frame_pacer_json,
 };
+pub use super::mcu_frame_pacing_advisor::{
+    DEFAULT_INITIAL_VTS, DEFAULT_LINE_TIME_NS, DEFAULT_PACING_ADVISOR_WINDOW,
+    DEFAULT_PACING_HYSTERESIS_FRAMES, DEFAULT_SOF_CLIFF_MARGIN_US, DEFAULT_SPEEDUP_DEADBAND_US,
+    DEFAULT_VTS_CEILING, DEFAULT_VTS_FLOOR, FramePacingAdvisorConfig, FramePacingAdvisorSnapshot,
+    McuFramePacingAdvisor, PacingAction, PacingAdvisorSample, PacingAdvisorVerdict,
+    PacingDistStats, period_us_to_vts_ceil, vts_to_fps_x10, vts_to_period_us,
+    write_frame_pacing_advisor_json,
+};
 pub use super::mcu_full_fleet_health_rollup::{
     DEFAULT_FULL_FLEET_NODES, DEFAULT_FULL_FLEET_STALE_MS, DFF1_MAGIC, DFF1_VERSION, DFF1_WIRE_LEN,
     Dff1Error, FULL_FLEET_NODE_ID_LEN, FullFleetConfig, FullFleetHealthSummary,

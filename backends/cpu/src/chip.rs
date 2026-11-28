@@ -56,6 +56,7 @@ mod mcu_focus_assist;
 mod mcu_frame_budget;
 mod mcu_frame_budget_governor;
 mod mcu_frame_pacer;
+mod mcu_frame_pacing_advisor;
 mod mcu_full_fleet_health_rollup;
 mod mcu_full_node_health_receipt;
 mod mcu_health_beacon;
