@@ -34,6 +34,7 @@ mod mcu_calib_session;
 mod mcu_camera_fault;
 mod mcu_command_queue;
 mod mcu_config_blob;
+mod mcu_coplanar_consensus;
 mod mcu_core_balance;
 mod mcu_diag_archive;
 mod mcu_diag_ring;
@@ -221,6 +222,13 @@ pub use mcu_config_blob::{
     ConfigAbSelection, ConfigBlobError, ConfigSlot, MCU_CONFIG_BLOB_LEN, MCU_CONFIG_BLOB_MAGIC,
     MCU_CONFIG_BLOB_PAYLOAD_LEN, MCU_CONFIG_BLOB_VERSION, McuCameraDefaults, McuConfigAbStore,
     McuConfigBlob, McuPinholeCalib,
+};
+pub use mcu_coplanar_consensus::{
+    COPLANAR_ALIGN_Q10_UNIT, CoplanarConsensusConfig, CoplanarConsensusCounts,
+    CoplanarConsensusHealth, CoplanarConsensusOutcome, CoplanarConsensusSample,
+    CoplanarConsensusSnapshot, CoplanarDistStats, DEFAULT_COPLANAR_OCTAVES,
+    DEFAULT_COPLANAR_WINDOW, DEFAULT_REQUIRED_INLIERS, McuCoplanarConsensusMonitor,
+    write_coplanar_consensus_json,
 };
 pub use mcu_core_balance::{
     CoreBalanceConfig, CoreBalanceCounts, CoreBalanceDistStats, CoreBalanceHealth,
