@@ -77,6 +77,7 @@ mod mcu_ops_health_receipt;
 mod mcu_ota_rollout;
 mod mcu_ota_update_monitor;
 mod mcu_pacer_thermal;
+mod mcu_peripherals_health_receipt;
 mod mcu_pipeline;
 mod mcu_pipeline_bank;
 mod mcu_pipeline_config;

@@ -371,6 +371,12 @@ pub use super::mcu_pacer_thermal::{
     McuFramePacerConfig, McuThermalConfig, McuThermalGuard, McuThermalPolicy, McuThermalState,
     ThermalTransition, write_pacer_thermal_json,
 };
+pub use super::mcu_peripherals_health_receipt::{
+    DEFAULT_PERIPHERALS_DEGRADED_PENALTY, DEFAULT_PERIPHERALS_FAULTED_PENALTY,
+    McuPeripheralsHealthReceipt, PERIPHERALS_MONITOR_COUNT, PeripheralsHealthConfig,
+    PeripheralsHealthInputs, PeripheralsHealthReceipt, PeripheralsMonitor, PeripheralsMonitorEntry,
+    PeripheralsVerdict, write_peripherals_health_receipt_json,
+};
 pub use super::mcu_pipeline::{
     DEFAULT_MCU_PIPELINE_STAGES, DEFAULT_MCU_PROFILER_WINDOW, FrameExecOutcome, HotReconfigTable,
     McuPipelineConfig, McuPipelinePlan, McuPipelineRunner, McuStageDesc, McuStageKind,
