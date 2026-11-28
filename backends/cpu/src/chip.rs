@@ -20,6 +20,7 @@ mod health;
 mod jitter;
 mod link;
 mod log_linear_hist;
+mod mcu_alert_engine;
 mod mcu_awb_controller;
 mod mcu_boot_health;
 mod mcu_byte_ring;
@@ -114,6 +115,10 @@ pub use health::{DeadlinePacer, HealthMonitor};
 pub use jitter::JitterTracker;
 pub use link::LinkMetrics;
 pub use log_linear_hist::{LogLinearHist, RollingLogLinearHist, SUB_BUCKETS_PER_OCTAVE};
+pub use mcu_alert_engine::{
+    ActiveAlert, AlertCode, AlertPolicyConfig, AlertSeverity, AlertSubsystem, AlertSummary,
+    DEFAULT_MAX_ALERTS, McuDiagnosticAlertEngine, evaluate_diagnostics_bundle, write_alerts_json,
+};
 pub use mcu_awb_controller::{
     AWB_CCT_CEILING_KELVIN, AWB_CCT_FLOOR_KELVIN, AWB_GAIN_Q8_HW_CEILING, AWB_GAIN_Q8_UNIT,
     AWB_PRESET_DAYLIGHT_Q8, AWB_PRESET_FLUORESCENT_Q8, AWB_PRESET_TUNGSTEN_Q8, AwbCommand,
