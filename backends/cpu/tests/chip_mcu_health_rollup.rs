@@ -9,14 +9,14 @@ use daedalus_abi::counting::counted;
 use daedalus_cpu::chip::web_frame::WebFrameError;
 use daedalus_cpu::chip::{
     CalibDriftConfig, CoreStackSample, ExposureTelemetryConfig, FleetPeerRole,
-    FramePacerDisciplineConfig, FramePacingSample, LinkTransportKind, McuCalibrationDriftMonitor,
-    McuExposureTelemetryMonitor, McuFleetPeerTable, McuFramePacerDiscipline,
-    McuMemoryHeadroomMonitor, McuNetworkHealthMonitor, McuPipelineStageProfiler,
-    McuPowerRailMonitor, McuSerialTunnelMonitor, McuSystemHealthRollup, McuVisionSessionLedger,
-    MemoryHeadroomConfig, MemoryHeadroomSample, NetAddrMode, NetHealthConfig, NetPollSample,
-    PeerUpdate, PowerRailConfig, RollupSubsystem, SerialTunnelConfig, SerialTunnelKind,
-    SerialTunnelSample, StageProfilerSummary, SubsystemVerdict, SystemHealthInputs,
-    VisionSessionConfig, write_health_rollup_json,
+    FramePacerDisciplineConfig, FramePacingSample, LatencyGuardConfig, LinkTransportKind,
+    McuCalibrationDriftMonitor, McuExposureTelemetryMonitor, McuFleetPeerTable,
+    McuFramePacerDiscipline, McuMaxLatencyGuard, McuMemoryHeadroomMonitor, McuNetworkHealthMonitor,
+    McuPipelineStageProfiler, McuPowerRailMonitor, McuSerialTunnelMonitor, McuSystemHealthRollup,
+    McuVisionSessionLedger, MemoryHeadroomConfig, MemoryHeadroomSample, NetAddrMode,
+    NetHealthConfig, NetPollSample, PeerUpdate, PowerRailConfig, RollupSubsystem,
+    SerialTunnelConfig, SerialTunnelKind, SerialTunnelSample, StageProfilerSummary,
+    SubsystemVerdict, SystemHealthInputs, VisionSessionConfig, write_health_rollup_json,
 };
 
 #[test]
@@ -137,7 +137,14 @@ fn all_nine_live_monitors_healthy_mixed_and_saturated() {
         McuVisionSessionLedger::new(VisionSessionConfig::new());
     let _ = vision.record_frame(2, 2, false, 8_500, 0x03);
 
-    // All 10 healthy -> Ok, score = 1000, mask = 0x3FF.
+    // 11. Max latency guard (Compliant).
+    let mut lg_cfg = LatencyGuardConfig::new(33_333);
+    lg_cfg.chronic_breach_streak = 2;
+    let mut lat_guard: McuMaxLatencyGuard<4> = McuMaxLatencyGuard::new(lg_cfg);
+    let _ = lat_guard.register_stage("det", 20_000);
+    let _ = lat_guard.record_frame(16_000, &[12_000]);
+
+    // All 11 healthy -> Ok, score = 1000, mask = 0x7FF.
     let p_snap = power.snapshot();
     let f_snap = peers.snapshot();
     let s_snap = StageProfilerSummary::from_profiler(&stages);
@@ -148,6 +155,7 @@ fn all_nine_live_monitors_healthy_mixed_and_saturated() {
     let c_snap = calib.snapshot();
     let st_snap = serial.snapshot(1_000);
     let v_snap = vision.snapshot();
+    let lg_snap = lat_guard.snapshot();
 
     let all_ok = evaluator.evaluate(&SystemHealthInputs {
         power: Some(&p_snap),
@@ -160,12 +168,13 @@ fn all_nine_live_monitors_healthy_mixed_and_saturated() {
         calib_drift: Some(&c_snap),
         serial_tunnel: Some(&st_snap),
         vision: Some(&v_snap),
+        latency_guard: Some(&lg_snap),
     });
     assert_eq!(all_ok.overall, SubsystemVerdict::Ok);
     assert_eq!(all_ok.health_score_permille, 1_000);
-    assert_eq!(all_ok.active_count, 10);
-    assert_eq!(all_ok.ok_count, 10);
-    assert_eq!(all_ok.active_subsystem_mask, 0x3FF);
+    assert_eq!(all_ok.active_count, 11);
+    assert_eq!(all_ok.ok_count, 11);
+    assert_eq!(all_ok.active_subsystem_mask, 0x7FF);
     assert_eq!(all_ok.worst_subsystem, None);
     assert_eq!(all_ok.worst_subsystem_tag, [0; 8]);
 
@@ -194,15 +203,28 @@ fn all_nine_live_monitors_healthy_mixed_and_saturated() {
         calib_drift: Some(&c_bad),
         serial_tunnel: Some(&st_snap),
         vision: Some(&v_snap),
+        latency_guard: Some(&lg_snap),
     });
     assert_eq!(mixed.overall, SubsystemVerdict::Critical);
-    assert_eq!(mixed.ok_count, 7);
+    assert_eq!(mixed.ok_count, 8);
     assert_eq!(mixed.warn_count, 1);
     assert_eq!(mixed.degraded_count, 1);
     assert_eq!(mixed.critical_count, 1);
     assert_eq!(mixed.health_score_permille, 325);
     assert_eq!(mixed.worst_subsystem, Some(RollupSubsystem::FramePacer));
     assert_eq!(mixed.worst_subsystem_tag, *b"pacer\0\0\0");
+
+    // LatencyGuard ChronicBreach -> Critical standalone check.
+    let _ = lat_guard.record_frame(60_000, &[40_000]);
+    let _ = lat_guard.record_frame(70_000, &[45_000]);
+    let lg_crit = lat_guard.snapshot();
+    let lg_only = evaluator.evaluate(&SystemHealthInputs {
+        latency_guard: Some(&lg_crit),
+        ..SystemHealthInputs::default()
+    });
+    assert_eq!(lg_only.overall, SubsystemVerdict::Critical);
+    assert_eq!(lg_only.worst_subsystem, Some(RollupSubsystem::LatencyGuard));
+    assert_eq!(lg_only.worst_subsystem_tag, *b"latency\0");
 
     // Vision Blind -> Critical standalone check.
     let mut blind_vision: McuVisionSessionLedger =

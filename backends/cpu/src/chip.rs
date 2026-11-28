@@ -32,6 +32,7 @@ mod mcu_calib_session;
 mod mcu_camera_fault;
 mod mcu_command_queue;
 mod mcu_config_blob;
+mod mcu_core_balance;
 mod mcu_diag_archive;
 mod mcu_diag_ring;
 mod mcu_exposure_pacer;
@@ -198,6 +199,16 @@ pub use mcu_config_blob::{
     MCU_CONFIG_BLOB_PAYLOAD_LEN, MCU_CONFIG_BLOB_VERSION, McuCameraDefaults, McuConfigAbStore,
     McuConfigBlob, McuPinholeCalib,
 };
+pub use mcu_core_balance::{
+    CoreBalanceConfig, CoreBalanceCounts, CoreBalanceDistStats, CoreBalanceHealth,
+    CoreBalanceOutcome, CoreBalanceSample, CoreBalanceSnapshot, DEFAULT_CORE_BALANCE_OCTAVES,
+    DEFAULT_CORE_BALANCE_WINDOW, DEFAULT_CORE_SATURATED_PERMILLE,
+    DEFAULT_CORE_SATURATED_WINDOW_PERMILLE, DEFAULT_CORE_SKEWED_IMBALANCE_PERMILLE,
+    DEFAULT_CORE_SKEWED_WINDOW_PERMILLE, DEFAULT_CORE_STARVE_BUSY_PERMILLE,
+    DEFAULT_CORE_STARVE_IDLE_PERMILLE, DEFAULT_CORE_STARVED_WINDOW_PERMILLE,
+    McuDualCoreBalanceMonitor, core_imbalance_permille, core_parallel_efficiency_permille,
+    write_core_balance_json,
+};
 pub use mcu_diag_archive::{
     ArchiveIter, ArchiveRecordOutcome, ArchiveState, ArchiveTempStats, ArchiveTriggerConfig,
     ArchiveTriggerReason, DEFAULT_ARCHIVE_ALERT_TRIGGER_MASK, DEFAULT_ARCHIVE_CAP, DFDA_HEADER_LEN,
@@ -271,7 +282,7 @@ pub use mcu_frame_pacer::{
 };
 pub use mcu_health_rollup::{
     DEFAULT_CRITICAL_PENALTY_PERMILLE, DEFAULT_DEGRADED_PENALTY_PERMILLE,
-    DEFAULT_WARN_PENALTY_PERMILLE, HealthRollupConfig, McuSystemHealthRollup,
+    DEFAULT_WARN_PENALTY_PERMILLE, HealthRollupConfig, LatencyGuardSummary, McuSystemHealthRollup,
     ROLLUP_SUBSYSTEM_COUNT, RollupSubsystem, StageProfilerSummary, SubsystemRollupEntry,
     SubsystemVerdict, SystemHealthInputs, SystemHealthRollup, write_health_rollup_json,
 };
