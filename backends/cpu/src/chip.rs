@@ -22,6 +22,7 @@ mod link;
 mod log_linear_hist;
 mod mcu_byte_ring;
 mod mcu_calib_blob;
+mod mcu_calib_health;
 mod mcu_config_blob;
 mod mcu_diag_ring;
 mod mcu_fault_event;
@@ -102,6 +103,12 @@ pub use mcu_calib_blob::{
     MCU_CALIB_BLOB_MAGIC, MCU_CALIB_BLOB_PAYLOAD_LEN, MCU_CALIB_BLOB_VERSION,
     McuCalibrationAbStore, McuCalibrationBlob, McuCameraExtrinsics, QUAT_Q15_NORM_SQ_MAX,
     QUAT_Q15_NORM_SQ_MIN, validate_calibration, write_calibration_json,
+};
+pub use mcu_calib_health::{
+    CalibHealthState, DEFAULT_CALIB_HEALTH_WINDOW, DEFAULT_COMMIT_SAMPLES, DEFAULT_DRIFT_DEBOUNCE,
+    DEFAULT_MAX_DRIFT_PERMILLE, DEFAULT_MAX_REPROJ_MILLI_PX, DEFAULT_MAX_SPREAD_PERMILLE,
+    FX_X10_LOWER_BOUND, FX_X10_UPPER_BOUND, McuCalibHealthConfig, McuCalibHealthMonitor,
+    McuCalibHealthSummary, write_calib_health_json,
 };
 pub use mcu_config_blob::{
     ConfigAbSelection, ConfigBlobError, ConfigSlot, MCU_CONFIG_BLOB_LEN, MCU_CONFIG_BLOB_MAGIC,
