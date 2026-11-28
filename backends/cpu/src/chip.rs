@@ -26,6 +26,7 @@ mod mcu_diag_ring;
 mod mcu_fault_event;
 mod mcu_fault_watchdog;
 mod mcu_frame_budget;
+mod mcu_pacer_thermal;
 mod mcu_pipeline;
 mod mcu_pipeline_bank;
 mod mcu_pipeline_config;
@@ -121,6 +122,11 @@ pub use mcu_frame_budget::{
     DEADLINE_30FPS_US, DEADLINE_60FPS_US, DEFAULT_COMMIT_RESERVE_US, FrameBudgetOutcome,
     McuFrameBudgetConfig, McuFrameBudgetGuard, SHED_BIT_CUBES, SHED_BIT_HUD, SHED_BIT_PREVIEW,
     SHED_BIT_STAGE, write_frame_budget_json_no_std,
+};
+pub use mcu_pacer_thermal::{
+    DEFAULT_JITTER_TOLERANCE_US, DEFAULT_PACER_WINDOW, FramePacerSample, McuFramePacer,
+    McuFramePacerConfig, McuThermalConfig, McuThermalGuard, McuThermalPolicy, McuThermalState,
+    ThermalTransition, write_pacer_thermal_json,
 };
 pub use mcu_pipeline::{
     DEFAULT_MCU_PIPELINE_STAGES, DEFAULT_MCU_PROFILER_WINDOW, FrameExecOutcome, HotReconfigTable,

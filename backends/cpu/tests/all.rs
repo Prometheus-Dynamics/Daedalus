@@ -100,6 +100,9 @@ mod chip_mcu_fault_watchdog;
 #[path = "chip_mcu_frame_budget.rs"]
 mod chip_mcu_frame_budget;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_pacer_thermal.rs"]
+mod chip_mcu_pacer_thermal;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_pipeline.rs"]
 mod chip_mcu_pipeline;
 #[cfg(feature = "chip")]
