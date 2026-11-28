@@ -48,6 +48,7 @@ mod mcu_exposure_pacer;
 mod mcu_exposure_telemetry;
 mod mcu_fault_event;
 mod mcu_fault_watchdog;
+mod mcu_flash_xip_bench_monitor;
 mod mcu_fleet_beacons;
 mod mcu_fleet_clock;
 mod mcu_fleet_executive_rollup;

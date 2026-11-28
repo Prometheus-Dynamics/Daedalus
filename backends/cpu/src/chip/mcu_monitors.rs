@@ -187,6 +187,13 @@ pub use super::mcu_fault_watchdog::{
     DEFAULT_RECOVERY_HEALTHY_FRAMES, MAX_WATCHDOG_BACKOFF_US, McuFaultWatchdog,
     McuFaultWatchdogConfig, McuWatchdogAction, McuWatchdogOutcome,
 };
+pub use super::mcu_flash_xip_bench_monitor::{
+    DEFAULT_EXPECTED_FLASH_MHZ, DEFAULT_FLASH_XIP_WINDOW, DEFAULT_MAX_ICACHE_MISS_PERMILLE,
+    DEFAULT_MAX_XIP_STALL_US, DEFAULT_REQUIRED_EXT_RAM_KB_S, DEFAULT_REQUIRED_XIP_KB_S,
+    FlashBusMode, FlashXipBenchConfig, FlashXipBenchSample, FlashXipBenchSnapshot,
+    FlashXipDistStats, FlashXipVerdict, McuFlashXipBenchMonitor, theoretical_xip_peak_kb_s,
+    write_flash_xip_bench_json,
+};
 pub use super::mcu_fleet_beacons::{
     BeaconDecodeError, BeaconIngestEvent, BeaconIngestKind, DEFAULT_BEACON_STALE_TIMEOUT_MS,
     DEFAULT_FLEET_BEACON_NODES, FleetBeaconNodeEntry, FleetBeaconsSnapshot, FleetTempDistStats,
