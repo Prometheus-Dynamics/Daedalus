@@ -417,6 +417,12 @@ pub use super::mcu_relay_link_monitor::{
     RelaySinkTxSample, RelayVerdict, sanitize_relay_sink_tag, throughput_kbps_u32,
     write_relay_link_health_json,
 };
+pub use super::mcu_reliability_receipt::{
+    DEFAULT_RELIABILITY_DEGRADED_PENALTY, DEFAULT_RELIABILITY_FAULTED_PENALTY,
+    McuReliabilityReceipt, RELIABILITY_MONITOR_COUNT, ReliabilityConfig, ReliabilityInputs,
+    ReliabilityMonitor, ReliabilityMonitorEntry, ReliabilityReceipt, ReliabilityVerdict,
+    write_reliability_receipt_json,
+};
 pub use super::mcu_runtime_audit_receipt::{
     DEFAULT_RUNTIME_DEGRADED_PENALTY, DEFAULT_RUNTIME_FAULTED_PENALTY, McuRuntimeAuditReceipt,
     RUNTIME_AUDIT_MONITOR_COUNT, RuntimeAuditConfig, RuntimeAuditInputs, RuntimeAuditMonitor,

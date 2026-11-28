@@ -271,6 +271,9 @@ mod chip_mcu_quad_stability;
 #[path = "chip_mcu_relay_link_monitor.rs"]
 mod chip_mcu_relay_link_monitor;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_reliability_receipt.rs"]
+mod chip_mcu_reliability_receipt;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_runtime_audit_receipt.rs"]
 mod chip_mcu_runtime_audit_receipt;
 #[cfg(feature = "chip")]
