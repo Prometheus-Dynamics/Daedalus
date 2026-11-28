@@ -72,6 +72,7 @@ mod mcu_pose_stability;
 mod mcu_power_rails;
 mod mcu_quad_stability;
 mod mcu_relay_link_monitor;
+mod mcu_runtime_audit_receipt;
 mod mcu_runtime_supervisor;
 mod mcu_sensor_clock_monitor;
 mod mcu_sensor_mode_gov;
@@ -476,6 +477,12 @@ pub use mcu_relay_link_monitor::{
     RelayLinkConfig, RelayLinkError, RelayLinkHealthSnapshot, RelaySinkCounts, RelaySinkSnapshot,
     RelaySinkTxSample, RelayVerdict, sanitize_relay_sink_tag, throughput_kbps_u32,
     write_relay_link_health_json,
+};
+pub use mcu_runtime_audit_receipt::{
+    DEFAULT_RUNTIME_DEGRADED_PENALTY, DEFAULT_RUNTIME_FAULTED_PENALTY, McuRuntimeAuditReceipt,
+    RUNTIME_AUDIT_MONITOR_COUNT, RuntimeAuditConfig, RuntimeAuditInputs, RuntimeAuditMonitor,
+    RuntimeAuditMonitorEntry, RuntimeAuditReceipt, RuntimeAuditVerdict,
+    write_runtime_audit_receipt_json,
 };
 pub use mcu_runtime_supervisor::{
     DEFAULT_SUPERVISOR_RING, McuFramePlan, McuRuntimeSupervisor, McuSupervisorConfig,
