@@ -60,6 +60,7 @@ mod mcu_link_health;
 mod mcu_media_pipeline_receipt;
 mod mcu_memory_bus;
 mod mcu_memory_headroom;
+mod mcu_memory_pool_profiler;
 mod mcu_multicam_sync;
 mod mcu_net_health;
 mod mcu_nvram_ring;
@@ -408,6 +409,15 @@ pub use mcu_memory_headroom::{
     DEFAULT_STACK_TIGHT_PERMILLE, HeapRegionSnapshot, MAX_MEMORY_CORES, McuMemoryHeadroomMonitor,
     MemoryHeadroomConfig, MemoryHeadroomOutcome, MemoryHeadroomSample, MemoryHeadroomSnapshot,
     MemoryHealth, MemoryUsageStats, heap_frag_permille, write_memory_headroom_json,
+};
+pub use mcu_memory_pool_profiler::{
+    DEFAULT_MEMORY_POOL_OCTAVES, DEFAULT_MEMORY_POOL_WINDOW, DEFAULT_MEMORY_POOLS,
+    DEFAULT_POOL_EXHAUSTED_FAILURES, DEFAULT_POOL_EXHAUSTED_UTIL_PERMILLE,
+    DEFAULT_POOL_FRAG_PERMILLE, DEFAULT_POOL_HIGH_UTIL_PERMILLE, MEMORY_POOL_NONE,
+    MEMORY_POOL_TAG_LEN, McuMemoryPoolProfiler, MemoryPoolConfig, MemoryPoolDistStats,
+    MemoryPoolError, MemoryPoolProfilerSnapshot, MemoryPoolSample, MemoryPoolSnapshot,
+    PoolHealthVerdict, pool_frag_permille, sanitize_memory_pool_tag,
+    write_memory_pool_profiler_json,
 };
 pub use mcu_multicam_sync::{
     CamSyncSlotSnapshot, DEFAULT_MULTICAM_MAX_CAMS, DEFAULT_MULTICAM_SYNC_WINDOW,
