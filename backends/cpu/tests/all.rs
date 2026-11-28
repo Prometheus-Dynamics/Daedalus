@@ -283,6 +283,9 @@ mod chip_mcu_runtime_supervisor;
 #[path = "chip_mcu_sensor_clock_monitor.rs"]
 mod chip_mcu_sensor_clock_monitor;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_sensor_imu_monitor.rs"]
+mod chip_mcu_sensor_imu_monitor;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_sensor_mode_gov.rs"]
 mod chip_mcu_sensor_mode_gov;
 #[cfg(feature = "chip")]

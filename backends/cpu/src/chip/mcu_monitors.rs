@@ -442,6 +442,15 @@ pub use super::mcu_sensor_clock_monitor::{
     SensorClockConfig, SensorClockCounts, SensorClockOutcome, SensorClockSnapshot,
     fps_x10_from_period_us, period_drift_ppm_i32, write_sensor_clock_health_json,
 };
+pub use super::mcu_sensor_imu_monitor::{
+    DEFAULT_IMU_FAULT_ACCEL_JITTER_P99_MG, DEFAULT_IMU_FAULT_FIFO_OVERFLOWS,
+    DEFAULT_IMU_FAULT_GYRO_P99_MDPS, DEFAULT_IMU_FAULT_READ_ERRORS, DEFAULT_IMU_GRAVITY_MG,
+    DEFAULT_IMU_OCTAVES, DEFAULT_IMU_TARGET_RATE_HZ, DEFAULT_IMU_VIB_ACCEL_JITTER_P99_MG,
+    DEFAULT_IMU_VIB_BLUR_RISK_PERMILLE, DEFAULT_IMU_VIB_GYRO_P99_MDPS, DEFAULT_IMU_WINDOW,
+    ImuDistStats, ImuHealthVerdict, ImuMotionSample, McuSensorImuMonitor, SensorImuConfig,
+    SensorImuSnapshot, imu_accel_jitter_from_xyz_mg, imu_peak_axis_u32,
+    write_sensor_imu_health_json,
+};
 pub use super::mcu_sensor_mode_gov::{
     DEFAULT_DOWNSHIFT_BREACHES, DEFAULT_SENSOR_MODE_CAP, DEFAULT_THERMAL_RECOVER_C_X10,
     DEFAULT_THERMAL_STEPDOWN_C_X10, DEFAULT_UPSHIFT_CLEAN_WINDOWS,

@@ -89,6 +89,7 @@ mod mcu_reliability_receipt;
 mod mcu_runtime_audit_receipt;
 mod mcu_runtime_supervisor;
 mod mcu_sensor_clock_monitor;
+mod mcu_sensor_imu_monitor;
 mod mcu_sensor_mode_gov;
 mod mcu_serial_tunnel;
 mod mcu_stage_breakdown;
