@@ -80,6 +80,7 @@ mod mcu_pipeline_config;
 mod mcu_platform_health_receipt;
 mod mcu_pose_stability;
 mod mcu_power_rails;
+mod mcu_power_thermal_governor;
 mod mcu_quad_stability;
 mod mcu_relay_link_monitor;
 mod mcu_runtime_audit_receipt;

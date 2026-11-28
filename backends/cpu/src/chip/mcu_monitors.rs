@@ -380,6 +380,16 @@ pub use super::mcu_power_rails::{
     McuPowerRailMonitor, PowerRailConfig, PowerRailError, PowerRailSnapshot, PowerRailsSnapshot,
     RailHealthState, RailReadingOutcome, compute_power_mw, write_power_rails_json,
 };
+pub use super::mcu_power_thermal_governor::{
+    DEFAULT_POWER_THERMAL_OCTAVES, DEFAULT_POWER_THERMAL_WINDOW, DEFAULT_PTG_EMERGENCY_POWER_MW,
+    DEFAULT_PTG_EMERGENCY_TEMP_C_X10, DEFAULT_PTG_HEAVY_POWER_MW, DEFAULT_PTG_HEAVY_TEMP_C_X10,
+    DEFAULT_PTG_MILD_POWER_MW, DEFAULT_PTG_MILD_TEMP_C_X10, DEFAULT_PTG_POWER_HYST_MW,
+    DEFAULT_PTG_RAIL_BROWNOUT_MV, DEFAULT_PTG_RAIL_HYST_MV, DEFAULT_PTG_RAIL_WARN_MV,
+    DEFAULT_PTG_TEMP_HYST_C_X10, DEFAULT_PTG_THERMAL_LIMIT_C_X10, McuPowerThermalGovernor,
+    PowerThermalConfig, PowerThermalDistStats, PowerThermalSample, PowerThermalSnapshot,
+    PowerThermalVerdict, THROTTLE_EMERGENCY, THROTTLE_HEAVY, THROTTLE_MILD, THROTTLE_NONE,
+    throttle_level_as_str, write_power_thermal_governor_json,
+};
 pub use super::mcu_quad_stability::{
     DEFAULT_MAX_DIAG_SKEW_PERMILLE, DEFAULT_MAX_JUMP_Q4, DEFAULT_MAX_OPP_SKEW_PERMILLE,
     DEFAULT_MAX_SIDE_DELTA_PERMILLE, DEFAULT_QUAD_MAX_TAGS, DEFAULT_QUAD_WINDOW,
