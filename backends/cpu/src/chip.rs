@@ -20,6 +20,7 @@ mod health;
 mod jitter;
 mod link;
 mod log_linear_hist;
+mod mcu_byte_ring;
 mod mcu_calib_blob;
 mod mcu_config_blob;
 mod mcu_diag_ring;
@@ -94,6 +95,7 @@ pub use health::{DeadlinePacer, HealthMonitor};
 pub use jitter::JitterTracker;
 pub use link::LinkMetrics;
 pub use log_linear_hist::{LogLinearHist, RollingLogLinearHist, SUB_BUCKETS_PER_OCTAVE};
+pub use mcu_byte_ring::{McuAtomicByteRing, McuRingStats, write_ring_stats_json};
 pub use mcu_calib_blob::{
     CalibrationAbSelection, CalibrationBlobError, CalibrationSource, MCU_CALIB_BLOB_LEN,
     MCU_CALIB_BLOB_MAGIC, MCU_CALIB_BLOB_PAYLOAD_LEN, MCU_CALIB_BLOB_VERSION,
