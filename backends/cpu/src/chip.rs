@@ -27,6 +27,7 @@ mod mcu_boot_health;
 mod mcu_boot_loop_guard;
 mod mcu_boot_selftest;
 mod mcu_byte_ring;
+mod mcu_cache_perf_monitor;
 mod mcu_calib_blob;
 mod mcu_calib_drift;
 mod mcu_calib_health;
@@ -191,6 +192,13 @@ pub use mcu_boot_selftest::{
     sanitize_selftest_tag_bytes, write_boot_selftest_json,
 };
 pub use mcu_byte_ring::{McuAtomicByteRing, McuRingStats, write_ring_stats_json};
+pub use mcu_cache_perf_monitor::{
+    CacheDistStats, CachePerfConfig, CachePerfCounts, CachePerfOutcome, CachePerfSample,
+    CachePerfSnapshot, CachePerfVerdict, DEFAULT_CACHE_PERF_OCTAVES, DEFAULT_CACHE_PERF_WINDOW,
+    DEFAULT_CACHE_SAT_L1D_PERMILLE, DEFAULT_CACHE_SAT_L1I_PERMILLE, DEFAULT_CACHE_SAT_STALL_P99_US,
+    DEFAULT_CACHE_THRASH_L1D_PERMILLE, DEFAULT_CACHE_THRASH_L1I_PERMILLE,
+    DEFAULT_CACHE_THRASH_STALL_P99_US, McuCachePerfMonitor, write_cache_perf_health_json,
+};
 pub use mcu_calib_blob::{
     CalibrationAbSelection, CalibrationBlobError, CalibrationSource, MCU_CALIB_BLOB_LEN,
     MCU_CALIB_BLOB_MAGIC, MCU_CALIB_BLOB_PAYLOAD_LEN, MCU_CALIB_BLOB_VERSION,

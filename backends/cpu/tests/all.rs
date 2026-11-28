@@ -106,6 +106,9 @@ mod chip_mcu_boot_selftest;
 #[path = "chip_mcu_byte_ring.rs"]
 mod chip_mcu_byte_ring;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_cache_perf_monitor.rs"]
+mod chip_mcu_cache_perf_monitor;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_calib_blob.rs"]
 mod chip_mcu_calib_blob;
 #[cfg(feature = "chip")]
