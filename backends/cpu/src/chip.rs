@@ -32,6 +32,7 @@ mod mcu_calib_blob;
 mod mcu_calib_drift;
 mod mcu_calib_health;
 mod mcu_calib_session;
+mod mcu_calibration_integrity_monitor;
 mod mcu_camera_fault;
 mod mcu_camera_frame_integrity;
 mod mcu_command_queue;
@@ -229,6 +230,18 @@ pub use mcu_calib_session::{
     CALIB_TILT_YAW_NEG, CALIB_TILT_YAW_POS, CalibCaptureDecision, CalibObservation,
     CalibRejectReason, CalibSessionConfig, CalibSessionSnapshot, McuSensorCalibSession,
     write_calib_session_json,
+};
+pub use mcu_calibration_integrity_monitor::{
+    CALIB_INTEGRITY_COVERAGE_MASK, CALIB_INTEGRITY_GRID_CELLS, CALIB_INTEGRITY_GRID_COLS,
+    CALIB_INTEGRITY_GRID_ROWS, CalibIntegrityConfig, CalibIntegrityDistStats, CalibIntegritySample,
+    CalibIntegritySnapshot, CalibIntegrityVerdict, DEFAULT_CALIB_BASELINE_FX_X100,
+    DEFAULT_CALIB_BASELINE_FY_X100, DEFAULT_CALIB_COVERAGE_PERMILLE,
+    DEFAULT_CALIB_INTEGRITY_OCTAVES, DEFAULT_CALIB_INTEGRITY_WINDOW, DEFAULT_CALIB_SAMPLES_TARGET,
+    DEFAULT_CONVERGING_FOCAL_PERMILLE, DEFAULT_CONVERGING_OUTLIER_PERMILLE,
+    DEFAULT_CONVERGING_REPROJ_P99_X100, DEFAULT_DRIFT_ALERT_FOCAL_PERMILLE,
+    DEFAULT_DRIFT_ALERT_OUTLIER_PERMILLE, DEFAULT_DRIFT_ALERT_REPROJ_P99_X100,
+    DEFAULT_OUTLIER_EVAL_FLOOR, McuCalibrationIntegrityMonitor, calib_grid_cell_bit,
+    write_calibration_integrity_json,
 };
 pub use mcu_camera_fault::{
     CAM_FAULT_BLANK_ZERO, CAM_FAULT_BUS_UNDERRUN, CAM_FAULT_CSI_TIMEOUT, CAM_FAULT_FIFO_OVERFLOW,
