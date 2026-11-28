@@ -98,6 +98,7 @@ mod mcu_sensor_imu_monitor;
 mod mcu_sensor_mode_gov;
 mod mcu_serial_tunnel;
 mod mcu_stage_breakdown;
+mod mcu_stage_budget_profiler;
 mod mcu_stage_profiler;
 mod mcu_stage_snapshot;
 mod mcu_storage_flash_monitor;

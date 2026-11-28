@@ -508,6 +508,15 @@ pub use super::mcu_stage_breakdown::{
     DEFAULT_BREAKDOWN_STAGES, DEFAULT_BREAKDOWN_WINDOW, DEFAULT_DETECTOR_STAGE_NAMES,
     McuStageTimingBreakdown, PeakFrameBreakdown, write_breakdown_json, write_breakdown_line,
 };
+pub use super::mcu_stage_budget_profiler::{
+    DEFAULT_STAGE_BUDGET_STAGES, DEFAULT_STAGE_BUDGET_WINDOW,
+    DEFAULT_STAGE_CRITICAL_OVERRUN_PERMILLE, DEFAULT_STAGE_CRITICAL_SPIKES,
+    DEFAULT_STAGE_FRAME_BUDGET_US, McuStageBudgetProfiler, STAGE_BUDGET_NO_STAGE,
+    STAGE_BUDGET_TAG_LEN, StageBudgetDistStats, StageBudgetError, StageBudgetFrameOutcome,
+    StageBudgetProfilerConfig, StageBudgetProfilerSnapshot, StageBudgetSlotSnapshot,
+    StageBudgetVerdict, sanitize_stage_budget_tag, stage_util_permille_u32,
+    write_stage_budget_profiler_json,
+};
 pub use super::mcu_stage_profiler::{
     DEFAULT_SPIKE_THRESHOLD_US, DEFAULT_STAGE_PROFILER_OCTAVES, DEFAULT_STAGE_PROFILER_STAGES,
     DEFAULT_STAGE_PROFILER_WINDOW, FrameProfileOutcome, McuPipelineStageProfiler, STAGE_IDX_NONE,

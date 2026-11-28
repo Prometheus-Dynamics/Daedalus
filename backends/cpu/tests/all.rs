@@ -310,6 +310,9 @@ mod chip_mcu_serial_tunnel;
 #[path = "chip_mcu_stage_breakdown.rs"]
 mod chip_mcu_stage_breakdown;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_stage_budget_profiler.rs"]
+mod chip_mcu_stage_budget_profiler;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_stage_profiler.rs"]
 mod chip_mcu_stage_profiler;
 #[cfg(feature = "chip")]
