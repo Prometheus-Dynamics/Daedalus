@@ -28,6 +28,7 @@ mod mcu_pipeline;
 mod mcu_pipeline_bank;
 mod mcu_pipeline_config;
 mod mcu_stage_snapshot;
+mod mcu_telemetry_mux;
 mod memory;
 mod metrics;
 mod multi_tag_pose;
@@ -122,6 +123,11 @@ pub use mcu_pipeline_bank::{
 pub use mcu_stage_snapshot::{
     MAX_SNAPSHOT_STAGES, McuStageSnapshot, McuStageSnapshotEntry,
     write_pipeline_templates_json_no_std,
+};
+pub use mcu_telemetry_mux::{
+    DEFAULT_FAULT_REPEAT_INITIAL_US, DEFAULT_SNAPSHOT_INTERVAL_US, FaultEmitReason,
+    MAX_FAULT_REPEAT_BACKOFF_US, MAX_MUX_WIRE_LEN, McuTelemetryMux, McuTelemetryMuxConfig,
+    SnapshotEmitReason, TelemetryMuxTick, write_full_status_json_no_std,
 };
 pub use memory::MemoryBreakdown;
 pub use metrics::{
