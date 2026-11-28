@@ -20,6 +20,7 @@ mod health;
 mod jitter;
 mod link;
 mod log_linear_hist;
+mod mcu_calib_blob;
 mod mcu_config_blob;
 mod mcu_diag_ring;
 mod mcu_fault_event;
@@ -91,6 +92,12 @@ pub use health::{DeadlinePacer, HealthMonitor};
 pub use jitter::JitterTracker;
 pub use link::LinkMetrics;
 pub use log_linear_hist::{LogLinearHist, RollingLogLinearHist, SUB_BUCKETS_PER_OCTAVE};
+pub use mcu_calib_blob::{
+    CalibrationAbSelection, CalibrationBlobError, CalibrationSource, MCU_CALIB_BLOB_LEN,
+    MCU_CALIB_BLOB_MAGIC, MCU_CALIB_BLOB_PAYLOAD_LEN, MCU_CALIB_BLOB_VERSION,
+    McuCalibrationAbStore, McuCalibrationBlob, McuCameraExtrinsics, QUAT_Q15_NORM_SQ_MAX,
+    QUAT_Q15_NORM_SQ_MIN, validate_calibration, write_calibration_json,
+};
 pub use mcu_config_blob::{
     ConfigAbSelection, ConfigBlobError, ConfigSlot, MCU_CONFIG_BLOB_LEN, MCU_CONFIG_BLOB_MAGIC,
     MCU_CONFIG_BLOB_PAYLOAD_LEN, MCU_CONFIG_BLOB_VERSION, McuCameraDefaults, McuConfigAbStore,
