@@ -20,6 +20,7 @@ mod health;
 mod jitter;
 mod link;
 mod log_linear_hist;
+mod mcu_awb_controller;
 mod mcu_boot_health;
 mod mcu_byte_ring;
 mod mcu_calib_blob;
@@ -103,6 +104,11 @@ pub use health::{DeadlinePacer, HealthMonitor};
 pub use jitter::JitterTracker;
 pub use link::LinkMetrics;
 pub use log_linear_hist::{LogLinearHist, RollingLogLinearHist, SUB_BUCKETS_PER_OCTAVE};
+pub use mcu_awb_controller::{
+    AWB_CCT_CEILING_KELVIN, AWB_CCT_FLOOR_KELVIN, AWB_GAIN_Q8_HW_CEILING, AWB_GAIN_Q8_UNIT,
+    AWB_PRESET_DAYLIGHT_Q8, AWB_PRESET_FLUORESCENT_Q8, AWB_PRESET_TUNGSTEN_Q8, AwbCommand,
+    AwbConfig, AwbMode, McuAwbGainController, estimate_cct_kelvin, write_awb_json,
+};
 pub use mcu_boot_health::{
     BootDecision, BootHealthAbSelection, BootHealthBlobError, BootResetReason, BootSlotState,
     DEFAULT_MAX_BOOT_ATTEMPTS, DEFAULT_STABLE_FRAMES_REQUIRED, MCU_BOOT_HEALTH_LEN,
