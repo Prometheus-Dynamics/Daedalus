@@ -30,6 +30,7 @@ mod mcu_calib_session;
 mod mcu_camera_fault;
 mod mcu_command_queue;
 mod mcu_config_blob;
+mod mcu_diag_archive;
 mod mcu_diag_ring;
 mod mcu_exposure_pacer;
 mod mcu_fault_event;
@@ -169,6 +170,12 @@ pub use mcu_config_blob::{
     ConfigAbSelection, ConfigBlobError, ConfigSlot, MCU_CONFIG_BLOB_LEN, MCU_CONFIG_BLOB_MAGIC,
     MCU_CONFIG_BLOB_PAYLOAD_LEN, MCU_CONFIG_BLOB_VERSION, McuCameraDefaults, McuConfigAbStore,
     McuConfigBlob, McuPinholeCalib,
+};
+pub use mcu_diag_archive::{
+    ArchiveIter, ArchiveRecordOutcome, ArchiveState, ArchiveTempStats, ArchiveTriggerConfig,
+    ArchiveTriggerReason, DEFAULT_ARCHIVE_ALERT_TRIGGER_MASK, DEFAULT_ARCHIVE_CAP, DFDA_HEADER_LEN,
+    DFDA_MAGIC, DFDA_VERSION, DfdaError, DfdaSummary, FLIGHT_RECORD_LEN, FlightFrameRecord,
+    McuFieldDiagnosticArchive, decode_dfda_v1, write_dfda_summary_json,
 };
 pub use mcu_diag_ring::{
     DEFAULT_DIAG_FAULTS_CAP, DEFAULT_DIAG_SNAPSHOTS_CAP, DiagFaultRecord, DiagFreezePolicy,
