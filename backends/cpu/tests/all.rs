@@ -217,6 +217,9 @@ mod chip_mcu_multicam_sync;
 #[path = "chip_mcu_net_health.rs"]
 mod chip_mcu_net_health;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_node_executive_receipt.rs"]
+mod chip_mcu_node_executive_receipt;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_nvram_ring.rs"]
 mod chip_mcu_nvram_ring;
 #[cfg(feature = "chip")]

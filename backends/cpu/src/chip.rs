@@ -65,6 +65,7 @@ mod mcu_memory_headroom;
 mod mcu_memory_pool_profiler;
 mod mcu_multicam_sync;
 mod mcu_net_health;
+mod mcu_node_executive_receipt;
 mod mcu_nvram_ring;
 mod mcu_ota_rollout;
 mod mcu_pacer_thermal;
@@ -452,6 +453,12 @@ pub use mcu_net_health::{
     DEFAULT_NET_HEALTH_OCTAVES, DEFAULT_NET_HEALTH_WINDOW, DEFAULT_NET_TCP_SOCKET_CAP,
     McuNetworkHealthMonitor, NetAddrMode, NetHealthConfig, NetHealthSnapshot, NetLatencyStats,
     NetLinkHealth, NetPollOutcome, NetPollSample, NetTrafficSnapshot, write_net_health_json,
+};
+pub use mcu_node_executive_receipt::{
+    DEFAULT_EXECUTIVE_BLOCKED_PENALTY, DEFAULT_EXECUTIVE_DEGRADED_PENALTY, ExecutiveDomain,
+    ExecutiveDomainEntry, ExecutiveVerdict, McuNodeExecutiveReceipt, NODE_EXECUTIVE_DOMAIN_COUNT,
+    NodeExecutiveConfig, NodeExecutiveInputs, NodeExecutiveReceipt,
+    write_node_executive_receipt_json,
 };
 pub use mcu_nvram_ring::{
     DEFAULT_NVRAM_RING_SLOTS, McuNvramRingLog, NVRAM_EVENT_KIND_COUNT, NVRAM_RECORD_LEN,
