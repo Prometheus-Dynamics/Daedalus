@@ -157,6 +157,9 @@ mod chip_mcu_frame_pacer;
 #[path = "chip_mcu_health_rollup.rs"]
 mod chip_mcu_health_rollup;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_latency_guard.rs"]
+mod chip_mcu_latency_guard;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_link_health.rs"]
 mod chip_mcu_link_health;
 #[cfg(feature = "chip")]

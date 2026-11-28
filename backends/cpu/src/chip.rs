@@ -45,6 +45,7 @@ mod mcu_frame_budget;
 mod mcu_frame_budget_governor;
 mod mcu_frame_pacer;
 mod mcu_health_rollup;
+mod mcu_latency_guard;
 mod mcu_link_health;
 mod mcu_memory_bus;
 mod mcu_memory_headroom;
@@ -273,6 +274,13 @@ pub use mcu_health_rollup::{
     DEFAULT_WARN_PENALTY_PERMILLE, HealthRollupConfig, McuSystemHealthRollup,
     ROLLUP_SUBSYSTEM_COUNT, RollupSubsystem, StageProfilerSummary, SubsystemRollupEntry,
     SubsystemVerdict, SystemHealthInputs, SystemHealthRollup, write_health_rollup_json,
+};
+pub use mcu_latency_guard::{
+    DEFAULT_CHRONIC_BREACH_COUNT, DEFAULT_CHRONIC_BREACH_STREAK, DEFAULT_HYSTERESIS_CLEAN_FRAMES,
+    DEFAULT_LATENCY_GUARD_STAGES, DEFAULT_LATENCY_GUARD_WINDOW, DEFAULT_MARGIN_TIGHT_PERMILLE,
+    LATENCY_GUARD_TAG_LEN, LatencyGuardConfig, LatencyGuardError, LatencyGuardOutcome,
+    LatencyGuardSnapshot, LatencySlaVerdict, McuMaxLatencyGuard, SlaAction,
+    StageLatencyGuardSnapshot, sanitize_guard_stage_tag, write_latency_guard_json,
 };
 pub use mcu_link_health::{
     DEFAULT_DEGRADED_LOSS_PERMILLE, DEFAULT_DEGRADED_RTT_US, DEFAULT_LINK_COUNT,
