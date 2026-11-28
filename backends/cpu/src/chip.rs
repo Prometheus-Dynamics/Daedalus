@@ -36,6 +36,7 @@ mod mcu_exposure_pacer;
 mod mcu_fault_event;
 mod mcu_fault_watchdog;
 mod mcu_fleet_clock;
+mod mcu_fleet_peers;
 mod mcu_focus_assist;
 mod mcu_frame_budget;
 mod mcu_frame_budget_governor;
@@ -202,6 +203,11 @@ pub use mcu_fleet_clock::{
     DEFAULT_LOCK_SAMPLES_REQUIRED, DEFAULT_MAX_DRIFT_PPM_Q8, DEFAULT_MAX_RTT_US,
     DEFAULT_MAX_SLEW_STEP_US, DEFAULT_RTT_SPIKE_MARGIN_US, DEFAULT_RTT_SPIKE_RATIO_X100,
     DEFAULT_STEP_THRESHOLD_US, FleetClockConfig, McuFleetClockDiscipline, write_clock_json,
+};
+pub use mcu_fleet_peers::{
+    DEFAULT_MAX_FLEET_PEERS, DEFAULT_STALE_TIMEOUT_MS, FleetPeerIter, FleetPeerRole,
+    FleetPeersSnapshot, FleetTempStats, McuFleetPeerTable, PeerEntry, PeerUpdate,
+    PeerUpsertOutcome, write_fleet_peers_json,
 };
 pub use mcu_focus_assist::{
     DEFAULT_FLAT_MAX_GRAD_FLOOR, DEFAULT_FLAT_SHARPNESS_FLOOR_X100, DEFAULT_FOCUS_WINDOW,
