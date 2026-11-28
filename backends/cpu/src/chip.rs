@@ -72,6 +72,7 @@ mod mcu_network_stack_monitor;
 mod mcu_network_time_sync_monitor;
 mod mcu_node_executive_receipt;
 mod mcu_nvram_ring;
+mod mcu_ops_health_receipt;
 mod mcu_ota_rollout;
 mod mcu_pacer_thermal;
 mod mcu_pipeline;

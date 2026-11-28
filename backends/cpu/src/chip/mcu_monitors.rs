@@ -341,6 +341,11 @@ pub use super::mcu_nvram_ring::{
     NVRAM_RECORD_MAGIC, NVRAM_RECORD_VERSION, NvramEventKind, NvramEventRecord, NvramRecordError,
     NvramRingIter, NvramRingSnapshot, write_nvram_ring_json, write_nvram_ring_recent_json,
 };
+pub use super::mcu_ops_health_receipt::{
+    DEFAULT_OPS_CRITICAL_PENALTY, DEFAULT_OPS_DEGRADED_PENALTY, McuOpsHealthReceipt,
+    OPS_HEALTH_MONITOR_COUNT, OpsHealthConfig, OpsHealthInputs, OpsHealthMonitor, OpsHealthReceipt,
+    OpsHealthVerdict, OpsMonitorEntry, write_ops_health_receipt_json,
+};
 pub use super::mcu_ota_rollout::{
     DEFAULT_MAX_TRIAL_BOOTS, DEFAULT_MAX_UNHEALTHY_TICKS, DEFAULT_REQUIRED_HEALTHY_TICKS,
     DEFAULT_REQUIRED_UPTIME_MS, DEFAULT_TRIAL_DEADLINE_MS, McuOtaRolloutGuard, OtaAction,
