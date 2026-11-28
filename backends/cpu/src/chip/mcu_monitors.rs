@@ -351,6 +351,13 @@ pub use super::mcu_memory_pool_profiler::{
     PoolHealthVerdict, pool_frag_permille, sanitize_memory_pool_tag,
     write_memory_pool_profiler_json,
 };
+pub use super::mcu_mipi_csi_phy_monitor::{
+    DEFAULT_CSI_EXPECTED_LANE_MBPS, DEFAULT_CSI_LANE_COUNT, DEFAULT_CSI_MAX_CRC_ERRORS,
+    DEFAULT_CSI_MAX_ECC_PER_WINDOW, DEFAULT_CSI_MAX_FIFO_UNDERRUNS,
+    DEFAULT_CSI_MAX_VSYNC_JITTER_US, DEFAULT_CSI_NOMINAL_VSYNC_US, DEFAULT_MIPI_CSI_WINDOW,
+    McuMipiCsiPhyMonitor, MipiCsiDistStats, MipiCsiPhyConfig, MipiCsiPhySample, MipiCsiPhySnapshot,
+    MipiCsiPhyVerdict, write_mipi_csi_phy_json,
+};
 pub use super::mcu_multicam_sync::{
     CamSyncSlotSnapshot, DEFAULT_MULTICAM_MAX_CAMS, DEFAULT_MULTICAM_SYNC_WINDOW,
     DEFAULT_STALE_CAPTURE_US, DEFAULT_SYNC_TOLERANCE_US, MULTICAM_TAG_LEN, MULTICAM_TS_MISSING,

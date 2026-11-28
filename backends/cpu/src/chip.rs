@@ -72,6 +72,7 @@ mod mcu_media_pipeline_receipt;
 mod mcu_memory_bus;
 mod mcu_memory_headroom;
 mod mcu_memory_pool_profiler;
+mod mcu_mipi_csi_phy_monitor;
 mod mcu_monitors;
 mod mcu_multicam_sync;
 mod mcu_net_health;

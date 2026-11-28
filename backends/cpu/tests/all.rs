@@ -238,6 +238,9 @@ mod chip_mcu_memory_headroom;
 #[path = "chip_mcu_memory_pool_profiler.rs"]
 mod chip_mcu_memory_pool_profiler;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_mipi_csi_phy_monitor.rs"]
+mod chip_mcu_mipi_csi_phy_monitor;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_multicam_sync.rs"]
 mod chip_mcu_multicam_sync;
 #[cfg(feature = "chip")]
