@@ -42,6 +42,7 @@ mod mcu_frame_budget;
 mod mcu_frame_budget_governor;
 mod mcu_link_health;
 mod mcu_memory_bus;
+mod mcu_net_health;
 mod mcu_nvram_ring;
 mod mcu_ota_rollout;
 mod mcu_pacer_thermal;
@@ -237,6 +238,14 @@ pub use mcu_memory_bus::{
     DEFAULT_MEMORY_BUS_WINDOW, MEMORY_BUS_CHANNEL_NAMES, MEMORY_BUS_CHANNELS, McuMemoryBusConfig,
     McuMemoryBusGuard, McuMemoryBusSummary, MemoryBusChannel, MemoryPressure, PeakBusFrame,
     write_memory_bus_json,
+};
+pub use mcu_net_health::{
+    DEFAULT_NET_DEGRADED_DROP_PERMILLE, DEFAULT_NET_DEGRADED_POLL_MAX_US,
+    DEFAULT_NET_DEGRADED_RTT_MAX_US, DEFAULT_NET_FAULT_DROP_PERMILLE,
+    DEFAULT_NET_FAULT_FLAP_THRESHOLD, DEFAULT_NET_FAULT_POLL_MAX_US, DEFAULT_NET_FLAP_THRESHOLD,
+    DEFAULT_NET_HEALTH_OCTAVES, DEFAULT_NET_HEALTH_WINDOW, DEFAULT_NET_TCP_SOCKET_CAP,
+    McuNetworkHealthMonitor, NetAddrMode, NetHealthConfig, NetHealthSnapshot, NetLatencyStats,
+    NetLinkHealth, NetPollOutcome, NetPollSample, NetTrafficSnapshot, write_net_health_json,
 };
 pub use mcu_nvram_ring::{
     DEFAULT_NVRAM_RING_SLOTS, McuNvramRingLog, NVRAM_EVENT_KIND_COUNT, NVRAM_RECORD_LEN,

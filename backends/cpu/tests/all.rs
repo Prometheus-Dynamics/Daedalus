@@ -148,6 +148,9 @@ mod chip_mcu_link_health;
 #[path = "chip_mcu_memory_bus.rs"]
 mod chip_mcu_memory_bus;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_net_health.rs"]
+mod chip_mcu_net_health;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_nvram_ring.rs"]
 mod chip_mcu_nvram_ring;
 #[cfg(feature = "chip")]
