@@ -121,6 +121,9 @@ mod chip_mcu_focus_assist;
 #[path = "chip_mcu_frame_budget.rs"]
 mod chip_mcu_frame_budget;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_frame_budget_governor.rs"]
+mod chip_mcu_frame_budget_governor;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_link_health.rs"]
 mod chip_mcu_link_health;
 #[cfg(feature = "chip")]

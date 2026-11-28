@@ -33,6 +33,7 @@ mod mcu_fault_watchdog;
 mod mcu_fleet_clock;
 mod mcu_focus_assist;
 mod mcu_frame_budget;
+mod mcu_frame_budget_governor;
 mod mcu_link_health;
 mod mcu_memory_bus;
 mod mcu_pacer_thermal;
@@ -169,6 +170,13 @@ pub use mcu_frame_budget::{
     DEADLINE_30FPS_US, DEADLINE_60FPS_US, DEFAULT_COMMIT_RESERVE_US, FrameBudgetOutcome,
     McuFrameBudgetConfig, McuFrameBudgetGuard, SHED_BIT_CUBES, SHED_BIT_HUD, SHED_BIT_PREVIEW,
     SHED_BIT_STAGE, write_frame_budget_json_no_std,
+};
+pub use mcu_frame_budget_governor::{
+    BudgetPressure, DEFAULT_BUDGET_GOVERNOR_WINDOW, DEFAULT_DENSE_TRACKED_THRESHOLD,
+    DEFAULT_HEADROOM_US, DEFAULT_MAX_FALLBACK_ROIS, DEFAULT_RECOVERY_ROI_COST_US,
+    DEFAULT_TARGET_PERIOD_US, DEFAULT_TIGHT_SLACK_US, FrameBudgetGovernorConfig,
+    FrameBudgetGovernorSnapshot, FrameBudgetPlan, FrameStageCosts, McuFrameBudgetGovernor,
+    StageBudgetHints, write_budget_json,
 };
 pub use mcu_link_health::{
     DEFAULT_DEGRADED_LOSS_PERMILLE, DEFAULT_DEGRADED_RTT_US, DEFAULT_LINK_COUNT,
