@@ -282,10 +282,22 @@ impl McuTelemetryMux {
         watchdog_outcome: &McuWatchdogOutcome,
         diag_ring: &mut McuDiagRing<FAULTS, SNAPSHOTS>,
     ) -> TelemetryMuxTick {
+        let snap = McuStageSnapshot::from_bank_runner(runner, bank, frame_seq);
+        self.on_snapshot(now_us, snap, watchdog_outcome, diag_ring)
+    }
+
+    /// Single-call per-frame telemetry coordinator taking a pre-built [`McuStageSnapshot`] (`0x1B`)
+    /// directly (reused by [`super::McuRuntimeSupervisor`]).
+    pub fn on_snapshot<const FAULTS: usize, const SNAPSHOTS: usize>(
+        &mut self,
+        now_us: u32,
+        snap: McuStageSnapshot,
+        watchdog_outcome: &McuWatchdogOutcome,
+        diag_ring: &mut McuDiagRing<FAULTS, SNAPSHOTS>,
+    ) -> TelemetryMuxTick {
         self.frames_processed = self.frames_processed.saturating_add(1);
         self.frames_since_snapshot = self.frames_since_snapshot.saturating_add(1);
 
-        let snap = McuStageSnapshot::from_bank_runner(runner, bank, frame_seq);
         let _ = diag_ring.record_frame(snap, watchdog_outcome);
 
         let mut tick = TelemetryMuxTick::default();

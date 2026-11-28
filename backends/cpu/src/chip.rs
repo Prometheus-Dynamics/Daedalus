@@ -30,6 +30,7 @@ mod mcu_pacer_thermal;
 mod mcu_pipeline;
 mod mcu_pipeline_bank;
 mod mcu_pipeline_config;
+mod mcu_runtime_supervisor;
 mod mcu_stage_snapshot;
 mod mcu_telemetry_mux;
 mod memory;
@@ -138,6 +139,10 @@ pub use mcu_pipeline_bank::{
     BankFrameOutcome, DEFAULT_MCU_PIPELINE_BANK_LEN, McuBankRunner, McuPipelineBank,
     McuPipelineRoute, McuPipelineSlot, McuStageBus, PIPELINE_SLOT_NONE, PipelineBankError,
     parse_pipeline_route,
+};
+pub use mcu_runtime_supervisor::{
+    DEFAULT_SUPERVISOR_RING, McuFramePlan, McuRuntimeSupervisor, McuSupervisorConfig,
+    McuSupervisorTick, SUPERVISOR_STAGES,
 };
 pub use mcu_stage_snapshot::{
     MAX_SNAPSHOT_STAGES, McuStageSnapshot, McuStageSnapshotEntry,
