@@ -32,6 +32,7 @@ mod mcu_pacer_thermal;
 mod mcu_pipeline;
 mod mcu_pipeline_bank;
 mod mcu_pipeline_config;
+mod mcu_quad_stability;
 mod mcu_runtime_supervisor;
 mod mcu_stage_breakdown;
 mod mcu_stage_snapshot;
@@ -149,6 +150,12 @@ pub use mcu_pipeline_bank::{
     BankFrameOutcome, DEFAULT_MCU_PIPELINE_BANK_LEN, McuBankRunner, McuPipelineBank,
     McuPipelineRoute, McuPipelineSlot, McuStageBus, PIPELINE_SLOT_NONE, PipelineBankError,
     parse_pipeline_route,
+};
+pub use mcu_quad_stability::{
+    DEFAULT_MAX_DIAG_SKEW_PERMILLE, DEFAULT_MAX_JUMP_Q4, DEFAULT_MAX_OPP_SKEW_PERMILLE,
+    DEFAULT_MAX_SIDE_DELTA_PERMILLE, DEFAULT_QUAD_MAX_TAGS, DEFAULT_QUAD_WINDOW,
+    McuQuadStabilityConfig, McuQuadStabilityGuard, McuQuadStabilitySummary, QuadStabilitySample,
+    QuadStabilityVerdict, write_quad_stability_json,
 };
 pub use mcu_runtime_supervisor::{
     DEFAULT_SUPERVISOR_RING, McuFramePlan, McuRuntimeSupervisor, McuSupervisorConfig,

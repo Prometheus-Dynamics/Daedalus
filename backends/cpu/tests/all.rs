@@ -115,6 +115,9 @@ mod chip_mcu_pipeline;
 #[path = "chip_mcu_pipeline_bank.rs"]
 mod chip_mcu_pipeline_bank;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_quad_stability.rs"]
+mod chip_mcu_quad_stability;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_runtime_supervisor.rs"]
 mod chip_mcu_runtime_supervisor;
 #[cfg(feature = "chip")]
