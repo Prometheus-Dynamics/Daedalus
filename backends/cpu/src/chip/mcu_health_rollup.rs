@@ -1,9 +1,9 @@
 //! Zero-alloc, zero-`unsafe`, zero-float, zero-`div64`, zero-`core::fmt` `#![no_std]`
 //! unified MCU multi-subsystem health rollup ([`McuSystemHealthRollup`], [`SystemHealthRollup`]).
 //!
-//! Composes optional borrowed snapshots from up to 12 independent MCU health monitors
+//! Composes optional borrowed snapshots from up to 13 independent MCU health monitors
 //! (`power`, `peers`, `stages`, `net`, `pacer`, `memory`, `exposure`, `calib`, `serial`, `vision`,
-//! `latency`, `cores`) via [`SystemHealthInputs`] into a single deterministic
+//! `latency`, `cores`, `dma`) via [`SystemHealthInputs`] into a single deterministic
 //! [`SystemHealthRollup`]: maps each present subsystem to a unified [`SubsystemVerdict`] (`Ok |
 //! Warn | Degraded | Critical`), computes worst-case `overall`, `warn_count`, `degraded_count`,
 //! `critical_count`, `active_subsystem_mask`, `worst_subsystem_tag`, and integer
@@ -12,6 +12,7 @@
 
 use super::mcu_calib_drift::{CalibDriftSnapshot, CalibrationHealth};
 use super::mcu_core_balance::{CoreBalanceHealth, CoreBalanceSnapshot};
+use super::mcu_dma_contention::{DmaBusHealth, DmaBusSnapshot};
 use super::mcu_exposure_telemetry::{ExposureHealth, ExposureTelemetrySnapshot};
 use super::mcu_fleet_peers::FleetPeersSnapshot;
 use super::mcu_frame_pacer::{FramePacerSnapshot, FramePacingHealth};
@@ -27,8 +28,8 @@ use super::web_frame::{ByteWriter, WebFrameError};
 /// Compact const-generic-free summary of [`super::McuMaxLatencyGuard`] for [`SystemHealthInputs`].
 pub type LatencyGuardSummary = LatencyGuardSnapshot;
 
-/// Total number of subsystems supported by [`McuSystemHealthRollup`] (`12`).
-pub const ROLLUP_SUBSYSTEM_COUNT: usize = 12;
+/// Total number of subsystems supported by [`McuSystemHealthRollup`] (`13`).
+pub const ROLLUP_SUBSYSTEM_COUNT: usize = 13;
 /// Default health-score penalty deducted per [`SubsystemVerdict::Warn`] subsystem (`75` permille).
 pub const DEFAULT_WARN_PENALTY_PERMILLE: u16 = 75;
 /// Default health-score penalty deducted per [`SubsystemVerdict::Degraded`] subsystem (`200`).
@@ -53,6 +54,7 @@ pub enum RollupSubsystem {
     Vision = 9,
     LatencyGuard = 10,
     CoreBalance = 11,
+    DmaBus = 12,
 }
 
 impl RollupSubsystem {
@@ -84,6 +86,7 @@ impl RollupSubsystem {
             Self::Vision => "vision",
             Self::LatencyGuard => "latency",
             Self::CoreBalance => "cores",
+            Self::DmaBus => "dma",
         }
     }
 
@@ -211,6 +214,7 @@ pub struct SystemHealthInputs<'a> {
     pub vision: Option<&'a VisionSessionSnapshot>,
     pub latency_guard: Option<&'a LatencyGuardSummary>,
     pub core_balance: Option<&'a CoreBalanceSnapshot>,
+    pub dma_bus: Option<&'a DmaBusSnapshot>,
 }
 
 /// Per-subsystem evaluated entry inside [`SystemHealthRollup`].
@@ -304,6 +308,7 @@ impl McuSystemHealthRollup {
             SubsystemRollupEntry::absent(RollupSubsystem::Vision),
             SubsystemRollupEntry::absent(RollupSubsystem::LatencyGuard),
             SubsystemRollupEntry::absent(RollupSubsystem::CoreBalance),
+            SubsystemRollupEntry::absent(RollupSubsystem::DmaBus),
         ];
 
         if let Some(p) = inputs.power {
@@ -362,6 +367,10 @@ impl McuSystemHealthRollup {
             let (v, d) = eval_core_balance(cb);
             entries[RollupSubsystem::CoreBalance.index()] =
                 present_entry(RollupSubsystem::CoreBalance, v, d);
+        }
+        if let Some(dma) = inputs.dma_bus {
+            let (v, d) = eval_dma_bus(dma);
+            entries[RollupSubsystem::DmaBus.index()] = present_entry(RollupSubsystem::DmaBus, v, d);
         }
 
         let mut overall = SubsystemVerdict::Ok;
@@ -588,6 +597,16 @@ const fn eval_core_balance(cb: &CoreBalanceSnapshot) -> (SubsystemVerdict, u32) 
         CoreBalanceHealth::Saturated => SubsystemVerdict::Critical,
     };
     (verdict, cb.parallel_efficiency_permille as u32)
+}
+
+const fn eval_dma_bus(d: &DmaBusSnapshot) -> (SubsystemVerdict, u32) {
+    let verdict = match d.health {
+        DmaBusHealth::Clear => SubsystemVerdict::Ok,
+        DmaBusHealth::Contended => SubsystemVerdict::Warn,
+        DmaBusHealth::Saturated => SubsystemVerdict::Degraded,
+        DmaBusHealth::Underrun => SubsystemVerdict::Critical,
+    };
+    (verdict, d.peak_util_permille as u32)
 }
 
 fn kv_u32(w: &mut ByteWriter<'_>, key: &[u8], val: u32) -> Result<(), WebFrameError> {

@@ -23,6 +23,7 @@ mod log_linear_hist;
 mod mcu_alert_engine;
 mod mcu_awb_controller;
 mod mcu_boot_health;
+mod mcu_boot_loop_guard;
 mod mcu_boot_selftest;
 mod mcu_byte_ring;
 mod mcu_calib_blob;
@@ -148,6 +149,12 @@ pub use mcu_boot_health::{
     DEFAULT_MAX_BOOT_ATTEMPTS, DEFAULT_STABLE_FRAMES_REQUIRED, MCU_BOOT_HEALTH_LEN,
     MCU_BOOT_HEALTH_MAGIC, MCU_BOOT_HEALTH_PAYLOAD_LEN, MCU_BOOT_HEALTH_VERSION,
     McuBootHealthAbStore, McuBootHealthBlob, McuBootHealthGuard, write_boot_health_json,
+};
+pub use mcu_boot_loop_guard::{
+    BOOT_LOOP_MAGIC, BOOT_LOOP_RECORD_LEN, BOOT_LOOP_VERSION, BootLoopAction, BootLoopConfig,
+    BootLoopError, BootLoopSnapshot, BootLoopState, DEFAULT_HALT_DIAGNOSTIC_STREAK,
+    DEFAULT_HEALTHY_UPTIME_S, DEFAULT_ROLLBACK_OTA_STREAK, DEFAULT_SAFE_MODE_STREAK,
+    McuBootLoopGuard, ResetCause, write_boot_loop_json,
 };
 pub use mcu_boot_selftest::{
     BootReadiness, BootSelfTestSnapshot, DEFAULT_BOOT_SELFTEST_CHECKS, McuBootSelfTestLedger,

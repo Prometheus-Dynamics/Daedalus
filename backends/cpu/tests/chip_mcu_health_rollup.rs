@@ -8,13 +8,14 @@
 use daedalus_abi::counting::counted;
 use daedalus_cpu::chip::web_frame::WebFrameError;
 use daedalus_cpu::chip::{
-    CalibDriftConfig, CoreBalanceConfig, CoreStackSample, ExposureTelemetryConfig, FleetPeerRole,
-    FramePacerDisciplineConfig, FramePacingSample, LatencyGuardConfig, LinkTransportKind,
-    McuCalibrationDriftMonitor, McuDualCoreBalanceMonitor, McuExposureTelemetryMonitor,
-    McuFleetPeerTable, McuFramePacerDiscipline, McuMaxLatencyGuard, McuMemoryHeadroomMonitor,
-    McuNetworkHealthMonitor, McuPipelineStageProfiler, McuPowerRailMonitor, McuSerialTunnelMonitor,
-    McuSystemHealthRollup, McuVisionSessionLedger, MemoryHeadroomConfig, MemoryHeadroomSample,
-    NetAddrMode, NetHealthConfig, NetPollSample, PeerUpdate, PowerRailConfig, RollupSubsystem,
+    CalibDriftConfig, CoreBalanceConfig, CoreStackSample, DmaChannelSample, DmaContentionConfig,
+    ExposureTelemetryConfig, FleetPeerRole, FramePacerDisciplineConfig, FramePacingSample,
+    LatencyGuardConfig, LinkTransportKind, McuCalibrationDriftMonitor, McuDmaBusContentionMonitor,
+    McuDualCoreBalanceMonitor, McuExposureTelemetryMonitor, McuFleetPeerTable,
+    McuFramePacerDiscipline, McuMaxLatencyGuard, McuMemoryHeadroomMonitor, McuNetworkHealthMonitor,
+    McuPipelineStageProfiler, McuPowerRailMonitor, McuSerialTunnelMonitor, McuSystemHealthRollup,
+    McuVisionSessionLedger, MemoryHeadroomConfig, MemoryHeadroomSample, NetAddrMode,
+    NetHealthConfig, NetPollSample, PeerUpdate, PowerRailConfig, RollupSubsystem,
     SerialTunnelConfig, SerialTunnelKind, SerialTunnelSample, StageProfilerSummary,
     SubsystemVerdict, SystemHealthInputs, VisionSessionConfig, write_health_rollup_json,
 };
@@ -149,7 +150,26 @@ fn all_nine_live_monitors_healthy_mixed_and_saturated() {
         McuDualCoreBalanceMonitor::new(CoreBalanceConfig::new());
     let _ = cores.record_frame(10_000, 10_000, 20_000);
 
-    // All 12 healthy -> Ok, score = 1000, mask = 0xFFF.
+    // 13. DMA bus contention monitor (Clear).
+    let mut dma: McuDmaBusContentionMonitor<4> =
+        McuDmaBusContentionMonitor::new(DmaContentionConfig::new(200_000));
+    let _ = dma.register_channels(&["csi", "ppa", "dsi", "emac"]);
+    let _ = dma.record_frame(
+        16_667,
+        &[
+            DmaChannelSample {
+                bytes: 256 * 1024,
+                stall_us: 50,
+                underruns: 0,
+                timeouts: 0,
+            },
+            DmaChannelSample::default(),
+            DmaChannelSample::default(),
+            DmaChannelSample::default(),
+        ],
+    );
+
+    // All 13 healthy -> Ok, score = 1000, mask = 0x1FFF.
     let p_snap = power.snapshot();
     let f_snap = peers.snapshot();
     let s_snap = StageProfilerSummary::from_profiler(&stages);
@@ -162,6 +182,7 @@ fn all_nine_live_monitors_healthy_mixed_and_saturated() {
     let v_snap = vision.snapshot();
     let lg_snap = lat_guard.snapshot();
     let cb_snap = cores.snapshot();
+    let dma_snap = dma.snapshot();
 
     let all_ok = evaluator.evaluate(&SystemHealthInputs {
         power: Some(&p_snap),
@@ -176,12 +197,13 @@ fn all_nine_live_monitors_healthy_mixed_and_saturated() {
         vision: Some(&v_snap),
         latency_guard: Some(&lg_snap),
         core_balance: Some(&cb_snap),
+        dma_bus: Some(&dma_snap),
     });
     assert_eq!(all_ok.overall, SubsystemVerdict::Ok);
     assert_eq!(all_ok.health_score_permille, 1_000);
-    assert_eq!(all_ok.active_count, 12);
-    assert_eq!(all_ok.ok_count, 12);
-    assert_eq!(all_ok.active_subsystem_mask, 0xFFF);
+    assert_eq!(all_ok.active_count, 13);
+    assert_eq!(all_ok.ok_count, 13);
+    assert_eq!(all_ok.active_subsystem_mask, 0x1FFF);
     assert_eq!(all_ok.worst_subsystem, None);
     assert_eq!(all_ok.worst_subsystem_tag, [0; 8]);
 
@@ -212,15 +234,35 @@ fn all_nine_live_monitors_healthy_mixed_and_saturated() {
         vision: Some(&v_snap),
         latency_guard: Some(&lg_snap),
         core_balance: Some(&cb_snap),
+        dma_bus: Some(&dma_snap),
     });
     assert_eq!(mixed.overall, SubsystemVerdict::Critical);
-    assert_eq!(mixed.ok_count, 9);
+    assert_eq!(mixed.ok_count, 10);
     assert_eq!(mixed.warn_count, 1);
     assert_eq!(mixed.degraded_count, 1);
     assert_eq!(mixed.critical_count, 1);
     assert_eq!(mixed.health_score_permille, 325);
     assert_eq!(mixed.worst_subsystem, Some(RollupSubsystem::FramePacer));
     assert_eq!(mixed.worst_subsystem_tag, *b"pacer\0\0\0");
+
+    // DmaBus Underrun -> Critical standalone check.
+    let _ = dma.record_frame(
+        16_667,
+        &[DmaChannelSample {
+            bytes: 256 * 1024,
+            stall_us: 500,
+            underruns: 1,
+            timeouts: 0,
+        }],
+    );
+    let dma_crit = dma.snapshot();
+    let dma_only = evaluator.evaluate(&SystemHealthInputs {
+        dma_bus: Some(&dma_crit),
+        ..SystemHealthInputs::default()
+    });
+    assert_eq!(dma_only.overall, SubsystemVerdict::Critical);
+    assert_eq!(dma_only.worst_subsystem, Some(RollupSubsystem::DmaBus));
+    assert_eq!(dma_only.worst_subsystem_tag, *b"dma\0\0\0\0\0");
 
     // CoreBalance Starved (72.5% / 29.0%) -> Degraded standalone check.
     let mut starved_cores: McuDualCoreBalanceMonitor =
