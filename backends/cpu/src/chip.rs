@@ -49,6 +49,7 @@ mod mcu_fault_event;
 mod mcu_fault_watchdog;
 mod mcu_fleet_beacons;
 mod mcu_fleet_clock;
+mod mcu_fleet_executive_rollup;
 mod mcu_fleet_peers;
 mod mcu_focus_assist;
 mod mcu_frame_budget;
@@ -347,6 +348,14 @@ pub use mcu_fleet_clock::{
     DEFAULT_LOCK_SAMPLES_REQUIRED, DEFAULT_MAX_DRIFT_PPM_Q8, DEFAULT_MAX_RTT_US,
     DEFAULT_MAX_SLEW_STEP_US, DEFAULT_RTT_SPIKE_MARGIN_US, DEFAULT_RTT_SPIKE_RATIO_X100,
     DEFAULT_STEP_THRESHOLD_US, FleetClockConfig, McuFleetClockDiscipline, write_clock_json,
+};
+pub use mcu_fleet_executive_rollup::{
+    DEFAULT_FLEET_EXEC_NODES, DEFAULT_FLEET_EXEC_OCTAVES, DEFAULT_FLEET_EXEC_STALE_MS,
+    DEFAULT_FLEET_EXEC_WINDOW, EXEC_BEACON_LEN, EXEC_BEACON_MAGIC, EXEC_BEACON_VERSION,
+    ExecBeaconError, ExecutiveBeacon, FleetExecNodeSnapshot, FleetExecutiveConfig,
+    FleetExecutiveRollupSnapshot, FleetExecutiveVerdict, FleetIngestOutcome, FleetLatencyDistStats,
+    McuFleetExecutiveRollup, decode_executive_beacon, encode_executive_beacon,
+    write_fleet_executive_rollup_json,
 };
 pub use mcu_fleet_peers::{
     DEFAULT_MAX_FLEET_PEERS, DEFAULT_STALE_TIMEOUT_MS, FleetPeerIter, FleetPeerRole,

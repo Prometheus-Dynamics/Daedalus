@@ -169,6 +169,9 @@ mod chip_mcu_fleet_beacons;
 #[path = "chip_mcu_fleet_clock.rs"]
 mod chip_mcu_fleet_clock;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_fleet_executive_rollup.rs"]
+mod chip_mcu_fleet_executive_rollup;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_fleet_peers.rs"]
 mod chip_mcu_fleet_peers;
 #[cfg(feature = "chip")]
