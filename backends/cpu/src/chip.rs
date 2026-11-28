@@ -47,6 +47,7 @@ mod mcu_pacer_thermal;
 mod mcu_pipeline;
 mod mcu_pipeline_bank;
 mod mcu_pipeline_config;
+mod mcu_power_rails;
 mod mcu_quad_stability;
 mod mcu_runtime_supervisor;
 mod mcu_stage_breakdown;
@@ -255,6 +256,11 @@ pub use mcu_pipeline_bank::{
     BankFrameOutcome, DEFAULT_MCU_PIPELINE_BANK_LEN, McuBankRunner, McuPipelineBank,
     McuPipelineRoute, McuPipelineSlot, McuStageBus, PIPELINE_SLOT_NONE, PipelineBankError,
     parse_pipeline_route,
+};
+pub use mcu_power_rails::{
+    DEFAULT_POE_CLASS_BUDGET_MW, DEFAULT_POWER_RAIL_WINDOW, DEFAULT_POWER_RAILS,
+    McuPowerRailMonitor, PowerRailConfig, PowerRailError, PowerRailSnapshot, PowerRailsSnapshot,
+    RailHealthState, RailReadingOutcome, compute_power_mw, write_power_rails_json,
 };
 pub use mcu_quad_stability::{
     DEFAULT_MAX_DIAG_SKEW_PERMILLE, DEFAULT_MAX_JUMP_Q4, DEFAULT_MAX_OPP_SKEW_PERMILLE,

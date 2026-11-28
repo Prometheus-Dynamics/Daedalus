@@ -160,6 +160,9 @@ mod chip_mcu_pipeline;
 #[path = "chip_mcu_pipeline_bank.rs"]
 mod chip_mcu_pipeline_bank;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_power_rails.rs"]
+mod chip_mcu_power_rails;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_quad_stability.rs"]
 mod chip_mcu_quad_stability;
 #[cfg(feature = "chip")]
