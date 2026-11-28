@@ -115,6 +115,9 @@ mod chip_mcu_pipeline_bank;
 #[path = "chip_mcu_runtime_supervisor.rs"]
 mod chip_mcu_runtime_supervisor;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_stage_breakdown.rs"]
+mod chip_mcu_stage_breakdown;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_telemetry_mux.rs"]
 mod chip_mcu_telemetry_mux;
 #[cfg(feature = "chip")]

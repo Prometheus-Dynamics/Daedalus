@@ -32,6 +32,7 @@ mod mcu_pipeline;
 mod mcu_pipeline_bank;
 mod mcu_pipeline_config;
 mod mcu_runtime_supervisor;
+mod mcu_stage_breakdown;
 mod mcu_stage_snapshot;
 mod mcu_telemetry_mux;
 mod memory;
@@ -145,6 +146,10 @@ pub use mcu_pipeline_bank::{
 pub use mcu_runtime_supervisor::{
     DEFAULT_SUPERVISOR_RING, McuFramePlan, McuRuntimeSupervisor, McuSupervisorConfig,
     McuSupervisorTick, SUPERVISOR_STAGES,
+};
+pub use mcu_stage_breakdown::{
+    DEFAULT_BREAKDOWN_STAGES, DEFAULT_BREAKDOWN_WINDOW, DEFAULT_DETECTOR_STAGE_NAMES,
+    McuStageTimingBreakdown, PeakFrameBreakdown, write_breakdown_json, write_breakdown_line,
 };
 pub use mcu_stage_snapshot::{
     MAX_SNAPSHOT_STAGES, McuStageSnapshot, McuStageSnapshotEntry,
