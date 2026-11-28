@@ -82,6 +82,7 @@ mod mcu_thermal_power;
 mod mcu_vision_compliance;
 mod mcu_vision_mode;
 mod mcu_vision_orchestrator;
+mod mcu_vision_pipeline_budget;
 mod mcu_vision_session;
 mod mcu_watchdog;
 mod mcu_work_scheduler;
@@ -507,6 +508,14 @@ pub use mcu_vision_orchestrator::{
     McuVisionRuntimeOrchestrator, ORCHESTRATOR_ACK_WINDOW, ORCHESTRATOR_CMD_CAP,
     ORCHESTRATOR_MAX_ALERTS, ORCHESTRATOR_STATS_WINDOW, RuntimeFrameInput, RuntimeFramePlan,
     RuntimeOrchestratorConfig,
+};
+pub use mcu_vision_pipeline_budget::{
+    BudgetVerdict, DEFAULT_VISION_BUDGET_OCTAVES, DEFAULT_VISION_BUDGET_WINDOW,
+    DEFAULT_VISION_OVERRUN_RATE_PERMILLE, DEFAULT_VISION_TARGET_PERIOD_US,
+    DEFAULT_VISION_TIGHT_UTIL_PERMILLE, McuVisionPipelineBudget, VISION_PIPELINE_STAGE_COUNT,
+    VisionBudgetCounts, VisionBudgetDistStats, VisionBudgetStage, VisionPipelineBudgetConfig,
+    VisionPipelineBudgetSnapshot, VisionPipelineFrameOutcome, VisionStageTimings,
+    write_vision_pipeline_budget_json,
 };
 pub use mcu_vision_session::{
     DEFAULT_VISION_BLIND_DROPOUT, DEFAULT_VISION_INTERMITTENT_DROPOUT,

@@ -262,6 +262,9 @@ mod chip_mcu_vision_mode;
 #[path = "chip_mcu_vision_orchestrator.rs"]
 mod chip_mcu_vision_orchestrator;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_vision_pipeline_budget.rs"]
+mod chip_mcu_vision_pipeline_budget;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_vision_session.rs"]
 mod chip_mcu_vision_session;
 #[cfg(feature = "chip")]
