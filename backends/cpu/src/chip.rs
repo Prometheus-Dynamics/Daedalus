@@ -30,6 +30,7 @@ mod mcu_diag_ring;
 mod mcu_exposure_pacer;
 mod mcu_fault_event;
 mod mcu_fault_watchdog;
+mod mcu_fleet_clock;
 mod mcu_focus_assist;
 mod mcu_frame_budget;
 mod mcu_link_health;
@@ -150,6 +151,13 @@ pub use mcu_fault_watchdog::{
     DEFAULT_CAPTURE_TIMEOUT_US, DEFAULT_CONSECUTIVE_FAULT_LIMIT, DEFAULT_INITIAL_BACKOFF_US,
     DEFAULT_RECOVERY_HEALTHY_FRAMES, MAX_WATCHDOG_BACKOFF_US, McuFaultWatchdog,
     McuFaultWatchdogConfig, McuWatchdogAction, McuWatchdogOutcome,
+};
+pub use mcu_fleet_clock::{
+    ClockLockState, ClockSnapshot, DEFAULT_CLOCK_WINDOW, DEFAULT_DRIFT_INTERVAL_FLOOR_US,
+    DEFAULT_HOLDOVER_EXPIRE_US, DEFAULT_HOLDOVER_TIMEOUT_US, DEFAULT_LOCK_RESIDUAL_US,
+    DEFAULT_LOCK_SAMPLES_REQUIRED, DEFAULT_MAX_DRIFT_PPM_Q8, DEFAULT_MAX_RTT_US,
+    DEFAULT_MAX_SLEW_STEP_US, DEFAULT_RTT_SPIKE_MARGIN_US, DEFAULT_RTT_SPIKE_RATIO_X100,
+    DEFAULT_STEP_THRESHOLD_US, FleetClockConfig, McuFleetClockDiscipline, write_clock_json,
 };
 pub use mcu_focus_assist::{
     DEFAULT_FLAT_MAX_GRAD_FLOOR, DEFAULT_FLAT_SHARPNESS_FLOOR_X100, DEFAULT_FOCUS_WINDOW,
