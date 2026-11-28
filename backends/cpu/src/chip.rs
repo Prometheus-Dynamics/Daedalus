@@ -55,6 +55,7 @@ mod mcu_telemetry_bundle;
 mod mcu_telemetry_mux;
 mod mcu_thermal_power;
 mod mcu_vision_mode;
+mod mcu_vision_orchestrator;
 mod mcu_watchdog;
 mod memory;
 mod metrics;
@@ -290,6 +291,11 @@ pub use mcu_thermal_power::{
 pub use mcu_vision_mode::{
     McuVisionModeController, ModeInterlocks, ModeRejectReason, ModeTransitionOutcome,
     VISION_MODE_COUNT, VisionMode, VisionModeSnapshot, write_vision_mode_json,
+};
+pub use mcu_vision_orchestrator::{
+    McuVisionRuntimeOrchestrator, ORCHESTRATOR_ACK_WINDOW, ORCHESTRATOR_CMD_CAP,
+    ORCHESTRATOR_MAX_ALERTS, ORCHESTRATOR_STATS_WINDOW, RuntimeFrameInput, RuntimeFramePlan,
+    RuntimeOrchestratorConfig,
 };
 pub use mcu_watchdog::{
     DEFAULT_WATCHDOG_TASKS, DEFAULT_WATCHDOG_WINDOW, HeartbeatGapStats, McuWatchdogSupervisor,

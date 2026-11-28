@@ -181,6 +181,9 @@ mod chip_mcu_thermal_power;
 #[path = "chip_mcu_vision_mode.rs"]
 mod chip_mcu_vision_mode;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_vision_orchestrator.rs"]
+mod chip_mcu_vision_orchestrator;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_watchdog.rs"]
 mod chip_mcu_watchdog;
 #[cfg(feature = "chip")]
