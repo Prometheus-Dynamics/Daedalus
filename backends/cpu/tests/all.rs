@@ -157,6 +157,9 @@ mod chip_mcu_display_pipeline_monitor;
 #[path = "chip_mcu_dma_contention.rs"]
 mod chip_mcu_dma_contention;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_dual_core_barrier_monitor.rs"]
+mod chip_mcu_dual_core_barrier_monitor;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_exposure_pacer.rs"]
 mod chip_mcu_exposure_pacer;
 #[cfg(feature = "chip")]
