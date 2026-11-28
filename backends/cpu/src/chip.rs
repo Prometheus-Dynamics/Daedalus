@@ -32,6 +32,7 @@ mod mcu_calib_drift;
 mod mcu_calib_health;
 mod mcu_calib_session;
 mod mcu_camera_fault;
+mod mcu_camera_frame_integrity;
 mod mcu_command_queue;
 mod mcu_config_blob;
 mod mcu_coplanar_consensus;
@@ -214,6 +215,18 @@ pub use mcu_camera_fault::{
     CameraFaultConfig, CameraFaultOutcome, CameraFaultSnapshot, CameraFaultState,
     CameraRecoveryAction, DEFAULT_CAMERA_FAULT_WINDOW, DEFAULT_CAMERA_INITIAL_BACKOFF_US,
     MAX_CAMERA_BACKOFF_US, McuCameraFaultDetector, write_fault_json,
+};
+pub use mcu_camera_frame_integrity::{
+    CameraFrameIntegrityConfig, CameraFrameIntegrityOutcome, CameraFrameIntegritySample,
+    CameraFrameIntegritySnapshot, CameraIntegrityCounts, CameraJitterDistStats,
+    DEFAULT_CAMERA_INTEGRITY_OCTAVES, DEFAULT_CAMERA_INTEGRITY_WINDOW,
+    DEFAULT_CAMERA_TARGET_PERIOD_US, DEFAULT_DEGRADED_CRC_RATE_PERMILLE,
+    DEFAULT_DEGRADED_DMA_UNDERRUNS, DEFAULT_DEGRADED_DROP_RATE_PERMILLE,
+    DEFAULT_DEGRADED_JITTER_P99_US, DEFAULT_DEGRADED_SOF_SKIPS, DEFAULT_DEGRADED_STALE_FRAMES,
+    DEFAULT_FAULTED_CRC_RATE_PERMILLE, DEFAULT_FAULTED_DMA_UNDERRUNS,
+    DEFAULT_FAULTED_DROP_RATE_PERMILLE, DEFAULT_FAULTED_JITTER_P99_US, DEFAULT_FAULTED_SOF_SKIPS,
+    DEFAULT_FAULTED_STALE_FRAMES, IntegrityVerdict, McuCameraFrameIntegrityMonitor,
+    write_camera_frame_integrity_json,
 };
 pub use mcu_command_queue::{
     CmdAckStatus, CmdEnqueueOutcome, CmdEnqueuePolicy, CommandQueueSnapshot, ControlCmdKind,
