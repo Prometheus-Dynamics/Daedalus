@@ -25,6 +25,7 @@ mod mcu_awb_controller;
 mod mcu_boot_health;
 mod mcu_byte_ring;
 mod mcu_calib_blob;
+mod mcu_calib_drift;
 mod mcu_calib_health;
 mod mcu_calib_session;
 mod mcu_camera_fault;
@@ -147,6 +148,15 @@ pub use mcu_calib_blob::{
     MCU_CALIB_BLOB_MAGIC, MCU_CALIB_BLOB_PAYLOAD_LEN, MCU_CALIB_BLOB_VERSION,
     McuCalibrationAbStore, McuCalibrationBlob, McuCameraExtrinsics, QUAT_Q15_NORM_SQ_MAX,
     QUAT_Q15_NORM_SQ_MIN, validate_calibration, write_calibration_json,
+};
+pub use mcu_calib_drift::{
+    CalibDriftConfig, CalibDriftCounts, CalibDriftDistStats, CalibDriftLastFrame,
+    CalibDriftOutcome, CalibDriftSample, CalibDriftSnapshot, CalibrationHealth,
+    DEFAULT_CALIB_DRIFT_OCTAVES, DEFAULT_CALIB_DRIFT_WINDOW, DEFAULT_DRIFTING_PERMILLE,
+    DEFAULT_DRIFTING_POSE_FLIPS, DEFAULT_DRIFTING_REPROJ_P99_MPX, DEFAULT_HIGH_REPROJ_MPX,
+    DEFAULT_RECALIBRATE_DRIFT_PERMILLE, DEFAULT_RECALIBRATE_POSE_FLIPS,
+    DEFAULT_RECALIBRATE_REPROJ_P99_MPX, McuCalibrationDriftMonitor, focal_drift_permille,
+    write_calib_drift_json,
 };
 pub use mcu_calib_health::{
     CalibHealthState, DEFAULT_CALIB_HEALTH_WINDOW, DEFAULT_COMMIT_SAMPLES, DEFAULT_DRIFT_DEBOUNCE,
