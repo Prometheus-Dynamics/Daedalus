@@ -79,6 +79,7 @@ mod mcu_telemetry_bundle;
 mod mcu_telemetry_mux;
 mod mcu_thermal_optics;
 mod mcu_thermal_power;
+mod mcu_vision_compliance;
 mod mcu_vision_mode;
 mod mcu_vision_orchestrator;
 mod mcu_vision_session;
@@ -491,6 +492,12 @@ pub use mcu_thermal_power::{
     DEFAULT_THERMAL_POWER_WINDOW, DEFAULT_ZONE_PROFILES, McuThermalPowerBudget, PowerWindowStats,
     TempWindowStats, ThermalBudgetPlan, ThermalPowerBudgetConfig, ThermalPowerSample,
     ThermalPowerSnapshot, ThermalZone, ThermalZoneProfile, write_thermal_budget_json,
+};
+pub use mcu_vision_compliance::{
+    ComplianceCheck, ComplianceCheckEntry, ComplianceVerdict, DEFAULT_COMPLIANCE_FAIL_PENALTY,
+    DEFAULT_COMPLIANCE_WARN_PENALTY, McuVisionComplianceReceipt, VISION_COMPLIANCE_CHECK_COUNT,
+    VisionComplianceConfig, VisionComplianceInputs, VisionComplianceReceipt,
+    write_vision_compliance_json,
 };
 pub use mcu_vision_mode::{
     McuVisionModeController, ModeInterlocks, ModeRejectReason, ModeTransitionOutcome,
