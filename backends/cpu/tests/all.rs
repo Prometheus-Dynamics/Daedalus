@@ -232,6 +232,9 @@ mod chip_mcu_pipeline;
 #[path = "chip_mcu_pipeline_bank.rs"]
 mod chip_mcu_pipeline_bank;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_platform_health_receipt.rs"]
+mod chip_mcu_platform_health_receipt;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_pose_stability.rs"]
 mod chip_mcu_pose_stability;
 #[cfg(feature = "chip")]

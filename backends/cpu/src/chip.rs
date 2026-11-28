@@ -71,6 +71,7 @@ mod mcu_pacer_thermal;
 mod mcu_pipeline;
 mod mcu_pipeline_bank;
 mod mcu_pipeline_config;
+mod mcu_platform_health_receipt;
 mod mcu_pose_stability;
 mod mcu_power_rails;
 mod mcu_quad_stability;
@@ -477,6 +478,12 @@ pub use mcu_pipeline_bank::{
     BankFrameOutcome, DEFAULT_MCU_PIPELINE_BANK_LEN, McuBankRunner, McuPipelineBank,
     McuPipelineRoute, McuPipelineSlot, McuStageBus, PIPELINE_SLOT_NONE, PipelineBankError,
     parse_pipeline_route,
+};
+pub use mcu_platform_health_receipt::{
+    DEFAULT_PLATFORM_CRITICAL_PENALTY, DEFAULT_PLATFORM_DEGRADED_PENALTY, McuPlatformHealthReceipt,
+    PLATFORM_HEALTH_MONITOR_COUNT, PlatformHealthConfig, PlatformHealthInputs,
+    PlatformHealthMonitor, PlatformHealthReceipt, PlatformHealthVerdict, PlatformMonitorEntry,
+    write_platform_health_receipt_json,
 };
 pub use mcu_pose_stability::{
     DEFAULT_FLIP_DOT_THRESHOLD_Q20, DEFAULT_JUMP_THRESHOLD_MM, DEFAULT_POSE_MAX_GAP_FRAMES,
