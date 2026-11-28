@@ -62,6 +62,7 @@ mod mcu_pacer_thermal;
 mod mcu_pipeline;
 mod mcu_pipeline_bank;
 mod mcu_pipeline_config;
+mod mcu_pose_stability;
 mod mcu_power_rails;
 mod mcu_quad_stability;
 mod mcu_runtime_supervisor;
@@ -385,6 +386,13 @@ pub use mcu_pipeline_bank::{
     BankFrameOutcome, DEFAULT_MCU_PIPELINE_BANK_LEN, McuBankRunner, McuPipelineBank,
     McuPipelineRoute, McuPipelineSlot, McuStageBus, PIPELINE_SLOT_NONE, PipelineBankError,
     parse_pipeline_route,
+};
+pub use mcu_pose_stability::{
+    DEFAULT_FLIP_DOT_THRESHOLD_Q20, DEFAULT_JUMP_THRESHOLD_MM, DEFAULT_POSE_MAX_GAP_FRAMES,
+    DEFAULT_POSE_MAX_TAGS, DEFAULT_POSE_STABILITY_WINDOW, McuPoseStabilityMonitor, POSE_Q10_UNIT,
+    POSE_Q20_UNIT, PoseDistStats, PoseObservation, PoseStabilityConfig, PoseStabilityCounts,
+    PoseStabilityHealth, PoseStabilityOutcome, PoseStabilitySnapshot, PoseTagTrack, dist3_mm,
+    isqrt_u32, jump_exceeds_mm, normal_dot_q20, write_pose_stability_json,
 };
 pub use mcu_power_rails::{
     DEFAULT_POE_CLASS_BUDGET_MW, DEFAULT_POWER_RAIL_WINDOW, DEFAULT_POWER_RAILS,
