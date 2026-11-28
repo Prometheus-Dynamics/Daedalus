@@ -85,6 +85,9 @@ mod chip_link;
 #[path = "chip_log_linear.rs"]
 mod chip_log_linear;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_boot_health.rs"]
+mod chip_mcu_boot_health;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_byte_ring.rs"]
 mod chip_mcu_byte_ring;
 #[cfg(feature = "chip")]
