@@ -26,6 +26,7 @@ mod mcu_calib_blob;
 mod mcu_calib_health;
 mod mcu_config_blob;
 mod mcu_diag_ring;
+mod mcu_exposure_pacer;
 mod mcu_fault_event;
 mod mcu_fault_watchdog;
 mod mcu_focus_assist;
@@ -129,6 +130,10 @@ pub use mcu_config_blob::{
 pub use mcu_diag_ring::{
     DEFAULT_DIAG_FAULTS_CAP, DEFAULT_DIAG_SNAPSHOTS_CAP, DiagFaultRecord, DiagFreezePolicy,
     DiagSnapshotRecord, McuDiagRing, write_diag_ring_json_no_std,
+};
+pub use mcu_exposure_pacer::{
+    AntiFlickerMode, ExposureCommand, ExposureConfig, ExposureMode, FLICKER_PERIOD_50HZ_US,
+    FLICKER_PERIOD_60HZ_US, GAIN_Q8_UNIT, McuExposurePacer, write_exposure_json,
 };
 pub use mcu_fault_event::{
     FAULT_BIT_BLANK_FRAME, FAULT_BIT_CSI_TIMEOUT, FAULT_BIT_DMA_UNDERRUN, FAULT_BIT_ISP_ERROR,
