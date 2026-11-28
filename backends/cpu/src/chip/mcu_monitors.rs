@@ -238,6 +238,12 @@ pub use super::mcu_frame_pacer::{
     FramePacingHealth, FramePacingOutcome, FramePacingSample, FrameSlipClass, FrameSlipCounts,
     McuFramePacerDiscipline, PacingLatencyStats, classify_frame_period, write_frame_pacer_json,
 };
+pub use super::mcu_full_fleet_health_rollup::{
+    DEFAULT_FULL_FLEET_NODES, DEFAULT_FULL_FLEET_STALE_MS, DFF1_MAGIC, DFF1_VERSION, DFF1_WIRE_LEN,
+    Dff1Error, FULL_FLEET_NODE_ID_LEN, FullFleetConfig, FullFleetHealthSummary,
+    FullFleetIngestOutcome, McuFullFleetHealthRollup, decode_dff1, encode_dff1,
+    write_full_fleet_health_json,
+};
 pub use super::mcu_full_node_health_receipt::{
     DEFAULT_FULL_NODE_DEGRADED_PENALTY, DEFAULT_FULL_NODE_FAULTED_PENALTY, DFN1_MAGIC,
     DFN1_VERSION, DFN1_WIRE_LEN, Dfn1Error, FULL_NODE_DOMAIN_COUNT, FULL_NODE_DOMAIN_MASK_ALL,
