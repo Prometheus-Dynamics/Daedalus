@@ -77,6 +77,7 @@ mod mcu_serial_tunnel;
 mod mcu_stage_breakdown;
 mod mcu_stage_profiler;
 mod mcu_stage_snapshot;
+mod mcu_stream_encoder_monitor;
 mod mcu_stream_quality;
 mod mcu_stream_rate;
 mod mcu_telemetry_bundle;
@@ -497,6 +498,14 @@ pub use mcu_stage_profiler::{
 pub use mcu_stage_snapshot::{
     MAX_SNAPSHOT_STAGES, McuStageSnapshot, McuStageSnapshotEntry,
     write_pipeline_templates_json_no_std,
+};
+pub use mcu_stream_encoder_monitor::{
+    DEFAULT_ENCODER_BP_ENCODE_P99_US, DEFAULT_ENCODER_BP_SKIP_PERMILLE, DEFAULT_ENCODER_OCTAVES,
+    DEFAULT_ENCODER_SAT_ENCODE_P99_US, DEFAULT_ENCODER_SAT_SKIP_PERMILLE, DEFAULT_ENCODER_STREAMS,
+    DEFAULT_ENCODER_WINDOW, ENCODER_STREAM_TAG_LEN, EncoderDistStats, EncoderStreamCounts,
+    EncoderStreamSnapshot, EncoderVerdict, McuStreamEncoderMonitor, StreamEncodeSample,
+    StreamEncoderConfig, StreamEncoderError, StreamEncoderHealthSnapshot, bitrate_kbps_u32,
+    compression_ratio_x10_u32, sanitize_encoder_stream_tag, write_stream_encoder_health_json,
 };
 pub use mcu_stream_quality::{
     DEFAULT_STREAM_DOWNGRADE_STREAK, DEFAULT_STREAM_QUALITY_OCTAVES, DEFAULT_STREAM_QUALITY_WINDOW,
