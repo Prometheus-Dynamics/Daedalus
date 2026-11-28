@@ -55,6 +55,7 @@ mod mcu_latency_guard;
 mod mcu_link_health;
 mod mcu_memory_bus;
 mod mcu_memory_headroom;
+mod mcu_multicam_sync;
 mod mcu_net_health;
 mod mcu_nvram_ring;
 mod mcu_ota_rollout;
@@ -352,6 +353,13 @@ pub use mcu_memory_headroom::{
     DEFAULT_STACK_TIGHT_PERMILLE, HeapRegionSnapshot, MAX_MEMORY_CORES, McuMemoryHeadroomMonitor,
     MemoryHeadroomConfig, MemoryHeadroomOutcome, MemoryHeadroomSample, MemoryHeadroomSnapshot,
     MemoryHealth, MemoryUsageStats, heap_frag_permille, write_memory_headroom_json,
+};
+pub use mcu_multicam_sync::{
+    CamSyncSlotSnapshot, DEFAULT_MULTICAM_MAX_CAMS, DEFAULT_MULTICAM_SYNC_WINDOW,
+    DEFAULT_STALE_CAPTURE_US, DEFAULT_SYNC_TOLERANCE_US, MULTICAM_TAG_LEN, MULTICAM_TS_MISSING,
+    McuMultiCamSyncMonitor, MultiCamBundleOutcome, MultiCamDistStats, MultiCamSyncConfig,
+    MultiCamSyncCounts, MultiCamSyncError, MultiCamSyncHealth, MultiCamSyncSnapshot,
+    sanitize_cam_tag, write_multicam_sync_json,
 };
 pub use mcu_net_health::{
     DEFAULT_NET_DEGRADED_DROP_PERMILLE, DEFAULT_NET_DEGRADED_POLL_MAX_US,
