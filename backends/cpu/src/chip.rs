@@ -103,6 +103,7 @@ mod mcu_telemetry_bundle;
 mod mcu_telemetry_mux;
 mod mcu_thermal_optics;
 mod mcu_thermal_power;
+mod mcu_touch_ui_latency_monitor;
 mod mcu_tunnel_throughput_monitor;
 mod mcu_vision_compliance;
 mod mcu_vision_mode;

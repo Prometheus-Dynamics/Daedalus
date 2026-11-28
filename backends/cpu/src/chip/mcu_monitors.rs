@@ -536,6 +536,13 @@ pub use super::mcu_thermal_power::{
     TempWindowStats, ThermalBudgetPlan, ThermalPowerBudgetConfig, ThermalPowerSample,
     ThermalPowerSnapshot, ThermalZone, ThermalZoneProfile, write_thermal_budget_json,
 };
+pub use super::mcu_touch_ui_latency_monitor::{
+    DEFAULT_TOUCH_FAULTED_DROPS, DEFAULT_TOUCH_FAULTED_I2C_ERR_PERMILLE,
+    DEFAULT_TOUCH_FAULTED_P99_US, DEFAULT_TOUCH_SLUGGISH_DROPS,
+    DEFAULT_TOUCH_SLUGGISH_I2C_ERR_PERMILLE, DEFAULT_TOUCH_SLUGGISH_P99_US,
+    DEFAULT_TOUCH_UI_OCTAVES, DEFAULT_TOUCH_UI_WINDOW, McuTouchUiLatencyMonitor, TouchUiConfig,
+    TouchUiDistStats, TouchUiSample, TouchUiSnapshot, TouchUiVerdict, write_touch_ui_latency_json,
+};
 pub use super::mcu_tunnel_throughput_monitor::{
     DEFAULT_TUNNEL_TP_CONTENDED_CRC_PERMILLE, DEFAULT_TUNNEL_TP_CONTENDED_EVICTIONS,
     DEFAULT_TUNNEL_TP_CONTENDED_RESYNCS, DEFAULT_TUNNEL_TP_CONTENDED_SERVICE_P99_US,
