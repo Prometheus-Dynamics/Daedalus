@@ -274,6 +274,9 @@ mod chip_mcu_thermal_optics;
 #[path = "chip_mcu_thermal_power.rs"]
 mod chip_mcu_thermal_power;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_tunnel_throughput_monitor.rs"]
+mod chip_mcu_tunnel_throughput_monitor;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_vision_compliance.rs"]
 mod chip_mcu_vision_compliance;
 #[cfg(feature = "chip")]

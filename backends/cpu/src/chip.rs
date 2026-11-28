@@ -86,6 +86,7 @@ mod mcu_telemetry_bundle;
 mod mcu_telemetry_mux;
 mod mcu_thermal_optics;
 mod mcu_thermal_power;
+mod mcu_tunnel_throughput_monitor;
 mod mcu_vision_compliance;
 mod mcu_vision_mode;
 mod mcu_vision_orchestrator;
@@ -563,6 +564,15 @@ pub use mcu_thermal_power::{
     DEFAULT_THERMAL_POWER_WINDOW, DEFAULT_ZONE_PROFILES, McuThermalPowerBudget, PowerWindowStats,
     TempWindowStats, ThermalBudgetPlan, ThermalPowerBudgetConfig, ThermalPowerSample,
     ThermalPowerSnapshot, ThermalZone, ThermalZoneProfile, write_thermal_budget_json,
+};
+pub use mcu_tunnel_throughput_monitor::{
+    DEFAULT_TUNNEL_TP_CONTENDED_CRC_PERMILLE, DEFAULT_TUNNEL_TP_CONTENDED_EVICTIONS,
+    DEFAULT_TUNNEL_TP_CONTENDED_RESYNCS, DEFAULT_TUNNEL_TP_CONTENDED_SERVICE_P99_US,
+    DEFAULT_TUNNEL_TP_LOSSY_CRC_PERMILLE, DEFAULT_TUNNEL_TP_LOSSY_RESYNCS,
+    DEFAULT_TUNNEL_TP_LOSSY_SERVICE_P99_US, DEFAULT_TUNNEL_TP_OCTAVES, DEFAULT_TUNNEL_TP_WINDOW,
+    McuTunnelThroughputMonitor, TunnelFrameSample, TunnelThroughputConfig, TunnelThroughputCounts,
+    TunnelThroughputDistStats, TunnelThroughputOutcome, TunnelThroughputSnapshot, TunnelVerdict,
+    bytes_to_kbps_u32, write_tunnel_throughput_health_json,
 };
 pub use mcu_vision_compliance::{
     ComplianceCheck, ComplianceCheckEntry, ComplianceVerdict, DEFAULT_COMPLIANCE_FAIL_PENALTY,
