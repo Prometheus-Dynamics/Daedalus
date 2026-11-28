@@ -39,6 +39,7 @@ mod mcu_coplanar_consensus;
 mod mcu_core_balance;
 mod mcu_diag_archive;
 mod mcu_diag_ring;
+mod mcu_display_pipeline_monitor;
 mod mcu_dma_contention;
 mod mcu_exposure_pacer;
 mod mcu_exposure_telemetry;
@@ -265,6 +266,15 @@ pub use mcu_diag_archive::{
 pub use mcu_diag_ring::{
     DEFAULT_DIAG_FAULTS_CAP, DEFAULT_DIAG_SNAPSHOTS_CAP, DiagFaultRecord, DiagFreezePolicy,
     DiagSnapshotRecord, McuDiagRing, write_diag_ring_json_no_std,
+};
+pub use mcu_display_pipeline_monitor::{
+    DEFAULT_DISPLAY_FB_PIXELS, DEFAULT_DISPLAY_OCTAVES, DEFAULT_DISPLAY_TARGET_PERIOD_US,
+    DEFAULT_DISPLAY_WINDOW, DEFAULT_TEARING_REDRAW_P99_PERMILLE, DEFAULT_TEARING_SKIPPED_COMMITS,
+    DEFAULT_TEARING_VSYNC_TIMEOUTS, DEFAULT_UNDERRUN_COUNT_THRESHOLD,
+    DEFAULT_UNDERRUN_SKIP_RATE_PERMILLE, DEFAULT_UNDERRUN_VSYNC_TIMEOUTS, DisplayCommitOutcome,
+    DisplayCommitSample, DisplayDistStats, DisplayPipelineConfig, DisplayPipelineCounts,
+    DisplayPipelineSnapshot, DisplayVerdict, McuDisplayPipelineMonitor, fps_x10_u32,
+    write_display_pipeline_health_json,
 };
 pub use mcu_dma_contention::{
     DEFAULT_DMA_BUS_BUDGET_KIB_PER_S, DEFAULT_DMA_CHANNELS, DEFAULT_DMA_CONTENDED_STALL_US,

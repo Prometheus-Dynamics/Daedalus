@@ -142,6 +142,9 @@ mod chip_mcu_diag_archive;
 #[path = "chip_mcu_diag_ring.rs"]
 mod chip_mcu_diag_ring;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_display_pipeline_monitor.rs"]
+mod chip_mcu_display_pipeline_monitor;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_dma_contention.rs"]
 mod chip_mcu_dma_contention;
 #[cfg(feature = "chip")]
