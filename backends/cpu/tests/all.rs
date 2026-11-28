@@ -145,6 +145,9 @@ mod chip_mcu_exposure_telemetry;
 #[path = "chip_mcu_fault_watchdog.rs"]
 mod chip_mcu_fault_watchdog;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_fleet_beacons.rs"]
+mod chip_mcu_fleet_beacons;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_fleet_clock.rs"]
 mod chip_mcu_fleet_clock;
 #[cfg(feature = "chip")]

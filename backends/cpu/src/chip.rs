@@ -41,6 +41,7 @@ mod mcu_exposure_pacer;
 mod mcu_exposure_telemetry;
 mod mcu_fault_event;
 mod mcu_fault_watchdog;
+mod mcu_fleet_beacons;
 mod mcu_fleet_clock;
 mod mcu_fleet_peers;
 mod mcu_focus_assist;
@@ -261,6 +262,11 @@ pub use mcu_fault_watchdog::{
     DEFAULT_CAPTURE_TIMEOUT_US, DEFAULT_CONSECUTIVE_FAULT_LIMIT, DEFAULT_INITIAL_BACKOFF_US,
     DEFAULT_RECOVERY_HEALTHY_FRAMES, MAX_WATCHDOG_BACKOFF_US, McuFaultWatchdog,
     McuFaultWatchdogConfig, McuWatchdogAction, McuWatchdogOutcome,
+};
+pub use mcu_fleet_beacons::{
+    BeaconDecodeError, BeaconIngestEvent, BeaconIngestKind, DEFAULT_BEACON_STALE_TIMEOUT_MS,
+    DEFAULT_FLEET_BEACON_NODES, FleetBeaconNodeEntry, FleetBeaconsSnapshot, FleetTempDistStats,
+    FleetU32DistStats, McuFleetBeaconAggregator, write_fleet_beacons_json,
 };
 pub use mcu_fleet_clock::{
     ClockLockState, ClockSnapshot, DEFAULT_CLOCK_WINDOW, DEFAULT_DRIFT_INTERVAL_FLOOR_US,
