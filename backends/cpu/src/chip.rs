@@ -92,6 +92,7 @@ mod mcu_serial_tunnel;
 mod mcu_stage_breakdown;
 mod mcu_stage_profiler;
 mod mcu_stage_snapshot;
+mod mcu_storage_flash_monitor;
 mod mcu_stream_encoder_monitor;
 mod mcu_stream_quality;
 mod mcu_stream_rate;
