@@ -163,6 +163,9 @@ mod chip_mcu_stream_rate;
 #[path = "chip_mcu_telemetry_mux.rs"]
 mod chip_mcu_telemetry_mux;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_thermal_power.rs"]
+mod chip_mcu_thermal_power;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_watchdog.rs"]
 mod chip_mcu_watchdog;
 #[cfg(feature = "chip")]
