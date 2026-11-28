@@ -20,6 +20,7 @@ mod health;
 mod jitter;
 mod link;
 mod log_linear_hist;
+mod mcu_ae_budget;
 mod mcu_alert_engine;
 mod mcu_awb_controller;
 mod mcu_boot_health;
@@ -141,6 +142,12 @@ pub use health::{DeadlinePacer, HealthMonitor};
 pub use jitter::JitterTracker;
 pub use link::LinkMetrics;
 pub use log_linear_hist::{LogLinearHist, RollingLogLinearHist, SUB_BUCKETS_PER_OCTAVE};
+pub use mcu_ae_budget::{
+    AE_UNITY_Q8, AeBudgetCommand, AeBudgetConfig, AeBudgetDistStats, AeBudgetSnapshot,
+    AeBudgetState, AeMeterSample, BANDING_50HZ_HALF_CYCLE_US, BANDING_60HZ_HALF_CYCLE_US,
+    DEFAULT_AE_BUDGET_OCTAVES, DEFAULT_AE_BUDGET_WINDOW, McuBudgetCappedAeController,
+    mul_q8_round_u32, ratio_q8_u32, write_ae_budget_json,
+};
 pub use mcu_alert_engine::{
     ActiveAlert, AlertCode, AlertPolicyConfig, AlertSeverity, AlertSubsystem, AlertSummary,
     DEFAULT_MAX_ALERTS, McuDiagnosticAlertEngine, evaluate_diagnostics_bundle, write_alerts_json,

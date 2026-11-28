@@ -85,6 +85,9 @@ mod chip_link;
 #[path = "chip_log_linear.rs"]
 mod chip_log_linear;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_ae_budget.rs"]
+mod chip_mcu_ae_budget;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_alert_engine.rs"]
 mod chip_mcu_alert_engine;
 #[cfg(feature = "chip")]
