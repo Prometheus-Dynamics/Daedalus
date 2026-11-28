@@ -106,6 +106,9 @@ mod chip_mcu_diag_ring;
 #[path = "chip_mcu_fault_watchdog.rs"]
 mod chip_mcu_fault_watchdog;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_focus_assist.rs"]
+mod chip_mcu_focus_assist;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_frame_budget.rs"]
 mod chip_mcu_frame_budget;
 #[cfg(feature = "chip")]

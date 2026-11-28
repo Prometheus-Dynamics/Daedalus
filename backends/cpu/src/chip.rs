@@ -28,6 +28,7 @@ mod mcu_config_blob;
 mod mcu_diag_ring;
 mod mcu_fault_event;
 mod mcu_fault_watchdog;
+mod mcu_focus_assist;
 mod mcu_frame_budget;
 mod mcu_link_health;
 mod mcu_memory_bus;
@@ -138,6 +139,12 @@ pub use mcu_fault_watchdog::{
     DEFAULT_CAPTURE_TIMEOUT_US, DEFAULT_CONSECUTIVE_FAULT_LIMIT, DEFAULT_INITIAL_BACKOFF_US,
     DEFAULT_RECOVERY_HEALTHY_FRAMES, MAX_WATCHDOG_BACKOFF_US, McuFaultWatchdog,
     McuFaultWatchdogConfig, McuWatchdogAction, McuWatchdogOutcome,
+};
+pub use mcu_focus_assist::{
+    DEFAULT_FLAT_MAX_GRAD_FLOOR, DEFAULT_FLAT_SHARPNESS_FLOOR_X100, DEFAULT_FOCUS_WINDOW,
+    DEFAULT_LOCK_PERMILLE, DEFAULT_LOCK_STREAK_REQUIRED, DEFAULT_NEAR_PEAK_PERMILLE,
+    DEFAULT_TREND_DEADBAND_PERMILLE, DEFAULT_UNLOCK_PERMILLE, FocusAssistState, FocusTrend,
+    McuFocusAssistConfig, McuFocusAssistMeter, McuFocusAssistSummary, write_focus_assist_json,
 };
 pub use mcu_frame_budget::{
     DEADLINE_30FPS_US, DEADLINE_60FPS_US, DEFAULT_COMMIT_RESERVE_US, FrameBudgetOutcome,
