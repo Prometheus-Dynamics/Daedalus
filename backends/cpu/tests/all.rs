@@ -190,6 +190,9 @@ mod chip_mcu_latency_guard;
 #[path = "chip_mcu_link_health.rs"]
 mod chip_mcu_link_health;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_media_pipeline_receipt.rs"]
+mod chip_mcu_media_pipeline_receipt;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_memory_bus.rs"]
 mod chip_mcu_memory_bus;
 #[cfg(feature = "chip")]

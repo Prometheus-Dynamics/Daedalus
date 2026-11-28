@@ -56,6 +56,7 @@ mod mcu_health_beacon;
 mod mcu_health_rollup;
 mod mcu_latency_guard;
 mod mcu_link_health;
+mod mcu_media_pipeline_receipt;
 mod mcu_memory_bus;
 mod mcu_memory_headroom;
 mod mcu_multicam_sync;
@@ -373,6 +374,11 @@ pub use mcu_link_health::{
     DEFAULT_DEGRADED_LOSS_PERMILLE, DEFAULT_DEGRADED_RTT_US, DEFAULT_LINK_COUNT,
     DEFAULT_LINK_RTT_WINDOW, DEFAULT_PROMOTE_STREAK_REQUIRED, LinkSlotConfig, LinkSlotSnapshot,
     LinkState, LinkTransportKind, McuLinkHealthTracker, write_links_json,
+};
+pub use mcu_media_pipeline_receipt::{
+    DEFAULT_MEDIA_CRITICAL_PENALTY, DEFAULT_MEDIA_DEGRADED_PENALTY, MEDIA_PIPELINE_STAGE_COUNT,
+    McuMediaPipelineReceipt, MediaPipelineConfig, MediaPipelineInputs, MediaPipelineReceipt,
+    MediaStage, MediaStageEntry, MediaVerdict, write_media_pipeline_receipt_json,
 };
 pub use mcu_memory_bus::{
     DEFAULT_MEMORY_BUS_WINDOW, MEMORY_BUS_CHANNEL_NAMES, MEMORY_BUS_CHANNELS, McuMemoryBusConfig,
