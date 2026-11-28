@@ -612,6 +612,13 @@ pub use super::mcu_vision_orchestrator::{
     ORCHESTRATOR_MAX_ALERTS, ORCHESTRATOR_STATS_WINDOW, RuntimeFrameInput, RuntimeFramePlan,
     RuntimeOrchestratorConfig,
 };
+pub use super::mcu_vision_pacing_receipt::{
+    DEFAULT_RECEIPT_TIGHT_HEADROOM_US, DEFAULT_RECEIPT_TIGHT_UTIL_PERMILLE, DVP1_MAGIC,
+    DVP1_MAX_US, DVP1_VERSION, DVP1_WIRE_LEN, Dvp1Error, McuVisionPacingReceipt,
+    PacingReceiptVerdict, VISION_PACING_MASK_ADVISOR, VISION_PACING_MASK_ALL,
+    VISION_PACING_MASK_STAGES, VISION_PACING_TAG_LEN, VisionPacingInputs, VisionPacingReceipt,
+    VisionPacingReceiptConfig, decode_dvp1, encode_dvp1, write_vision_pacing_receipt_json,
+};
 pub use super::mcu_vision_pipeline_budget::{
     BudgetVerdict, DEFAULT_VISION_BUDGET_OCTAVES, DEFAULT_VISION_BUDGET_WINDOW,
     DEFAULT_VISION_OVERRUN_RATE_PERMILLE, DEFAULT_VISION_TARGET_PERIOD_US,

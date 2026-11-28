@@ -114,6 +114,7 @@ mod mcu_tunnel_throughput_monitor;
 mod mcu_vision_compliance;
 mod mcu_vision_mode;
 mod mcu_vision_orchestrator;
+mod mcu_vision_pacing_receipt;
 mod mcu_vision_pipeline_budget;
 mod mcu_vision_session;
 mod mcu_watchdog;
