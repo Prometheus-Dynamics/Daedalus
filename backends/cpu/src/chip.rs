@@ -28,6 +28,7 @@ mod mcu_calib_blob;
 mod mcu_calib_health;
 mod mcu_calib_session;
 mod mcu_camera_fault;
+mod mcu_command_queue;
 mod mcu_config_blob;
 mod mcu_diag_ring;
 mod mcu_exposure_pacer;
@@ -156,6 +157,11 @@ pub use mcu_camera_fault::{
     CameraFaultConfig, CameraFaultOutcome, CameraFaultSnapshot, CameraFaultState,
     CameraRecoveryAction, DEFAULT_CAMERA_FAULT_WINDOW, DEFAULT_CAMERA_INITIAL_BACKOFF_US,
     MAX_CAMERA_BACKOFF_US, McuCameraFaultDetector, write_fault_json,
+};
+pub use mcu_command_queue::{
+    CmdAckStatus, CmdEnqueueOutcome, CmdEnqueuePolicy, CommandQueueSnapshot, ControlCmdKind,
+    DEFAULT_CMD_ACK_WINDOW, DEFAULT_CMD_QUEUE_CAP, McuCommandAck, McuCommandQueue,
+    McuControlCommand, write_command_queue_json,
 };
 pub use mcu_config_blob::{
     ConfigAbSelection, ConfigBlobError, ConfigSlot, MCU_CONFIG_BLOB_LEN, MCU_CONFIG_BLOB_MAGIC,
