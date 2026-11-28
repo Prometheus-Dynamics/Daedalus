@@ -14,12 +14,13 @@ use daedalus_cpu::chip::{
     McuCalibrationDriftMonitor, McuDmaBusContentionMonitor, McuDualCoreBalanceMonitor,
     McuExposureTelemetryMonitor, McuFleetPeerTable, McuFramePacerDiscipline, McuMaxLatencyGuard,
     McuMemoryHeadroomMonitor, McuNetworkHealthMonitor, McuPipelineStageProfiler,
-    McuPowerRailMonitor, McuSerialTunnelMonitor, McuSystemHealthRollup,
+    McuPowerRailMonitor, McuSensorModeGovernor, McuSerialTunnelMonitor, McuSystemHealthRollup,
     McuThermalOpticsCompensator, McuVisionSessionLedger, MemoryHeadroomConfig,
-    MemoryHeadroomSample, NetAddrMode, NetHealthConfig, NetPollSample, PeerUpdate, PowerRailConfig,
-    ResetCause, RollupSubsystem, SerialTunnelConfig, SerialTunnelKind, SerialTunnelSample,
-    StageProfilerSummary, SubsystemVerdict, SystemHealthInputs, ThermalOpticsConfig,
-    VisionSessionConfig, write_health_rollup_json,
+    MemoryHeadroomSample, ModeGovernorConfig, ModeWindowSample, NetAddrMode, NetHealthConfig,
+    NetPollSample, PeerUpdate, PowerRailConfig, ResetCause, RollupSubsystem, SensorModeProfile,
+    SerialTunnelConfig, SerialTunnelKind, SerialTunnelSample, StageProfilerSummary,
+    SubsystemVerdict, SystemHealthInputs, ThermalOpticsConfig, VisionSessionConfig,
+    write_health_rollup_json,
 };
 
 #[test]
@@ -182,7 +183,26 @@ fn all_nine_live_monitors_healthy_mixed_and_saturated() {
     let mut optics: McuThermalOpticsCompensator = McuThermalOpticsCompensator::new(to_cfg);
     let _ = optics.compensate(250);
 
-    // All 15 healthy -> Ok, score = 1000, mask = 0x7FFF.
+    // 16. Sensor mode governor (healthy optimal fastest mode).
+    let mut mg_cfg = ModeGovernorConfig::new();
+    mg_cfg.downshift_breaches = 1;
+    let mut mode_gov: McuSensorModeGovernor<3> = McuSensorModeGovernor::new(mg_cfg);
+    let _ = mode_gov.register_mode(SensorModeProfile::new(
+        "640_120", 640, 480, 8_333, 8_000, 6_000,
+    ));
+    let _ = mode_gov.register_mode(SensorModeProfile::new(
+        "640_60", 640, 480, 16_667, 16_000, 12_000,
+    ));
+    let _ = mode_gov.register_mode(SensorModeProfile::new(
+        "320_30", 320, 240, 33_333, 32_000, 24_000,
+    ));
+    let _ = mode_gov.evaluate_window(ModeWindowSample {
+        loop_max_us: 6_000,
+        exposure_us: 3_000,
+        temp_c_x10: 450,
+    });
+
+    // All 16 healthy -> Ok, score = 1000, full u16 mask = 0xFFFF.
     let p_snap = power.snapshot();
     let f_snap = peers.snapshot();
     let s_snap = StageProfilerSummary::from_profiler(&stages);
@@ -198,6 +218,7 @@ fn all_nine_live_monitors_healthy_mixed_and_saturated() {
     let dma_snap = dma.snapshot();
     let bl_snap = boot_loop.snapshot();
     let to_snap = optics.snapshot();
+    let sm_snap = mode_gov.snapshot();
 
     let all_ok = evaluator.evaluate(&SystemHealthInputs {
         power: Some(&p_snap),
@@ -215,12 +236,13 @@ fn all_nine_live_monitors_healthy_mixed_and_saturated() {
         dma_bus: Some(&dma_snap),
         boot_loop: Some(&bl_snap),
         thermal_optics: Some(&to_snap),
+        sensor_mode_gov: Some(&sm_snap),
     });
     assert_eq!(all_ok.overall, SubsystemVerdict::Ok);
     assert_eq!(all_ok.health_score_permille, 1_000);
-    assert_eq!(all_ok.active_count, 15);
-    assert_eq!(all_ok.ok_count, 15);
-    assert_eq!(all_ok.active_subsystem_mask, 0x7FFF);
+    assert_eq!(all_ok.active_count, 16);
+    assert_eq!(all_ok.ok_count, 16);
+    assert_eq!(all_ok.active_subsystem_mask, 0xFFFF);
     assert_eq!(all_ok.worst_subsystem, None);
     assert_eq!(all_ok.worst_subsystem_tag, [0; 8]);
 
@@ -254,15 +276,74 @@ fn all_nine_live_monitors_healthy_mixed_and_saturated() {
         dma_bus: Some(&dma_snap),
         boot_loop: Some(&bl_snap),
         thermal_optics: Some(&to_snap),
+        sensor_mode_gov: Some(&sm_snap),
     });
     assert_eq!(mixed.overall, SubsystemVerdict::Critical);
-    assert_eq!(mixed.ok_count, 12);
+    assert_eq!(mixed.ok_count, 13);
     assert_eq!(mixed.warn_count, 1);
     assert_eq!(mixed.degraded_count, 1);
     assert_eq!(mixed.critical_count, 1);
     assert_eq!(mixed.health_score_permille, 325);
     assert_eq!(mixed.worst_subsystem, Some(RollupSubsystem::FramePacer));
     assert_eq!(mixed.worst_subsystem_tag, *b"pacer\0\0\0");
+
+    // SensorModeGov escalation: SteppedDown -> Warn, ExposureCapped -> Degraded, ThermalCapped -> Critical.
+    let _ = mode_gov.evaluate_window(ModeWindowSample {
+        loop_max_us: 9_500,
+        exposure_us: 3_000,
+        temp_c_x10: 500,
+    });
+    let sm_warn = mode_gov.snapshot();
+    let sm_warn_r = evaluator.evaluate(&SystemHealthInputs {
+        sensor_mode_gov: Some(&sm_warn),
+        ..SystemHealthInputs::default()
+    });
+    assert_eq!(sm_warn_r.overall, SubsystemVerdict::Warn);
+    assert_eq!(
+        sm_warn_r.worst_subsystem,
+        Some(RollupSubsystem::SensorModeGov)
+    );
+    assert_eq!(sm_warn_r.worst_subsystem_tag, *b"mode\0\0\0\0");
+    assert_eq!(
+        sm_warn_r
+            .get(RollupSubsystem::SensorModeGov)
+            .unwrap()
+            .detail,
+        1
+    );
+
+    let _ = mode_gov.evaluate_window(ModeWindowSample {
+        loop_max_us: 9_000,
+        exposure_us: 15_000,
+        temp_c_x10: 500,
+    });
+    let sm_deg = mode_gov.snapshot();
+    let sm_deg_r = evaluator.evaluate(&SystemHealthInputs {
+        sensor_mode_gov: Some(&sm_deg),
+        ..SystemHealthInputs::default()
+    });
+    assert_eq!(sm_deg_r.overall, SubsystemVerdict::Degraded);
+    assert_eq!(
+        sm_deg_r.get(RollupSubsystem::SensorModeGov).unwrap().detail,
+        2
+    );
+
+    let _ = mode_gov.evaluate_window(ModeWindowSample {
+        loop_max_us: 9_000,
+        exposure_us: 3_000,
+        temp_c_x10: 820,
+    });
+    let sm_crit = mode_gov.snapshot();
+    let sm_crit_r = evaluator.evaluate(&SystemHealthInputs {
+        sensor_mode_gov: Some(&sm_crit),
+        ..SystemHealthInputs::default()
+    });
+    assert_eq!(sm_crit_r.overall, SubsystemVerdict::Critical);
+    assert_eq!(
+        sm_crit_r.worst_subsystem,
+        Some(RollupSubsystem::SensorModeGov)
+    );
+    assert_eq!(sm_crit_r.worst_subsystem_tag, *b"mode\0\0\0\0");
 
     // ThermalOptics escalation: Compensating -> Warn, Clamped -> Degraded, OutOfRange -> Critical.
     let _ = optics.compensate(750); // -10 permille -> Compensating

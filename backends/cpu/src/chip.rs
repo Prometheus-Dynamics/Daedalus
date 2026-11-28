@@ -47,6 +47,7 @@ mod mcu_focus_assist;
 mod mcu_frame_budget;
 mod mcu_frame_budget_governor;
 mod mcu_frame_pacer;
+mod mcu_health_beacon;
 mod mcu_health_rollup;
 mod mcu_latency_guard;
 mod mcu_link_health;
@@ -298,6 +299,11 @@ pub use mcu_frame_pacer::{
     DEFAULT_STALLED_VSYNC_TIMEOUTS, FramePacerDisciplineConfig, FramePacerSnapshot,
     FramePacingHealth, FramePacingOutcome, FramePacingSample, FrameSlipClass, FrameSlipCounts,
     McuFramePacerDiscipline, PacingLatencyStats, classify_frame_period, write_frame_pacer_json,
+};
+pub use mcu_health_beacon::{
+    BEACON_TEMP_NA, BEACON_WORST_NONE, HEALTH_BEACON_LEN, HEALTH_BEACON_MAGIC, HealthBeaconError,
+    HealthBeaconMeta, McuCompactHealthBeacon, fnv1a_node_id_hash, pack_rollup_verdicts,
+    unpack_verdict, write_health_beacon_json,
 };
 pub use mcu_health_rollup::{
     DEFAULT_CRITICAL_PENALTY_PERMILLE, DEFAULT_DEGRADED_PENALTY_PERMILLE,
