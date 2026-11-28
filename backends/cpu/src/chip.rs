@@ -67,6 +67,7 @@ mod mcu_telemetry_mux;
 mod mcu_thermal_power;
 mod mcu_vision_mode;
 mod mcu_vision_orchestrator;
+mod mcu_vision_session;
 mod mcu_watchdog;
 mod memory;
 mod metrics;
@@ -387,6 +388,14 @@ pub use mcu_vision_orchestrator::{
     McuVisionRuntimeOrchestrator, ORCHESTRATOR_ACK_WINDOW, ORCHESTRATOR_CMD_CAP,
     ORCHESTRATOR_MAX_ALERTS, ORCHESTRATOR_STATS_WINDOW, RuntimeFrameInput, RuntimeFramePlan,
     RuntimeOrchestratorConfig,
+};
+pub use mcu_vision_session::{
+    DEFAULT_VISION_BLIND_DROPOUT, DEFAULT_VISION_INTERMITTENT_DROPOUT,
+    DEFAULT_VISION_INTERMITTENT_PERMILLE, DEFAULT_VISION_LOCKED_PERMILLE,
+    DEFAULT_VISION_MAX_FULL_SEARCH_PERMILLE, DEFAULT_VISION_SESSION_OCTAVES,
+    DEFAULT_VISION_SESSION_WINDOW, McuVisionSessionLedger, VisionDistStats, VisionSessionConfig,
+    VisionSessionCounts, VisionSessionOutcome, VisionSessionSample, VisionSessionSnapshot,
+    VisionTrackingHealth, popcount_u64, write_vision_session_json,
 };
 pub use mcu_watchdog::{
     DEFAULT_WATCHDOG_TASKS, DEFAULT_WATCHDOG_WINDOW, HeartbeatGapStats, McuWatchdogSupervisor,
