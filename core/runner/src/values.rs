@@ -1,7 +1,7 @@
 //! Moving whole values in and out of a loaded graph, and the helpers a step body uses to write an
 //! owned output. The raw cells stay the step interface; this is the safe layer over them.
 
-use daedalus_abi::{Slot, SlotState};
+use daedalus_abi::{SharedForeign, Slot, SlotState};
 use daedalus_types::{SpaceIndex, TypeIndex};
 use daedalus_value::{Decision, DropReason, Value};
 
@@ -303,6 +303,50 @@ pub fn settle_forwards(cells: &mut [Slot], inputs: usize) {
             hand_on(input, out);
         }
     }
+}
+
+/// Writes a foreign value into an output cell, releasing the cell's previous payload: the count
+/// moves into the cell, whose `data` is the handle's data and whose `cap` is the record. In a
+/// plugin, only a value whose record is not its own is written this way: one the plugin made goes
+/// to its host through the room (`daedalus_abi::output_foreign`), so the host keeps the plugin
+/// loaded while it holds the value.
+pub fn put_foreign(cell: &mut Slot, ty: TypeIndex, space: SpaceIndex, value: SharedForeign) {
+    let data = value.handle().data();
+    let record = value.into_record();
+    let raw = Slot {
+        state: SlotState::Full as u32,
+        space: u32::from(space.0),
+        type_index: ty.0,
+        owner: daedalus_abi::OWNER_FOREIGN,
+        version: 0,
+        reserved: 0,
+        data: data.cast::<u8>().cast_mut(),
+        len: 0,
+        cap: record.as_ptr().expose_provenance(),
+    };
+    put(cell, raw);
+}
+
+/// Takes the count a full foreign cell holds, and leaves the cell moved, so the runner doesn't
+/// release it again. From a [`LENT`] cell the value gets a count of its own, and the cell stays
+/// as it is.
+pub fn take_foreign(slot: &mut Slot) -> Option<SharedForeign> {
+    if slot.reserved & LENT != 0 {
+        return share_foreign(slot);
+    }
+    daedalus_abi::input_foreign(slot)?;
+    let record = core::ptr::NonNull::new(core::ptr::with_exposed_provenance_mut::<
+        daedalus_abi::ForeignRecord,
+    >(slot.cap))?;
+    slot.state = SlotState::Moved as u32;
+    // SAFETY: the cell held one count on the record, and that count moves into the value, which
+    // is what the cell now no longer holds.
+    Some(unsafe { SharedForeign::from_record(record) })
+}
+
+/// Another count on a full foreign cell's value. The cell keeps its own.
+pub fn share_foreign(slot: &Slot) -> Option<SharedForeign> {
+    daedalus_abi::retain_foreign(slot)
 }
 
 /// Takes the count a full handed cell holds, and leaves the cell moved, so the runner doesn't

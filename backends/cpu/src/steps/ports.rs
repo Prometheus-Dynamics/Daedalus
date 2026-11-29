@@ -89,6 +89,12 @@ pub fn read<'a, T: 'static, C: ConstTable>(
     } else {
         consts.slot(at)?
     };
+    // A value held by a foreign handle is read as another count on it, kept for the call, wherever
+    // it came from: it has no wire form, and crosses a plugin's boundary as it is.
+    if let Some(foreign) = kind.foreign {
+        *hold = daedalus_runner::share_foreign(slot).map(foreign.from_shared);
+        return hold.as_ref();
+    }
     // A constant is never a wire form.
     if wired(wire, at) && is_full(cell) {
         *hold = read_wire(slot, kind);
@@ -203,6 +209,14 @@ pub fn take<T: 'static, C: ConstTable>(
     kind: Kind<T>,
     wire: u32,
 ) -> Option<T> {
+    // A foreign handle's count is taken as it is, or shared from a cell that keeps it.
+    if let Some(foreign) = kind.foreign {
+        let shared = match is_full(cell) {
+            true => daedalus_runner::take_foreign(cell),
+            false => daedalus_runner::share_foreign(consts.slot(at)?),
+        };
+        return shared.map(foreign.from_shared);
+    }
     if is_full(cell) && wired(wire, at) {
         return read_wire(cell, kind);
     }
@@ -274,6 +288,10 @@ pub fn encode<T: Send + Sync + 'static, S: Keeper<T>>(
     cx: &mut daedalus_abi::StepCx,
     at: usize,
 ) {
+    // A value held by a foreign handle goes out as the handle, whoever reads it.
+    if let Some(foreign) = kind.foreign {
+        return put_foreign((foreign.into_shared)(value), slot, cx, at);
+    }
     #[cfg(feature = "alloc")]
     if keep == Keep::Wire
         && let Some(wire) = kind.wire
@@ -308,6 +326,34 @@ pub fn encode<T: Send + Sync + 'static, S: Keeper<T>>(
         Some(write) => write(&value, buf, slot),
         None => held.publish(value, keep, slot),
     }
+}
+
+/// Writes a foreign value as output `at`. One whose record this build made goes through the room
+/// its host lent, when there is one: so a plugin's value reaches its host as a handle, and the host
+/// keeps the plugin loaded while it holds it. Any other moves its count into the cell: in a host,
+/// or in a plugin handing on a value its host gave it.
+fn put_foreign(
+    shared: daedalus_abi::SharedForeign,
+    slot: &mut Slot,
+    cx: &mut daedalus_abi::StepCx,
+    at: usize,
+) {
+    if daedalus_abi::foreign_made_here(&shared) && cx.foreign_room(at).is_some() {
+        let handle = shared.handle().clone();
+        drop(shared);
+        daedalus_runner::put(slot, Slot::EMPTY);
+        // The room was there a moment ago, and nothing took it.
+        let _ = daedalus_abi::output_foreign(cx, slot, at, handle);
+        return;
+    }
+    // The unstamped indexes, as for handed bytes: the value keeps the type and space its producer
+    // gave it.
+    daedalus_runner::put_foreign(
+        slot,
+        daedalus_types::TypeIndex(0),
+        daedalus_types::SpaceIndex(0),
+        shared,
+    );
 }
 
 /// Writes `value`'s wire form, for an output placed in `cpu.wire`: in the cell's own bytes when it

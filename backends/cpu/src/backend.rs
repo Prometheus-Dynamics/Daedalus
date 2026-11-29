@@ -140,7 +140,9 @@ fn wire_reads(
                     "decoded from its wire form in cpu.wire, where a worker reads or wrote it",
                 ),
             }),
-            WireRead::Viewed => {}
+            // A foreign handle crosses as it is: from a plugin, or into one. A worker has none to
+            // give, since a handle doesn't leave its process.
+            WireRead::Viewed | WireRead::Held => {}
         }
     }
     let fan_ports = usize::from(body.inputs).saturating_sub(shape.map_or(0, |shape| {

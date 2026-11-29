@@ -115,7 +115,7 @@ pub use step::{Queue, SlotKind, SlotSpec, SlotStamp, StepMeta};
 pub use telemetry::Counters;
 pub use tick::TickReport;
 pub use values::{Fed, LENT, hand_on, put, put_inline, settle_forwards};
-pub use values::{put_handed, share_handed, take_handed};
+pub use values::{put_foreign, put_handed, share_foreign, share_handed, take_foreign, take_handed};
 #[cfg(feature = "alloc")]
 pub use values::{put_shared, put_typed};
 

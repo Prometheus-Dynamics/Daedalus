@@ -104,6 +104,7 @@ macro_rules! __daedalus_body {
             $crate::__cpu::check_wire(__setup, &[$((
                 $crate::__cpu::OutputNames::output_name(&$decl, $oat),
                 { const __KIND: $crate::__cpu::Kind<$oty> = $crate::__kind!($oty); __KIND.wire.is_some() },
+                { const __KIND: $crate::__cpu::Kind<$oty> = $crate::__kind!($oty); __KIND.foreign.is_some() },
                 ::core::any::type_name::<$oty>(),
             )),*])?;
             let mut __consts = $crate::__cpu::consts_for(__setup, $fixed);
@@ -355,7 +356,10 @@ macro_rules! __wire_read {
     };
     ($role:ident: $ty:ty) => {{
         const __KIND: $crate::__cpu::Kind<$ty> = $crate::__kind!($ty);
-        $crate::__cpu::WireRead::of(__KIND.wire.is_some(), false)
+        match __KIND.foreign.is_some() {
+            true => $crate::__cpu::WireRead::Held,
+            false => $crate::__cpu::WireRead::of(__KIND.wire.is_some(), false),
+        }
     }};
 }
 
@@ -460,7 +464,8 @@ macro_rules! __kind {
     ($ty:ty) => {{
         #[allow(unused_imports)]
         use $crate::__cpu::{
-            NotBytes as _, NotClone as _, NotCopy as _, NotHandle as _, NotLit as _, NotWire as _,
+            NotBytes as _, NotClone as _, NotCopy as _, NotForeign as _, NotHandle as _,
+            NotLit as _, NotWire as _,
         };
         $crate::__cpu::Kind::<$ty> {
             read: $crate::__cpu::CopyOf::<$ty>::READ,
@@ -471,6 +476,7 @@ macro_rules! __kind {
             handle: $crate::__cpu::HandleOf::<$ty>::HANDLE,
             from_bytes: $crate::__cpu::BytesOf::<$ty>::FROM,
             wire: $crate::__cpu::WireOf::<$ty>::WIRE,
+            foreign: $crate::__cpu::ForeignOf::<$ty>::FOREIGN,
         }
     }};
 }

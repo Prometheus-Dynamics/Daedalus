@@ -5,7 +5,8 @@
 
 pub use daedalus_abi::{
     ForeignHandle, ForeignInterface, ForeignInterfaceInfo, ForeignInterfaceMismatch, ForeignOwner,
-    ForeignRef, ProvideForeign, SharedForeign, foreign_layout_hash, foreign_records_made,
+    ForeignRef, ForeignTyped, ProvideForeign, SharedForeign, foreign_layout_hash,
+    foreign_records_made,
 };
 use daedalus_types::{SpaceIndex, TypeIndex};
 
