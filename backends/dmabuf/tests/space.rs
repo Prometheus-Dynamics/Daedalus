@@ -146,7 +146,9 @@ mod foreign {
     use daedalus_abi::{ForeignHandle, SharedForeign, Slot, SlotState, Slots, StepCx, StepEnd};
     use daedalus_abi::{foreign_interface, provide_foreign, provide_foreign_set};
     use daedalus_backend::Backend;
-    use daedalus_dmabuf::{DmaBufInterface, DmaBufMemory, DmaBufTable};
+    use daedalus_dmabuf::{
+        BytesInterface, BytesTable, DmaBufInterface, DmaBufMemory, DmaBufTable, bytes_ptr,
+    };
     use daedalus_types::{SpaceIndex, TypeIndex, TypeKey};
 
     foreign_interface! {
@@ -199,6 +201,18 @@ mod foreign {
     /// A frame whose handle offers its own interface only.
     struct Bare;
     provide_foreign!(Bare: FrameFace = &FRAME);
+
+    /// A frame in host memory, whose handle offers a dma-buf (by its type) and its bytes.
+    struct Hosted(Vec<u8>);
+    bytes_ptr!(hosted_bytes: Hosted => |hosted: &Hosted| hosted.0.as_slice());
+    static HOSTED: BytesTable = BytesTable { ptr: hosted_bytes };
+    provide_foreign_set!(Hosted: [FrameFace = &FRAME, DmaBufInterface = &DMABUF, BytesInterface = &HOSTED]);
+
+    /// A frame whose handle offers its bytes and no dma-buf.
+    struct OnlyBytes(Vec<u8>);
+    bytes_ptr!(only_bytes: OnlyBytes => |only: &OnlyBytes| only.0.as_slice());
+    static ONLY: BytesTable = BytesTable { ptr: only_bytes };
+    provide_foreign_set!(OnlyBytes: [FrameFace = &FRAME, BytesInterface = &ONLY]);
 
     fn frame() -> Arc<Frame> {
         let fd = OwnedFd::from(std::fs::File::open("/dev/null").expect("opens"));
@@ -276,7 +290,9 @@ mod foreign {
         let (end, reason, ..) = moved("dmabuf.from_host:test.frame", handle);
         assert!(matches!(end, StepEnd::Fault), "{reason}");
         assert!(
-            reason.contains("daedalus:dmabuf") && reason.contains("`test:frame` v1"),
+            reason.contains("daedalus:dmabuf")
+                && reason.contains("daedalus:bytes")
+                && reason.contains("`test:frame` v1"),
             "named: {reason}"
         );
         let handle = ForeignHandle::from_arc::<Bare, FrameFace>(Arc::clone(&bare));
@@ -289,20 +305,63 @@ mod foreign {
     }
 
     #[test]
-    fn a_handle_whose_descriptor_is_negative_lends_no_dmabuf() {
+    fn a_descriptor_of_minus_one_lends_no_dmabuf_and_the_bytes_go_instead() {
         let _one = one();
-        let frame = frame();
+        FD.store(daedalus_dmabuf::NO_DMABUF, Ordering::SeqCst);
+        // Its type offers a dma-buf, and this value is in none: with nothing else, refused.
+        let frame = Arc::new(Frame(OwnedFd::from(
+            std::fs::File::open("/dev/null").expect("opens"),
+        )));
         let handle = ForeignHandle::from_arc_set(Arc::clone(&frame));
-        FD.store(-1, Ordering::SeqCst);
+        assert!(matches!(daedalus_dmabuf::lent_dmabuf(&handle), Ok(None)));
+        let (end, reason, ..) = moved("dmabuf.from_host:test.frame", handle);
+        assert!(matches!(end, StepEnd::Fault), "{reason}");
         assert!(
-            daedalus_dmabuf::lent_dmabuf(&handle).is_none(),
-            "no descriptor, no dma-buf"
+            reason.contains("daedalus:dmabuf") && reason.contains("daedalus:bytes"),
+            "named: {reason}"
+        );
+        // With its bytes, and with its bytes alone, it moves in.
+        let hosted = Arc::new(Hosted(vec![3; 16]));
+        let only = Arc::new(OnlyBytes(vec![4; 16]));
+        for (handle, what) in [
+            (
+                ForeignHandle::from_arc_set(Arc::clone(&hosted)),
+                "fd -1 and bytes",
+            ),
+            (
+                ForeignHandle::from_arc_set(Arc::clone(&only)),
+                "bytes alone",
+            ),
+        ] {
+            assert!(
+                matches!(daedalus_dmabuf::lent_memory(&handle), Ok(daedalus_dmabuf::LentMemory::Bytes(bytes)) if bytes.len() == 16),
+                "{what}"
+            );
+            let (end, reason, [input, output], _) = moved("dmabuf.from_host:test.frame", handle);
+            assert!(matches!(end, StepEnd::Done), "{what}: {reason}");
+            assert!(input == 0 && output != 0, "{what}: handed on");
+        }
+        assert_eq!(Arc::strong_count(&frame), 1, "let go once");
+        assert_eq!(Arc::strong_count(&hosted), 1, "let go once");
+        assert_eq!(Arc::strong_count(&only), 1, "let go once");
+    }
+
+    #[test]
+    fn any_other_negative_descriptor_is_refused_whatever_else_is_offered() {
+        let _one = one();
+        FD.store(-2, Ordering::SeqCst);
+        let hosted = Arc::new(Hosted(vec![3; 16]));
+        let handle = ForeignHandle::from_arc_set(Arc::clone(&hosted));
+        assert_eq!(
+            daedalus_dmabuf::lent_dmabuf(&handle).err(),
+            Some(daedalus_dmabuf::BadDescriptor(-2))
         );
         let (end, reason, ..) = moved("dmabuf.from_host:test.frame", handle);
         assert!(
             matches!(end, StepEnd::Fault),
             "refused on the way in: {reason}"
         );
-        assert_eq!(Arc::strong_count(&frame), 1, "let go once");
+        assert!(reason.contains("descriptor -2"), "named: {reason}");
+        assert_eq!(Arc::strong_count(&hosted), 1, "let go once");
     }
 }

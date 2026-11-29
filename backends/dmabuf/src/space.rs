@@ -107,7 +107,7 @@ impl<T: DmaBufBacked> OwnedStep for Hand<T> {
 }
 
 /// Hands a value held by a foreign handle on from one space to the other, as [`Hand`] does a
-/// typed one: its count moves, and on the way in its handle must lend a dma-buf.
+/// typed one: its count moves, and on the way in its handle must lend a dma-buf or bytes.
 #[cfg(target_os = "linux")]
 struct HandForeign {
     needs_dmabuf: bool,
@@ -125,13 +125,12 @@ impl OwnedStep for HandForeign {
                 "a dma-buf move was given a value with no foreign handle",
             );
         };
-        if self.needs_dmabuf && crate::lent_dmabuf(handle).is_none() {
-            let reason = format!(
-                "a value whose handle offers no `daedalus:dmabuf` (it is `{}` v{}) can't be moved into dma-buf memory",
-                handle.interface().key(),
-                handle.interface().version
-            );
-            return fault(cx, &reason);
+        // Into the space, the value must lend memory to read: its dma-buf, or, in none, its
+        // bytes, which whoever takes it from here copies.
+        if self.needs_dmabuf
+            && let Err(not) = crate::lent_memory(handle)
+        {
+            return fault(cx, &format!("can't move into dma-buf memory: {not}"));
         }
         let Some(value) = daedalus_runner::take_foreign(input) else {
             return fault(cx, "a dma-buf move couldn't take its value");
