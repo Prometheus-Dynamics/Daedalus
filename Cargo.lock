@@ -763,6 +763,7 @@ dependencies = [
 name = "daedalus-dma-sys"
 version = "3.0.1-dev"
 dependencies = [
+ "daedalus-abi",
  "libc",
 ]
 
@@ -772,6 +773,7 @@ version = "3.0.1-dev"
 dependencies = [
  "daedalus-abi",
  "daedalus-backend",
+ "daedalus-dma-sys",
  "daedalus-runner",
  "daedalus-types",
 ]

@@ -106,6 +106,56 @@ impl<T: DmaBufBacked> OwnedStep for Hand<T> {
     }
 }
 
+/// Hands a value held by a foreign handle on from one space to the other, as [`Hand`] does a
+/// typed one: its count moves, and on the way in its handle must lend a dma-buf.
+#[cfg(target_os = "linux")]
+struct HandForeign {
+    needs_dmabuf: bool,
+}
+
+#[cfg(target_os = "linux")]
+impl OwnedStep for HandForeign {
+    fn run(&mut self, slots: &mut Slots, cx: &mut StepCx) -> StepEnd {
+        let Some(input) = slots.cell(0) else {
+            return fault(cx, "a dma-buf move has no input");
+        };
+        let Some(handle) = daedalus_abi::input_foreign(input) else {
+            return fault(
+                cx,
+                "a dma-buf move was given a value with no foreign handle",
+            );
+        };
+        if self.needs_dmabuf && crate::lent_dmabuf(handle).is_none() {
+            let reason = format!(
+                "a value whose handle offers no `daedalus:dmabuf` (it is `{}` v{}) can't be moved into dma-buf memory",
+                handle.interface().key(),
+                handle.interface().version
+            );
+            return fault(cx, &reason);
+        }
+        let Some(value) = daedalus_runner::take_foreign(input) else {
+            return fault(cx, "a dma-buf move couldn't take its value");
+        };
+        let Some(out) = slots.cell(1) else {
+            return fault(cx, "a dma-buf move has no output");
+        };
+        daedalus_runner::put_foreign(out, UNSTAMPED.0, UNSTAMPED.1, value);
+        StepEnd::Done
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn to_host_foreign(_: &CompileCx<'_>) -> Result<Step, Refusal> {
+    Ok(Step::boxed(HandForeign {
+        needs_dmabuf: false,
+    }))
+}
+
+#[cfg(target_os = "linux")]
+fn from_host_foreign(_: &CompileCx<'_>) -> Result<Step, Refusal> {
+    Ok(Step::boxed(HandForeign { needs_dmabuf: true }))
+}
+
 fn to_host<T: DmaBufBacked>(_: &CompileCx<'_>) -> Result<Step, Refusal> {
     Ok(Step::boxed(Hand::<T> {
         needs_dmabuf: false,
@@ -152,6 +202,41 @@ impl DmaBufMemory {
                 to: Cow::Borrowed(SPACE),
                 cost: TransferCost::Handoff,
                 make: from_host::<T>,
+            },
+        ];
+        for transfer in moves {
+            if self.transfers.iter().all(|have| have.id != transfer.id) {
+                self.transfers.push(transfer);
+            }
+        }
+        self
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl DmaBufMemory {
+    /// Lists the type `key`, whose values are held by a foreign handle that offers
+    /// `daedalus:dmabuf`, as one whose values can be in the dma-buf space. A value is handed
+    /// between the space and the host as it is: its count moves. One whose handle lends no
+    /// dma-buf faults on the way in, naming the interface it has.
+    #[must_use]
+    pub fn with_foreign(mut self, key: daedalus_types::TypeKey) -> DmaBufMemory {
+        let moves = [
+            Transfer {
+                id: intern(format!("dmabuf.to_host:{}", key.as_str())),
+                key: Some(key.clone()),
+                from: Cow::Borrowed(SPACE),
+                to: Cow::Borrowed(HOST_SPACE),
+                cost: TransferCost::Handoff,
+                make: to_host_foreign,
+            },
+            Transfer {
+                id: intern(format!("dmabuf.from_host:{}", key.as_str())),
+                key: Some(key),
+                from: Cow::Borrowed(HOST_SPACE),
+                to: Cow::Borrowed(SPACE),
+                cost: TransferCost::Handoff,
+                make: from_host_foreign,
             },
         ];
         for transfer in moves {
