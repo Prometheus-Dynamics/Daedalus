@@ -10,6 +10,7 @@
 use core::mem::{align_of, offset_of, size_of};
 
 use crate::foreign::{ForeignHandle, ForeignInterfaceInfo, ForeignOwner};
+use crate::foreign_cell::ForeignRecord;
 use crate::shape::{AbiDesc, FieldInfo, ShapeDesc, ShapeInfo};
 use crate::{
     AbiVersion, BackendTable, BoundaryPort, BytesC, CodecC, ConstC, DetailSink, Fence, FencePoll,
@@ -93,7 +94,7 @@ pub const SHAPES: &[ShapeInfo] = shapes! {
     6 frozen Slots { cells, len, reserved }
     7 frozen DetailSink { context, write }
     #[cfg(not(daedalus_abi_baseline))]
-    8 growable StepCx { at, reason_len, reason, cancel, progress, flags, code, now_ns, handover | detail, step, metrics_len, metrics, handover_more, handover_more_len }
+    8 growable StepCx { at, reason_len, reason, cancel, progress, flags, code, now_ns, handover | detail, step, metrics_len, metrics, handover_more, handover_more_len, foreign_more, foreign_more_len }
     #[cfg(daedalus_abi_baseline)]
     8 growable StepCx { at, reason_len, reason, cancel, progress, flags, code, now_ns, handover }
     9 frozen StepEnd { }
@@ -121,6 +122,7 @@ pub const SHAPES: &[ShapeInfo] = shapes! {
     28 frozen MetricCell { sum, count, max }
     29 frozen ConstC { node, reserved, port, value, len }
     30 frozen InnerEdgeC { from_node, to_node, from_port, to_port, reserved }
+    31 frozen ForeignRecord { refs, handle, keep, keep_drop, recycle, home }
 };
 
 const COUNT: usize = SHAPES.len();

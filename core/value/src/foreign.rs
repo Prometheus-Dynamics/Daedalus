@@ -3,29 +3,32 @@
 
 #![cfg(feature = "std")]
 
-use alloc::sync::Arc;
-
 pub use daedalus_abi::{
     ForeignHandle, ForeignInterface, ForeignInterfaceInfo, ForeignInterfaceMismatch, ForeignOwner,
-    ForeignRef, ProvideForeign, foreign_layout_hash,
+    ForeignRef, ProvideForeign, SharedForeign, foreign_layout_hash, foreign_records_made,
 };
 use daedalus_types::{SpaceIndex, TypeIndex};
 
 use crate::{Owner, Value};
 
 impl Value {
-    /// A value owned through `handle`. Cloning the value shares it, and the last holder to let go
-    /// releases the handle, once.
+    /// A value owned through `handle`, in a cell of its own kind (`OwnerKind::Foreign`), so it can
+    /// cross a plugin boundary. Cloning the value counts on it, and the last holder to let go
+    /// releases the handle, once. Its record comes from a pool: a steady stream of values makes
+    /// none once the pool has grown to it.
     pub fn foreign(ty: TypeIndex, space: SpaceIndex, handle: ForeignHandle) -> Value {
         Value {
             ty,
             space,
-            owner: Owner::Typed(Arc::new(handle)),
+            owner: Owner::Foreign(SharedForeign::new(handle)),
         }
     }
 
     /// The handle, if this value is owned that way.
     pub fn foreign_handle(&self) -> Option<&ForeignHandle> {
-        self.typed()
+        match &self.owner {
+            Owner::Foreign(shared) => Some(shared.handle()),
+            _ => None,
+        }
     }
 }

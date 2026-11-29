@@ -86,12 +86,34 @@ impl OwnedStep for Hand {
 pub struct PluginBackend {
     plugin: Arc<Plugin>,
     index: usize,
+    /// The types whose values cross to and from the plugin as foreign handles.
+    #[cfg(not(daedalus_abi_baseline))]
+    foreign: Vec<daedalus_types::TypeKey>,
 }
 
 impl PluginBackend {
     /// The backend at `index` of `plugin`'s [`Plugin::backends`].
     pub fn new(plugin: Arc<Plugin>, index: usize) -> PluginBackend {
-        PluginBackend { plugin, index }
+        PluginBackend {
+            plugin,
+            index,
+            #[cfg(not(daedalus_abi_baseline))]
+            foreign: Vec::new(),
+        }
+    }
+
+    /// Lists `key` as a type whose values are held by foreign handles
+    /// (`daedalus_value::Value::foreign`, `Host::feed_foreign`). Such a value reaches a plugin's
+    /// node as it is, by reference, with no copy. A plugin built before foreign cells can't read
+    /// one, so a node of it with a port of a listed type is refused when the graph is planned,
+    /// naming the node, the port and the type.
+    #[cfg(not(daedalus_abi_baseline))]
+    #[must_use]
+    pub fn with_foreign(mut self, key: daedalus_types::TypeKey) -> PluginBackend {
+        if !self.foreign.contains(&key) {
+            self.foreign.push(key);
+        }
+        self
     }
 
     /// Every backend `plugin` brings, wrapped.
@@ -206,10 +228,50 @@ impl daedalus_backend::Backend for PluginBackend {
                 None => theirs.push(*node),
             }
         }
+        #[cfg(not(daedalus_abi_baseline))]
+        self.refuse_foreign(&theirs, id_of)?;
         if !theirs.is_empty() {
             units.extend(self.compile_theirs(&theirs, region, cx, id_of)?);
         }
         Ok(Compiled::Steps(units))
+    }
+}
+
+impl PluginBackend {
+    /// A plugin built before foreign cells is never given one: a node of it with a port of a type
+    /// listed as foreign (`with_foreign`) is refused, by the node, the port and the type. A value
+    /// a host port feeds reaches the plugin's space with no move, so the moves alone can't keep it
+    /// out.
+    #[cfg(not(daedalus_abi_baseline))]
+    fn refuse_foreign<'n>(
+        &self,
+        theirs: &[NodeIndex],
+        id_of: impl Fn(&NodeIndex) -> &'n str,
+    ) -> Result<(), Refusal> {
+        if self.foreign.is_empty() || self.inner().knows_foreign() {
+            return Ok(());
+        }
+        for node in theirs {
+            let id = id_of(node);
+            let Some(decl) = self.plugin.nodes().iter().find(|decl| decl.id == id) else {
+                continue;
+            };
+            for port in decl.inputs.iter().chain(&decl.outputs) {
+                let daedalus_registry::TypeRef::Key(key) = &port.ty else {
+                    continue;
+                };
+                if self.foreign.contains(key) {
+                    let reason = format!(
+                        "{id}.{}: its type `{}` is held by foreign handles, and the plugin was \
+                         built before foreign cells; build it again",
+                        port.name,
+                        key.as_str()
+                    );
+                    return Err(Refusal::new(vec![*node], &reason));
+                }
+            }
+        }
+        Ok(())
     }
 }
 

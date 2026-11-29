@@ -95,3 +95,50 @@ pub fn copy_fixture(name: &str) -> PathBuf {
     std::fs::copy(fixture_library(), &dest).expect("copy the fixture");
     dest
 }
+
+fn foreign_source() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testing/fixtures/dylib-foreign/Cargo.toml")
+}
+
+/// The foreign-value fixture, built by cargo into the test target directory.
+#[allow(dead_code)] // each test binary uses the fixtures it needs
+pub fn foreign_library() -> PathBuf {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            build(
+                foreign_source(),
+                "dylib-foreign-fixture",
+                "daedalus_dylib_foreign_fixture",
+                None,
+            )
+        })
+        .clone()
+}
+
+/// The foreign-value fixture built as a plugin made before foreign cells.
+#[allow(dead_code)] // each test binary uses the fixtures it needs
+pub fn foreign_baseline_library() -> PathBuf {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            build(
+                foreign_source(),
+                "dylib-foreign-fixture-baseline",
+                "daedalus_dylib_foreign_fixture",
+                Some("--cfg daedalus_abi_baseline"),
+            )
+        })
+        .clone()
+}
+
+/// A copy of the foreign-value fixture at `name`, a separate library to the loader.
+#[allow(dead_code)] // not every test binary copies a fixture
+pub fn copy_foreign_fixture(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("loader-copies");
+    std::fs::create_dir_all(&dir).expect("tmp dir");
+    let dest = dir.join(format!("foreign-{name}{}", std::env::consts::DLL_SUFFIX));
+    let _ = std::fs::remove_file(&dest);
+    std::fs::copy(foreign_library(), &dest).expect("copy the fixture");
+    dest
+}

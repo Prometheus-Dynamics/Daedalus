@@ -180,7 +180,7 @@ Rows ruled 2026-11-21 to 2026-11-23, in working order. Each is its own PR. No br
 - [ ] K5 A refusal of an edge that crosses a plugin's boundary names the reader: the host appends "read by <node>.<port>" to the plugin's words.
 - [ ] K6 An exported node port whose type has no key is refused at describe and load with a status and words, not a panic inside an `extern "C"` function that aborts the host. Failing test first.
 - [ ] K7 A plugin's entry carries full node declarations (labels, descriptions, units, defaults, ranges, config fields, metrics) across the one C boundary in the tagged-bytes shape, growable, with no compiler matching; config on plugin nodes folds in. Design (shape, an older plugin without it, tests) goes to the coordinator before anything is built.
-- [ ] K8 Frames by foreign handle across the plugin boundary.
+- [x] K8 Values held by foreign handles across the plugin boundary: owner word 7 on a `ForeignRecord`, the room in `StepCx`, a plugin built before it refused at planning, a plugin-made handle keeping its library ([foreign-values.md](docs/foreign-values.md#across-a-plugin-boundary)).
 - [ ] K9 `patch_const` offered across the plugin boundary, and a plugin config's self-check (needs K7).
 - [ ] K10 Take a plugin out, in process and over the service.
 - [ ] K11 Inventory over the service, with ports.

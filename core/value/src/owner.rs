@@ -21,6 +21,9 @@ pub enum Owner {
     Typed(alloc::sync::Arc<dyn core::any::Any + Send + Sync>),
     /// Bytes a plugin handed over, held by one count. No allocation to hold or to take.
     Handed(crate::SharedBytes),
+    /// A value owned by code outside this build, held by one count on its handle's record
+    /// (`crate::foreign`).
+    Foreign(daedalus_abi::SharedForeign),
 }
 
 /// The `owner` field of a raw [`daedalus_abi::Slot`].
@@ -35,6 +38,8 @@ pub enum OwnerKind {
     Typed = 5,
     /// Bytes a plugin handed over: one count on a `HandedRecord`.
     Handed = 6,
+    /// A value owned outside this build: one count on a `ForeignRecord`.
+    Foreign = 7,
 }
 
 impl Owner {
@@ -49,6 +54,7 @@ impl Owner {
             #[cfg(feature = "alloc")]
             Owner::Typed(_) => OwnerKind::Typed,
             Owner::Handed(_) => OwnerKind::Handed,
+            Owner::Foreign(_) => OwnerKind::Foreign,
         }
     }
 }
