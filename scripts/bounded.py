@@ -578,7 +578,9 @@ def self_test():
                     ("a step that cleans up passes, in a TMPDIR of its own", code == 0),
                     ("no step's TMPDIR is left in the gate's", os.listdir(gate_tmp) == [])]
 
-        # A step that waits for another one: its bound counts from when it says it started.
+        # A step that waits for another one: its bound counts from when it says it started. Each
+        # check also asks that the step's output ended with it (`prompt`): by cause, as above,
+        # since a correct stop on a loaded machine can come later than any wall bound.
         signal_start = 'touch "$DAEDALUS_BOUND_STARTED"'
         waits = "# bound: 2 s (planted)\n# wait: 4 s (planted)\n"
 
@@ -586,8 +588,8 @@ def self_test():
             def one():
                 directory, _ = case(name)
                 gate_tmp, step_env = step_env_in(directory)
-                code, out, took, _ = step(directory, step_env, name, body, waits)
-                return [(checked[0], checked[1](code, out, took)),
+                code, out, late, ended = step(directory, step_env, name, body, waits)
+                return [(checked[0], checked[1](code, out, ended and late < GRACE)),
                         (f"no step's start mark is left in the gate's ({name})",
                          os.listdir(gate_tmp) == [])]
             return one
@@ -677,17 +679,16 @@ def self_test():
                  test_binaries, tmpdirs,
                  waiting("waited", f"sleep 3; {signal_start}; sleep 1",
                          ("a step that waited longer than its bound, then ran within it, passes",
-                          lambda code, out, took: code == 0 and out == "")),
+                          lambda code, out, prompt: code == 0 and out == "" and prompt)),
                  waiting("slow", f"{signal_start}; sleep 600",
                          ("a step past its bound once it has started fails, named",
-                          lambda code, out, took: code == TIMED_OUT
-                          and "slow: still running at its bound of 2 s" in out
-                          and took < 2 + GRACE + 3)),
+                          lambda code, out, prompt: code == TIMED_OUT
+                          and "slow: still running at its bound of 2 s" in out and prompt)),
                  waiting("stuck", "sleep 600",
                          ("a step still waiting at its wait bound fails, named",
-                          lambda code, out, took: code == TIMED_OUT
+                          lambda code, out, prompt: code == TIMED_OUT
                           and "stuck: still waiting to start at its wait bound of 4 s" in out
-                          and took < 4 + GRACE + 3)),
+                          and prompt)),
                  starved_work, past_its_bound, starved_spinner, quick]
         results = {}
         try:

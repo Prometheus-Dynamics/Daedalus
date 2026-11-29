@@ -48,6 +48,11 @@ static OTHER: OtherTable = OtherTable { tag: tag_77 };
 provide_foreign!(Thing: Probe = &PROBE);
 provide_foreign!(Thing: Other = &OTHER);
 
+/// What the host owns behind a handle that offers both interfaces.
+struct Both;
+
+daedalus_abi::provide_foreign_set!(Both: [Other = &OTHER, Probe = &PROBE]);
+
 /// The foreign tests count this build's records, so they run one at a time.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
@@ -303,4 +308,76 @@ fn a_foreign_mark_with_nothing_written_is_a_fault() {
     assert!(matches!(end, StepEnd::Fault), "{reason}");
     assert!(reason.contains("never wrote"), "{reason}");
     assert_eq!(out.state, SlotState::Empty as u32);
+}
+
+/// Runs `foreign.read` of `library` once on a cell holding `handle`, and gives what it ended with
+/// and its reason. Both cells' counts are let go after.
+fn read_alone(library: std::path::PathBuf, handle: ForeignHandle) -> (StepEnd, String) {
+    let (plugin, _) = open(library);
+    let backend = &plugin.backends()[0];
+    let (nodes, inputs, outputs) = (vec!["foreign.read"], vec![port(0)], vec![port(0)]);
+    let region = RegionIn {
+        nodes: &nodes,
+        inputs: &inputs,
+        outputs: &outputs,
+        consts: &[],
+        inner: &[],
+    };
+    let mut step = backend
+        .compile(&region)
+        .expect("compiles")
+        .pop()
+        .expect("a unit")
+        .step;
+    let shared = daedalus_abi::SharedForeign::new(handle);
+    let data = shared.handle().data();
+    let record = shared.into_record();
+    let mut cells = [
+        Slot {
+            state: SlotState::Full as u32,
+            owner: daedalus_abi::OWNER_FOREIGN,
+            data: data.cast::<u8>().cast_mut(),
+            cap: record.as_ptr().expose_provenance(),
+            ..Slot::EMPTY
+        },
+        Slot::EMPTY,
+    ];
+    let mut cx = StepCx::new();
+    let end = run_once(&mut step, &mut Slots::of(&mut cells), &mut cx);
+    let reason = cx.reason().to_owned();
+    release(step);
+    for cell in &cells {
+        if cell.state == SlotState::Full as u32 && cell.owner == daedalus_abi::OWNER_FOREIGN {
+            let record = std::ptr::with_exposed_provenance_mut(cell.cap);
+            // SAFETY: a full foreign cell holds one count on its record, let go here once.
+            drop(unsafe {
+                daedalus_abi::SharedForeign::from_record(std::ptr::NonNull::new(record).unwrap())
+            });
+        }
+    }
+    (end, reason)
+}
+
+#[test]
+fn a_reader_built_before_interface_sets_names_the_set_it_was_given() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let both = Arc::new(Both);
+    let handle = ForeignHandle::from_arc_set(Arc::clone(&both));
+    let (end, reason) = read_alone(foreign_baseline_library(), handle);
+    assert!(matches!(end, StepEnd::Fault), "{reason}");
+    assert!(
+        reason.contains("`fixture:probe` v1") && reason.contains("`daedalus:interfaces` v1"),
+        "the older reader names what it wanted and the set it found: {reason}"
+    );
+    assert_eq!(Arc::strong_count(&both), 1, "let go once");
+}
+
+#[test]
+fn a_reader_built_with_interface_sets_finds_its_interface_in_one() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let both = Arc::new(Both);
+    let handle = ForeignHandle::from_arc_set(Arc::clone(&both));
+    let (end, reason) = read_alone(copy_foreign_fixture("set"), handle);
+    assert!(matches!(end, StepEnd::Done), "{reason}");
+    assert_eq!(Arc::strong_count(&both), 1, "let go once");
 }

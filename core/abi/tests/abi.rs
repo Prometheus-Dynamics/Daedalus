@@ -109,6 +109,7 @@ const PINNED: &[(&str, u64)] = &[
     ("ConstC", 5450046140306820685),
     ("InnerEdgeC", 2589439798391290213),
     ("ForeignRecord", 11385974478615425164),
+    ("ForeignEntry", 884246115859002995),
 ];
 
 #[cfg(target_pointer_width = "64")]

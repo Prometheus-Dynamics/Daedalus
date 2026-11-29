@@ -66,6 +66,15 @@ for the interface it understands with `ForeignHandle::view::<I>()`. A handle tha
 interface (by key, version or layout hash) is refused with an error that names both, before
 anything is read through it.
 
+One handle can offer several interfaces, for one value with one owner. `provide_foreign_set!(T:
+[A = &TABLE_A, B = &TABLE_B])` lists them, and `ForeignHandle::from_arc_set(value)` makes the
+handle. Its own interface is `daedalus:interfaces` v1 (`ForeignInterfaces`), whose table lists
+each interface with its table (`ForeignEntry`, a frozen shape). `view::<I>()` matches the handle's
+own interface first, then looks `I` up in the set. A handle of one interface is as before, and a
+producer opts in per handle. A reader built before sets sees only the handle's own interface, so
+its `view::<A>()` on a set is refused, naming `A` and `daedalus:interfaces` v1
+(`core/loader/tests/foreign.rs`).
+
 Writing an interface and a handle takes `unsafe` (`ForeignInterface` and `ProvideForeign` are
 unsafe traits, and the `foreign_interface!` and `provide_foreign!` macros expand to them). The
 workspace forbids unsafe code in this crate's tests, so the handle is not built in
