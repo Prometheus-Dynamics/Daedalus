@@ -455,6 +455,37 @@ impl<'a> Host<'a> {
         })
     }
 
+    /// Stores a payload of a type with no [`Typed`] impl in the input port `name`, under the key
+    /// `key`, and wakes its consumers: for a type a crate can't give a key of its own (one from a
+    /// crate that doesn't depend on Daedalus, which the orphan rule keeps from a `Typed` impl
+    /// anywhere else). The key is always named: it has to be the port's, or the value is refused
+    /// with [`HostError::FedType`], naming the port, the key it takes and the key named, and
+    /// nothing is stored.
+    ///
+    /// Nothing records which Rust type a key stands for, so the caller vouches that `T` is the
+    /// type the port's readers take. A reader checks the type it takes out (by `TypeId`), so a
+    /// value of another type under the right key fails that reader's step, in words; it is
+    /// never read as the wrong type. A type that has a key of its own is fed with
+    /// [`feed_typed`](Self::feed_typed), which checks it.
+    pub fn feed_typed_as<T: Send + Sync + 'static>(
+        &mut self,
+        name: &str,
+        key: &str,
+        value: std::sync::Arc<T>,
+    ) -> Result<FeedOutcome, HostError> {
+        let at = self.input_at(name)?;
+        if at.spec.key.as_str() != key {
+            return Err(HostError::FedType {
+                port: Label::new(name),
+                expected: Label::new(at.spec.key.as_str()),
+                fed: Label::new(key),
+            });
+        }
+        self.feed_by(name, at, |runner, spec| {
+            runner.feed_typed(spec.slot, spec.ty, spec.space, value)
+        })
+    }
+
     /// Declares the version of what the input port `name` delivers, or clears it so the port
     /// compares by identity. A reusable node's stamp uses this instead of the value's identity.
     pub fn set_input_version(&mut self, name: &str, version: Option<u64>) -> Result<(), HostError> {

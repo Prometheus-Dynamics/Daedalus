@@ -56,6 +56,13 @@ descriptor. A value of another type than the port's is refused with `HostError::
 which names the port, the type it takes and the type that was fed. The same bound is on
 `WireCodec::typed`, on a domain's `push_typed`, and on a sync group's host sink.
 
+On dev, `feed_typed` took any `T: Send + Sync + 'static`. A type that can't have a `Typed`
+impl (it comes from a crate that doesn't depend on Daedalus, and the orphan rule keeps the
+impl out of every other crate) is fed with `feed_typed_as(port, key, Arc<T>)`, naming the key
+its nodes declare (`port(name = "...", type_key = "...")`). The key has to be the port's, or it
+is refused with `HostError::FedType`. The type itself is the caller's word, and a node that
+reads a value of another type fails its step.
+
 ## Plugins that were built with their host
 
 On `dev` a host could load a dylib that was built in the same cargo run as itself
@@ -113,7 +120,7 @@ consumer wrote it; nothing on `next` keeps it.
 | `HostGraph::stop_handle` | `StreamGraph::stop_handle()`; `loaded.cancel_handle()` asks a running tick to stop |
 | `HostGraph::inbound_fd` | `StreamGraph::inbound_fd()`, and `wait_for_input(timeout)` |
 | `HostGraph::value_serializers` | A `ValueSerializers` the host builds and passes to `push_value` and `inspect_payload` |
-| `HostBridgeHandle::feed_payload` | `host.feed(port, Value)`, `feed_typed(port, Arc<T>)`, `feed_inline`, `feed_shared`, `feed_handed`; through a `StreamGraph`, `graph.input(port)` gives a handle with `feed` |
+| `HostBridgeHandle::feed_payload` | `host.feed(port, Value)`, `feed_typed(port, Arc<T>)`, `feed_typed_as(port, key, Arc<T>)`, `feed_inline`, `feed_shared`, `feed_handed`; through a `StreamGraph`, `graph.input(port)` gives a handle with `feed` |
 | `HostBridgeHandle::push` | `host.push_value(port, &HostValue, &serializers)`: a plain value, built into the port's type by that type's entry |
 | `Payload` | `daedalus_value::Value` |
 | `FeedOutcome` | `FeedOutcome { woke, dropped }` |

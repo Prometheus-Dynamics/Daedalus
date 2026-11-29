@@ -44,6 +44,8 @@ mod fusion_equivalence;
 mod handed_bytes;
 #[path = "inside.rs"]
 mod inside;
+#[path = "keyed_feed.rs"]
+mod keyed_feed;
 #[path = "list_view.rs"]
 mod list_view;
 #[cfg(feature = "merge")]
