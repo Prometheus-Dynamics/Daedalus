@@ -221,20 +221,78 @@ impl ForeignHandle {
         self.data
     }
 
-    /// The table, if this handle implements `I`.
+    /// A handle to `value`, offering every interface `O` lists ([`provide_foreign_set!`]): its
+    /// own interface is [`ForeignInterfaces`], and [`ForeignHandle::view`] finds each listed one
+    /// in it. One value, one owner, one count.
+    ///
+    /// [`provide_foreign_set!`]: crate::provide_foreign_set
+    #[cfg(feature = "alloc")]
+    #[cfg(not(daedalus_abi_baseline))]
+    pub fn from_arc_set<O: ProvideForeignSet>(value: alloc::sync::Arc<O>) -> ForeignHandle {
+        let data = alloc::sync::Arc::as_ptr(&value).cast();
+        // SAFETY: `data` stays alive as long as the owner made from the same `Arc`, and
+        // `ProvideForeignSet` promises every listed table works on it.
+        unsafe {
+            Self::from_raw_parts::<ForeignInterfaces>(
+                data,
+                O::interfaces(),
+                ForeignOwner::from_arc(value),
+            )
+        }
+    }
+
+    /// The table, if this handle implements `I`: as its own interface, or, for a handle that
+    /// offers several, as one of them. A build before interface sets sees only the handle's own
+    /// interface, so it names the set's key (`daedalus:interfaces`) in its mismatch.
     pub fn view<I: ForeignInterface>(&self) -> Result<ForeignRef<'_, I>, ForeignInterfaceMismatch> {
         let found = self.interface();
-        if !core::ptr::eq(found, I::info()) && !found.same_interface(I::info()) {
-            return Err(ForeignInterfaceMismatch {
-                expected: *I::info(),
-                found: *found,
-            });
-        }
+        let vtable = match core::ptr::eq(found, I::info()) || found.same_interface(I::info()) {
+            true => self.vtable,
+            #[cfg(not(daedalus_abi_baseline))]
+            false => match self.offered(I::info()) {
+                Some(vtable) => vtable,
+                None => {
+                    return Err(ForeignInterfaceMismatch {
+                        expected: *I::info(),
+                        found: *found,
+                    });
+                }
+            },
+            #[cfg(daedalus_abi_baseline)]
+            false => {
+                return Err(ForeignInterfaceMismatch {
+                    expected: *I::info(),
+                    found: *found,
+                });
+            }
+        };
         Ok(ForeignRef {
             data: self.data,
             // SAFETY: the info matched, and `ForeignInterface` promises it describes `VTable`.
-            vtable: unsafe { &*self.vtable.cast::<I::VTable>() },
+            vtable: unsafe { &*vtable.cast::<I::VTable>() },
             interface: PhantomData,
+        })
+    }
+
+    /// The table for `wanted`, when this handle offers a set of interfaces and it is one of them.
+    #[cfg(not(daedalus_abi_baseline))]
+    fn offered(&self, wanted: &ForeignInterfaceInfo) -> Option<*const c_void> {
+        let set = ForeignInterfaces::info();
+        let found = self.interface();
+        if !core::ptr::eq(found, set) && !found.same_interface(set) {
+            return None;
+        }
+        // SAFETY: the handle's interface is the set's, whose table is `ForeignInterfacesTable`.
+        let table = unsafe { &*self.vtable.cast::<ForeignInterfacesTable>() };
+        if table.entries.is_null() {
+            return None;
+        }
+        // SAFETY: a set's table lists `count` entries at `entries`, for as long as the handle.
+        let entries = unsafe { core::slice::from_raw_parts(table.entries, table.count) };
+        entries.iter().find_map(|entry| {
+            // SAFETY: an entry's `info` gives a `&'static` info, from `provide_foreign_set!`.
+            let info = unsafe { &*(entry.info)() };
+            (core::ptr::eq(info, wanted) || info.same_interface(wanted)).then_some(entry.vtable)
         })
     }
 }
@@ -372,6 +430,91 @@ macro_rules! foreign_interface {
                     ::core::mem::align_of::<$vtable>(),
                 );
                 &INFO
+            }
+        }
+    };
+}
+
+/// One interface of a handle that offers several: where its info is, and its table for the
+/// handle's data. Written by [`provide_foreign_set!`](crate::provide_foreign_set).
+#[cfg(not(daedalus_abi_baseline))]
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct ForeignEntry {
+    pub info: extern "C" fn() -> *const ForeignInterfaceInfo,
+    pub vtable: *const c_void,
+}
+
+// SAFETY: an entry is a function and a `&'static` table of functions, never written.
+#[cfg(not(daedalus_abi_baseline))]
+unsafe impl Send for ForeignEntry {}
+// SAFETY: as above.
+#[cfg(not(daedalus_abi_baseline))]
+unsafe impl Sync for ForeignEntry {}
+
+#[cfg(not(daedalus_abi_baseline))]
+crate::foreign_interface! {
+    /// The interfaces a handle offers when it offers more than one: the handle's own interface,
+    /// whose table lists the others. [`ForeignHandle::view`] looks a wanted interface up in it.
+    pub interface ForeignInterfaces("daedalus:interfaces", version = 1);
+    pub struct ForeignInterfacesTable {
+        pub entries: *const ForeignEntry,
+        pub count: usize,
+    }
+}
+
+// SAFETY: the table points at `'static` entries, which are `Sync`, and is never written.
+#[cfg(not(daedalus_abi_baseline))]
+unsafe impl Send for ForeignInterfacesTable {}
+// SAFETY: as above.
+#[cfg(not(daedalus_abi_baseline))]
+unsafe impl Sync for ForeignInterfacesTable {}
+
+/// A type that offers several interfaces through one handle.
+///
+/// # Safety
+///
+/// Every function in every listed table must be sound to call with a pointer to a live `Self`.
+#[cfg(not(daedalus_abi_baseline))]
+// SAFETY: the contract is the section above.
+pub unsafe trait ProvideForeignSet: Send + Sync + 'static {
+    fn interfaces() -> &'static ForeignInterfacesTable;
+}
+
+/// Says a type offers several interfaces through one handle, each with its table:
+///
+/// ```ignore
+/// provide_foreign_set!(Frame: [FrameFace = &FRAME_TABLE, DmaBuf = &DMABUF_TABLE]);
+/// ```
+///
+/// [`ForeignHandle::from_arc_set`] then makes a handle that answers `view` for each. For crates
+/// that forbid `unsafe`, as [`provide_foreign!`](crate::provide_foreign).
+#[macro_export]
+macro_rules! provide_foreign_set {
+    ($owner:ty : [$($iface:ty = $table:expr),+ $(,)?]) => {
+        // SAFETY: the tables' functions are the caller's, and are sound with a live `$owner`.
+        unsafe impl $crate::ProvideForeignSet for $owner {
+            fn interfaces() -> &'static $crate::ForeignInterfacesTable {
+                static ENTRIES: &[$crate::ForeignEntry] = &[$(
+                    $crate::ForeignEntry {
+                        info: {
+                            extern "C" fn info() -> *const $crate::ForeignInterfaceInfo {
+                                <$iface as $crate::ForeignInterface>::info()
+                            }
+                            info
+                        },
+                        vtable: {
+                            let table: &'static <$iface as $crate::ForeignInterface>::VTable =
+                                $table;
+                            ::core::ptr::from_ref(table).cast()
+                        },
+                    }
+                ),+];
+                static TABLE: $crate::ForeignInterfacesTable = $crate::ForeignInterfacesTable {
+                    entries: ENTRIES.as_ptr(),
+                    count: ENTRIES.len(),
+                };
+                &TABLE
             }
         }
     };

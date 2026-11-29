@@ -51,6 +51,8 @@ pub use backend::{
 };
 pub use features::Features;
 pub use fence::{Fence, FencePoll, FenceWord};
+#[cfg(not(daedalus_abi_baseline))]
+pub use foreign::{ForeignEntry, ForeignInterfaces, ForeignInterfacesTable, ProvideForeignSet};
 pub use foreign::{
     ForeignHandle, ForeignInterface, ForeignInterfaceInfo, ForeignInterfaceMismatch, ForeignOwner,
     ForeignRef, ProvideForeign, foreign_layout_hash,

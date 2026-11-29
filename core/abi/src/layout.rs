@@ -9,6 +9,8 @@
 
 use core::mem::{align_of, offset_of, size_of};
 
+#[cfg(not(daedalus_abi_baseline))]
+use crate::foreign::ForeignEntry;
 use crate::foreign::{ForeignHandle, ForeignInterfaceInfo, ForeignOwner};
 use crate::foreign_cell::ForeignRecord;
 use crate::shape::{AbiDesc, FieldInfo, ShapeDesc, ShapeInfo};
@@ -123,6 +125,8 @@ pub const SHAPES: &[ShapeInfo] = shapes! {
     29 frozen ConstC { node, reserved, port, value, len }
     30 frozen InnerEdgeC { from_node, to_node, from_port, to_port, reserved }
     31 frozen ForeignRecord { refs, handle, keep, keep_drop, recycle, home }
+    #[cfg(not(daedalus_abi_baseline))]
+    32 frozen ForeignEntry { info, vtable }
 };
 
 const COUNT: usize = SHAPES.len();
