@@ -110,3 +110,17 @@ fn a_plain_value_has_no_handle() {
     };
     assert!(v.foreign_handle().is_none());
 }
+
+#[test]
+fn the_cell_owner_words_are_the_abi_s() {
+    use daedalus_value::OwnerKind;
+    assert_eq!(OwnerKind::Handed as u32, daedalus_abi::OWNER_HANDED);
+    assert_eq!(OwnerKind::Foreign as u32, daedalus_abi::OWNER_FOREIGN);
+}
+
+#[test]
+fn a_foreign_value_is_its_own_kind_of_cell() {
+    let (handle, _) = thing();
+    let value = Value::foreign(TypeIndex(1), SpaceIndex(2), handle);
+    assert_eq!(value.owner.kind(), daedalus_value::OwnerKind::Foreign);
+}

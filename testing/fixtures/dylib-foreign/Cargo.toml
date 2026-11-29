@@ -1,0 +1,16 @@
+[package]
+name = "daedalus-dylib-foreign-fixture"
+description = "A plugin the loader's foreign-value tests open: nodes that read, make and mis-mark foreign handles."
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+daedalus-loader = { path = "../../../core/loader" }
+daedalus-abi = { path = "../../../core/abi" }
+
+# Builds on its own, outside the root workspace.
+[workspace]

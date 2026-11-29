@@ -19,6 +19,7 @@ pub mod counting;
 mod features;
 mod fence;
 mod foreign;
+mod foreign_cell;
 mod guard;
 mod handed;
 mod handle;
@@ -53,6 +54,12 @@ pub use fence::{Fence, FencePoll, FenceWord};
 pub use foreign::{
     ForeignHandle, ForeignInterface, ForeignInterfaceInfo, ForeignInterfaceMismatch, ForeignOwner,
     ForeignRef, ProvideForeign, foreign_layout_hash,
+};
+#[cfg(feature = "std")]
+pub use foreign_cell::foreign_records_made;
+pub use foreign_cell::{
+    FOREIGN_PENDING, ForeignRecord, ForeignRoom, OWNER_FOREIGN, SharedForeign, foreign_release,
+    foreign_retain, input_foreign, output_foreign, retain_foreign,
 };
 #[cfg(feature = "std")]
 pub use guard::panic_message;

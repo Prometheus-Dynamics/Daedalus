@@ -170,8 +170,12 @@ unsafe fn read_entry(
         )?
     };
     let mut backends = Vec::with_capacity(tables.len());
+    #[cfg(not(daedalus_abi_baseline))]
+    let foreign = crate::foreign::knows_foreign(shapes);
+    #[cfg(daedalus_abi_baseline)]
+    let foreign = false;
     for table in &tables {
-        backends.push(Backend::from_table(table, path, generation)?);
+        backends.push(Backend::from_table(table, path, generation, foreign)?);
     }
     Ok((nodes, backends))
 }
@@ -296,6 +300,8 @@ pub struct Backend {
     generation: Arc<Generation>,
     /// The pool of hand-over records this backend's steps use, made when it loaded.
     holder: Arc<Holder>,
+    /// Whether the plugin knows foreign cells (`StepCx::foreign_more` is in its shape).
+    foreign: bool,
 }
 
 /// How many bytes of a refusal's words a backend is given room for.
@@ -309,6 +315,7 @@ impl Backend {
         table: &BackendTable,
         path: &Path,
         generation: &Arc<Generation>,
+        foreign: bool,
     ) -> Result<Backend, LoadError> {
         // SAFETY: the table's text belongs to the library `generation` holds.
         let id = unsafe { table.id.as_str() }.to_owned();
@@ -324,11 +331,18 @@ impl Backend {
             compile: table.compile,
             generation: generation.clone(),
             holder: Holder::new(generation.clone(), POOL_RECORDS),
+            foreign,
         })
     }
 
     pub fn id(&self) -> &str {
         &self.id
+    }
+
+    /// Whether the plugin was built knowing foreign cells, so a value held by a foreign handle
+    /// may be handed to its steps (`daedalus_abi::OWNER_FOREIGN`).
+    pub fn knows_foreign(&self) -> bool {
+        self.foreign
     }
 
     /// One flag per region node: whether this backend takes it.
@@ -417,6 +431,12 @@ impl Backend {
                 inputs: reads.len(),
                 outputs: writes.len(),
                 more: Room(vec![daedalus_abi::NO_BYTES; writes.len().saturating_sub(2)]),
+                #[cfg(not(daedalus_abi_baseline))]
+                foreign: self
+                    .foreign
+                    .then(|| crate::foreign::ForeignOut::new(writes.len())),
+                #[cfg(not(daedalus_abi_baseline))]
+                node,
             }),
             info: UnitInfo {
                 covers: vec![NodeIndex(node)],
@@ -497,6 +517,12 @@ struct Pinned {
     outputs: usize,
     /// Room for the hand-overs of outputs past the first two, lent to the step for each call.
     more: Room,
+    /// Room for the foreign handles of its outputs, for a plugin that knows them.
+    #[cfg(not(daedalus_abi_baseline))]
+    foreign: Option<crate::foreign::ForeignOut>,
+    /// The node this step runs, for a fault to name.
+    #[cfg(not(daedalus_abi_baseline))]
+    node: u32,
 }
 
 /// Hand-over entries, empty between calls: each call's entries are settled and cleared before
@@ -514,10 +540,20 @@ impl OwnedStep for Pinned {
         if more {
             cx.lend_handover_room(&mut self.more.0);
         }
+        #[cfg(not(daedalus_abi_baseline))]
+        if let Some(room) = &mut self.foreign {
+            cx.lend_foreign_room(room.room());
+        }
         // SAFETY: the step's `run` and `data` belong together, and `_generation` keeps the code
         // loaded. The runner passes exclusive `slots` and `cx` for this call.
-        let end = unsafe { (self.step.run)(self.step.data, slots, cx) };
-        self.settle_handovers(slots, cx);
+        let mut end = unsafe { (self.step.run)(self.step.data, slots, cx) };
+        if !self.settle_handovers(slots, cx) && !matches!(end, StepEnd::Fault) {
+            end = StepEnd::Fault;
+        }
+        #[cfg(not(daedalus_abi_baseline))]
+        if self.foreign.is_some() {
+            cx.end_foreign_room();
+        }
         if more {
             // The room is this step's: no other step's call sees it, and it is left empty.
             cx.end_handover_room();
@@ -528,18 +564,51 @@ impl OwnedStep for Pinned {
 }
 
 impl Pinned {
-    /// Turns each output cell the step marked as a hand-over into a record. Every marked cell is
-    /// settled, even when the step faulted, so no marked cell reaches the runner.
+    /// Turns each output cell the step marked as a hand-over, or as a foreign handle, into a
+    /// record. Every marked cell is settled, even when the step faulted, so no marked cell reaches
+    /// the runner. A cell with an owner word this host doesn't know, or a foreign mark from a
+    /// plugin given no room for it, is emptied and faults, named: read on, it would be nothing.
+    /// `false` when one did.
     #[inline]
-    fn settle_handovers(&self, slots: &mut Slots, cx: &StepCx) {
+    fn settle_handovers(&mut self, slots: &mut Slots, cx: &mut StepCx) -> bool {
+        #[cfg_attr(daedalus_abi_baseline, allow(unused_mut))]
+        let mut fine = true;
         for k in 0..self.outputs {
             let Some(cell) = slots.cell(self.inputs + k) else {
                 break;
             };
             if cell.owner == OWNER_HANDED && cell.reserved == HANDOVER_PENDING {
                 self.settle(cell, cx.handed(k));
+                continue;
+            }
+            #[cfg(not(daedalus_abi_baseline))]
+            if crate::foreign::pending(cell) {
+                let settled = match &mut self.foreign {
+                    Some(room) => room.settle(cell, &self.holder),
+                    None => false,
+                };
+                if !settled {
+                    *cell = Slot::EMPTY;
+                    cx.fault(
+                        Some(self.node),
+                        "the plugin marked an output as a foreign handle it never wrote",
+                    );
+                    fine = false;
+                }
+                continue;
+            }
+            #[cfg(not(daedalus_abi_baseline))]
+            if cell.state == SlotState::Full as u32 && !daedalus_runner::known_owner(cell.owner) {
+                let word = cell.owner;
+                *cell = Slot::EMPTY;
+                let reason = format!(
+                    "the plugin wrote owner word {word} on output {k}, which this host does not know"
+                );
+                cx.fault(Some(self.node), &reason);
+                fine = false;
             }
         }
+        fine
     }
 
     /// Settles one output cell the step marked as handed over, from what it handed.

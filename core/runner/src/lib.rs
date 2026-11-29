@@ -100,7 +100,7 @@ pub use join::Fire;
 pub use lanes::{LaneError, Lanes, Pool};
 #[cfg(feature = "alloc")]
 pub use nested::{Nested, NestedStep, SlotList, drop_owned, read_bool, share_typed, typed_view};
-pub use owned::{INLINE_BYTES, InlineCell, Untyped, place};
+pub use owned::{INLINE_BYTES, InlineCell, Untyped, known_owner, place};
 #[cfg(feature = "alloc")]
 pub use owned::{TypedOps, typed_ops, typed_raw};
 pub use policy::Recovery;

@@ -142,6 +142,26 @@ refuses a block with another key or layout hash, and names both, before it reads
 over as `Owner::Handed`. The loader keeps that library open while a step built from it is alive
 (`core/loader/src/generation.rs`). See [plugins.md](plugins.md).
 
+A value held by a foreign handle crosses as it is. `Value::foreign` holds the handle in a cell of
+its own kind (`Owner::Foreign`, owner word `OWNER_FOREIGN`): one count on a `ForeignRecord`, a
+frozen shape whose `handle` both sides read in place. Copying a cell counts on the record and
+never calls into the code that made the handle, and the last release lets the handle go, once.
+Records come from a pool, so a steady stream of values makes none once it has grown.
+
+- A host feeds one with `Host::feed_foreign(port, handle)`, and lists the port's type with
+  `PluginBackend::with_foreign(key)`. A plugin's node reads it with
+  `daedalus_abi::input_foreign(cell)`, views it with `view::<I>()`, keeps it past the step with
+  `retain_foreign`, and hands it on with `forward`.
+- A plugin's node makes one with `daedalus_abi::output_foreign(cx, out, k, handle)`. The loader
+  takes the handle's reference over, and its record keeps the plugin's library until the handle
+  is let go: the owner's functions, the table and the interface's key are the plugin's code and
+  data, so a value held across a reload still has them (`core/loader/src/foreign.rs`).
+- A plugin built before foreign cells (no `StepCx::foreign_more`) can't read one, so a node of it
+  with a port of a type listed by `with_foreign` is refused when the graph is planned, naming the
+  node, the port and the type. A plugin built after them is refused by an older host when it
+  loads, by the shape check. An output cell with an owner word the host doesn't know is emptied
+  and faults, named.
+
 ## Across the service
 
 `daedalusd` passes a value to a client only if its type has a wire codec. Every scalar has one. A

@@ -107,8 +107,8 @@ A shape is one of two kinds (`core/abi/src/layout.rs` lists them):
 
 - **Frozen**: passed by value, or in an array the other side walks with its own stride. `Slot`,
   `Slots`, `Step`, `Fence`, `Text`, `PortC`, `BoundaryPort`, `ConstC`, `UnitOut`, `BytesC`,
-  `HandedRecord`, `DetailSink`, `Status`, `Handle`, the foreign-value handles, and the
-  descriptors themselves. A frozen shape has to be the same on both sides.
+  `HandedRecord`, `DetailSink`, `Status`, `Handle`, the foreign-value handles and their
+  `ForeignRecord`, and the descriptors themselves. A frozen shape has to be the same on both sides.
 - **Growable**: a single value passed by pointer, or a table read through the size its maker
   declares. `StepCx`, `PluginEntry`, `RegionView`, and the plugin's `NodeC`, `BackendTable` and
   `CodecC` tables. A growable shape gains fields only at its end, and a field added later

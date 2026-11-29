@@ -408,6 +408,22 @@ impl<'a> Host<'a> {
         self.feed_at(name, at, value)
     }
 
+    /// Stores a value owned through `handle` in the input port `name`, with the port's own type
+    /// and memory space (`Value::foreign`). The handle's reference moves into the port; the value
+    /// can be handed to a plugin's node as it is, where the plugin backend lists its type
+    /// (`PluginBackend::with_foreign`).
+    #[cfg(feature = "std")]
+    pub fn feed_foreign(
+        &mut self,
+        name: &str,
+        handle: daedalus_abi::ForeignHandle,
+    ) -> Result<FeedOutcome, HostError> {
+        let at = self.input_at(name)?;
+        let spec = at.spec;
+        let value = Value::foreign(spec.ty, spec.space, handle);
+        self.feed_at(name, at, value)
+    }
+
     /// Stores a typed payload in the input port `name`, and wakes its consumers. The value's
     /// type has to be the port's: a value of another type is refused, naming the port, the type
     /// it takes and the type that was fed, and nothing is stored.

@@ -93,6 +93,9 @@ FIXTURES = [
     ("dylib-fixture-baseline", ["--manifest-path", "testing/fixtures/dylib/Cargo.toml"],
      "--cfg daedalus_abi_baseline"),
     ("dylib-old-fixture", ["--manifest-path", "testing/fixtures/dylib-old/Cargo.toml"], None),
+    ("dylib-foreign-fixture", ["--manifest-path", "testing/fixtures/dylib-foreign/Cargo.toml"], None),
+    ("dylib-foreign-fixture-baseline", ["--manifest-path", "testing/fixtures/dylib-foreign/Cargo.toml"],
+     "--cfg daedalus_abi_baseline"),
     ("worker-fixture", ["-p", "daedalus-worker-fixture"], None),
     ("ctl-daemon", ["--manifest-path", "Cargo.toml", "-p", "daedalusd"], None),
 ]

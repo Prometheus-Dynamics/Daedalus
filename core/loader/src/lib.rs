@@ -12,6 +12,8 @@ mod codec;
 mod convert;
 mod entry;
 pub mod export;
+#[cfg(not(daedalus_abi_baseline))]
+mod foreign;
 mod generation;
 mod open;
 mod owned;
