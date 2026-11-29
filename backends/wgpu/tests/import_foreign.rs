@@ -2,7 +2,8 @@
 //! frame interface of its producer's, in one handle) reaches a device as a typed dma-buf value
 //! does: imported in place where the device takes it, copied where it doesn't, with the import
 //! holding a count on the value. A value whose descriptor only allows reading is imported as
-//! read-only, or copied, whatever its type promised: nothing writes through it.
+//! read-only, or copied, whatever its type promised: nothing writes through it. A value in host
+//! memory lends its bytes (`daedalus:bytes`), and is copied to the device from them.
 #![cfg(target_os = "linux")]
 #![allow(clippy::print_stderr)] // what each adapter did is this test's record
 
@@ -17,7 +18,9 @@ use daedalus_abi::{
     provide_foreign_set,
 };
 use daedalus_backend::{Backend, CompileCx};
-use daedalus_dma_sys::{Access, DmaBufInterface, DmaBufTable, DmaHeap};
+use daedalus_dma_sys::{
+    Access, BytesInterface, BytesTable, DmaBufInterface, DmaBufTable, DmaHeap, NO_DMABUF, bytes_ptr,
+};
 use daedalus_runner::{put_foreign, take_foreign, take_typed};
 use daedalus_types::{SpaceIndex, TypeIndex, TypeKey};
 use daedalus_wgpu::{Options, Storage, WgpuBackend};
@@ -76,6 +79,18 @@ provide_foreign_set!(Frame: [FrameFace = &FRAME, DmaBufInterface = &DMABUF]);
 /// A frame that lends no dma-buf.
 struct Bare;
 provide_foreign!(Bare: FrameFace = &FRAME);
+
+/// A frame in host memory: its type offers a dma-buf, and it lends its bytes.
+struct Hosted(Vec<u8>);
+bytes_ptr!(hosted_bytes: Hosted => |hosted: &Hosted| hosted.0.as_slice());
+static HOSTED: BytesTable = BytesTable { ptr: hosted_bytes };
+provide_foreign_set!(Hosted: [FrameFace = &FRAME, DmaBufInterface = &DMABUF, BytesInterface = &HOSTED]);
+
+/// A frame whose handle lends its bytes and offers no dma-buf.
+struct OnlyBytes(Vec<u8>);
+bytes_ptr!(only_bytes: OnlyBytes => |only: &OnlyBytes| only.0.as_slice());
+static ONLY: BytesTable = BytesTable { ptr: only_bytes };
+provide_foreign_set!(OnlyBytes: [FrameFace = &FRAME, BytesInterface = &ONLY]);
 
 fn pattern() -> Vec<u8> {
     (0..BYTES).map(|at| (at * 5 + 1) as u8).collect()
@@ -239,7 +254,7 @@ fn a_read_only_frame_of_a_writable_type_is_never_imported_for_writing() {
 }
 
 #[test]
-fn a_foreign_value_that_lends_no_dmabuf_is_refused_naming_its_interface() {
+fn a_foreign_value_that_lends_neither_is_refused_naming_both_and_its_own() {
     let _one = one();
     let Some(backend) = devices(true, false).next() else {
         return;
@@ -250,8 +265,59 @@ fn a_foreign_value_that_lends_no_dmabuf_is_refused_naming_its_interface() {
     assert!(matches!(end, StepEnd::Fault), "{reason}");
     assert!(storage.is_none());
     assert!(
-        reason.contains("daedalus:dmabuf") && reason.contains("`t:frame` v1"),
+        reason.contains("daedalus:dmabuf")
+            && reason.contains("daedalus:bytes")
+            && reason.contains("`t:frame` v1"),
         "{reason}"
     );
     assert_eq!(Arc::strong_count(&bare), 1, "let go once");
+}
+
+#[test]
+fn a_foreign_value_in_host_memory_reaches_the_device_by_copy() {
+    let _one = one();
+    FD.store(NO_DMABUF, Ordering::SeqCst);
+    for no_heap_access in [true, false] {
+        for backend in devices(no_heap_access, false) {
+            let name = backend.caps().expect("open").adapter.name.clone();
+            let hosted = Arc::new(Hosted(pattern()));
+            let only = Arc::new(OnlyBytes(pattern()));
+            for (handle, what) in [
+                (
+                    ForeignHandle::from_arc_set(Arc::clone(&hosted)),
+                    "fd -1 and bytes",
+                ),
+                (
+                    ForeignHandle::from_arc_set(Arc::clone(&only)),
+                    "bytes alone",
+                ),
+            ] {
+                let tried = [backend.dmabuf_import(false), backend.dmabuf_import(true)];
+                let uploads = backend.transfer_stats().expect("open").uploads;
+                let (end, reason, storage) = through_the_import(&backend, handle);
+                assert!(matches!(end, StepEnd::Done), "{name}, {what}: {reason}");
+                assert_eq!(
+                    read(&storage.expect("a device buffer")),
+                    pattern(),
+                    "{name}, {what}: its bytes"
+                );
+                assert_eq!(
+                    backend.transfer_stats().expect("open").uploads - uploads,
+                    1,
+                    "{name}, {what}: copied once"
+                );
+                assert_eq!(
+                    [backend.dmabuf_import(false), backend.dmabuf_import(true)],
+                    tried,
+                    "{name}, {what}: no import was tried"
+                );
+            }
+            assert_eq!(
+                Arc::strong_count(&hosted),
+                1,
+                "{name}: a copy holds nothing"
+            );
+            assert_eq!(Arc::strong_count(&only), 1, "{name}: a copy holds nothing");
+        }
+    }
 }

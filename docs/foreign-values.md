@@ -140,16 +140,25 @@ and never what they mean. Movers don't know what they move.
 - Whoever makes a value answers for its contents being readable by whatever is given it.
 - A type held by a foreign handle (one whose producer is outside this build) is listed by its
   key: `DmaBufMemory::new().with_foreign(key)` and `WgpuBackend::with_dmabuf_foreign(key,
-  read_only)`. Its values are read through the interface `daedalus:dmabuf` v1 (`DmaBufInterface`,
-  declared in `daedalus-dma-sys` and re-exported by `daedalus-dmabuf`), which the handle offers as
-  its own interface or in a set beside the producer's own. `lent_dmabuf(&handle)` gives the fd, the
-  offset, the length and whether the fd only allows reading, or `None` for a handle that offers
-  no `daedalus:dmabuf`. The space's moves hand the handle on as it is, and one that lends no
-  dma-buf faults on the way in, naming the interface it is.
+  read_only)`. Its values are read through the memory the handle lends, in its own interface or
+  in a set beside the producer's own: a dma-buf (`daedalus:dmabuf` v1, `DmaBufInterface`) or
+  host bytes (`daedalus:bytes` v1, `BytesInterface`). Both are declared in `daedalus-dma-sys` and
+  re-exported by `daedalus-dmabuf`, each with one safe reader (`lent_dmabuf`, `lent_bytes`), and
+  `lent_memory(&handle)` takes the dma-buf where there is one and the bytes otherwise.
+- A handle's interfaces are its type's, so a value in no dma-buf can still offer
+  `daedalus:dmabuf`: its `fd` gives -1 (`NO_DMABUF`), which says it lends none, and its bytes
+  are taken instead. Any other negative descriptor is a broken table, and refused whatever else
+  the handle offers.
+- The space's moves hand the handle on as it is. One that lends neither a dma-buf nor bytes
+  faults on the way in, naming both interfaces and the one it is. The wgpu import imports a
+  dma-buf and copies bytes, as it does a typed value's.
 - The contract of `daedalus:dmabuf`: the fd stays open for as long as the value does, it is the
   same fd every time, and it is lent, never given. A reader that keeps it dups it. The wgpu import
   dups what the device and its sync take, and holds a count on the value for as long as its
   device buffer lives.
+- The contract of `daedalus:bytes`: `ptr(data, &mut len)` gives where the bytes are and how
+  many, and they stay there, unchanged, for as long as the value does. `bytes_ptr!(name: T =>
+  |value: &T| ...)` writes the function from a safe one, for a table of `T`'s handles.
 - `read_only` on `with_dmabuf_foreign` is the type's promise, used when the graph is planned. A
   value whose table says its fd only allows reading is imported read-only, or copied, whatever its
   type promised: nothing writes through it (`backends/wgpu/tests/import_foreign.rs`).

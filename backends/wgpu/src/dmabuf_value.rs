@@ -180,7 +180,8 @@ fn import_lent(
 }
 
 /// Imports the dma-buf a value held by a foreign handle lends (`daedalus:dmabuf`), as
-/// [`ImportStep`] does a typed one's. The import holds a count on the value for as long as the
+/// [`ImportStep`] does a typed one's, and copies the bytes of one in no dma-buf
+/// (`daedalus:bytes`). The import holds a count on the value for as long as the
 /// device uses its memory. `READ_ONLY` is the type's promise; a value whose descriptor only
 /// allows reading is imported as one, whatever its type says.
 struct ForeignImportStep<const READ_ONLY: bool> {
@@ -196,16 +197,29 @@ impl<const READ_ONLY: bool> OwnedStep for ForeignImportStep<READ_ONLY> {
         let Some(handle) = daedalus_abi::input_foreign(input) else {
             return fault(cx, "an import was given a value with no foreign handle");
         };
-        let Some(lent) = daedalus_dmabuf::lent_dmabuf(handle) else {
-            let reason = format!(
-                "an import was given a value whose handle offers no `daedalus:dmabuf` (it is `{}` v{})",
-                handle.interface().key(),
-                handle.interface().version
-            );
-            return fault(cx, &reason);
+        let lent = match daedalus_dmabuf::lent_memory(handle) {
+            Ok(lent) => lent,
+            Err(not) => return fault(cx, &format!("can't import: {not}")),
         };
         let Ok(context) = crate::devices::context(self.slot) else {
             return fault(cx, "an import has no device to go to");
+        };
+        let lent = match lent {
+            daedalus_dmabuf::LentMemory::DmaBuf(lent) => lent,
+            // In no dma-buf: copied from its bytes, as a typed value with none is.
+            daedalus_dmabuf::LentMemory::Bytes(bytes) => {
+                let storage = match upload_bytes(&context, bytes) {
+                    Ok(storage) => storage,
+                    Err(error) => {
+                        return fault(cx, &format!("a value couldn't be copied: {error}"));
+                    }
+                };
+                let Some(out) = slots.cell(1) else {
+                    return fault(cx, "an import has no output");
+                };
+                put_typed(out, UNSTAMPED.0, UNSTAMPED.1, storage);
+                return StepEnd::Done;
+            }
         };
         let owner = daedalus_abi::retain_foreign(input)
             .map(|shared| Arc::new(shared) as Arc<dyn std::any::Any + Send + Sync>);
