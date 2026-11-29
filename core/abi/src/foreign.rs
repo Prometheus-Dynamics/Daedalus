@@ -466,6 +466,19 @@ crate::foreign_interface! {
 // SAFETY: the table points at `'static` entries, which are `Sync`, and is never written.
 #[cfg(not(daedalus_abi_baseline))]
 unsafe impl Send for ForeignInterfacesTable {}
+
+#[cfg(not(daedalus_abi_baseline))]
+impl ForeignInterfacesTable {
+    /// The table listing `entries`. [`provide_foreign_set!`](crate::provide_foreign_set) makes
+    /// it in a constant.
+    #[doc(hidden)]
+    pub const fn of(entries: &'static [ForeignEntry]) -> ForeignInterfacesTable {
+        ForeignInterfacesTable {
+            entries: entries.as_ptr(),
+            count: entries.len(),
+        }
+    }
+}
 // SAFETY: as above.
 #[cfg(not(daedalus_abi_baseline))]
 unsafe impl Sync for ForeignInterfacesTable {}
@@ -494,27 +507,26 @@ macro_rules! provide_foreign_set {
     ($owner:ty : [$($iface:ty = $table:expr),+ $(,)?]) => {
         // SAFETY: the tables' functions are the caller's, and are sound with a live `$owner`.
         unsafe impl $crate::ProvideForeignSet for $owner {
+            // The expansion names no item a caller's tables could resolve to: the set is one
+            // constant, promoted to `'static`, whatever the tables are called.
             fn interfaces() -> &'static $crate::ForeignInterfacesTable {
-                static ENTRIES: &[$crate::ForeignEntry] = &[$(
-                    $crate::ForeignEntry {
-                        info: {
-                            extern "C" fn info() -> *const $crate::ForeignInterfaceInfo {
-                                <$iface as $crate::ForeignInterface>::info()
-                            }
-                            info
-                        },
-                        vtable: {
-                            let table: &'static <$iface as $crate::ForeignInterface>::VTable =
-                                $table;
-                            ::core::ptr::from_ref(table).cast()
-                        },
-                    }
-                ),+];
-                static TABLE: $crate::ForeignInterfacesTable = $crate::ForeignInterfacesTable {
-                    entries: ENTRIES.as_ptr(),
-                    count: ENTRIES.len(),
-                };
-                &TABLE
+                const {
+                    &$crate::ForeignInterfacesTable::of(const { &[$(
+                        $crate::ForeignEntry {
+                            info: {
+                                extern "C" fn info() -> *const $crate::ForeignInterfaceInfo {
+                                    <$iface as $crate::ForeignInterface>::info()
+                                }
+                                info
+                            },
+                            vtable: {
+                                let table: &'static <$iface as $crate::ForeignInterface>::VTable =
+                                    $table;
+                                ::core::ptr::from_ref(table).cast()
+                            },
+                        }
+                    ),+] })
+                }
             }
         }
     };

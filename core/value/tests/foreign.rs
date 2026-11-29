@@ -147,10 +147,11 @@ extern "C" fn many_other(_: *const core::ffi::c_void) -> u32 {
     5
 }
 
-static MANY_SIZED: SizedTable = SizedTable { size: thing_size };
-static MANY_OTHER: OtherTable = OtherTable { size: many_other };
+/// Named as the macro's own statics could be: a caller's table is its own, whatever its name
+/// (the set's `Sized32` table is the one-interface handle's `TABLE`).
+static ENTRIES: OtherTable = OtherTable { size: many_other };
 
-daedalus_abi::provide_foreign_set!(Many: [Sized32 = &MANY_SIZED, Other = &MANY_OTHER]);
+daedalus_abi::provide_foreign_set!(Many: [Sized32 = &TABLE, Other = &ENTRIES]);
 
 fn many() -> (ForeignHandle, Arc<AtomicUsize>) {
     let drops = Arc::new(AtomicUsize::new(0));
