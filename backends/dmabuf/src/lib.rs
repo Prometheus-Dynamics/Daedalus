@@ -9,6 +9,10 @@
 //! between this space and the host for that type. Neither move copies or touches the bytes. A
 //! backend that can take a dma-buf in place lists its own move out of this space: the wgpu
 //! backend's `with_dmabuf::<T>()` imports one into a device buffer.
+//!
+//! A type held by a foreign handle is listed by its key instead ([`DmaBufMemory::with_foreign`]),
+//! and its values are read through the `daedalus:dmabuf` interface its handle offers
+//! ([`lent_dmabuf`]). The handle crosses as it is: one count moves, nothing is copied.
 
 #![forbid(unsafe_code)]
 
@@ -21,5 +25,9 @@ pub const HOST_SPACE: &str = "cpu.host";
 #[cfg(target_os = "linux")]
 mod space;
 
+/// A value held by a foreign handle that offers `daedalus:dmabuf`: the interface, and the one
+/// reader of the descriptor it lends. Declared in `daedalus-dma-sys`, which holds the borrow.
+#[cfg(target_os = "linux")]
+pub use daedalus_dma_sys::{DmaBufInterface, DmaBufTable, LentDmaBuf, lent_dmabuf};
 #[cfg(target_os = "linux")]
 pub use space::{DmaBufBacked, DmaBufMemory, from_host_id, to_host_id};

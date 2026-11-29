@@ -12,6 +12,9 @@ daedalus-backend = { path = "../../core/backend" }
 daedalus-runner = { path = "../../core/runner", features = ["std"] }
 daedalus-types = { path = "../../core/types" }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+daedalus-dma-sys = { path = "../dma-sys" }
+
 [dev-dependencies]
 daedalus-abi = { path = "../../core/abi", features = ["test-run"] }
 daedalus-types = { path = "../../core/types" }

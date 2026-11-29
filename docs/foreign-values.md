@@ -138,6 +138,21 @@ and never what they mean. Movers don't know what they move.
   A type that also has a byte upload (`with_bytes::<T>()`) is copied by that instead. A type
   with `with_dmabuf::<T>()` reaches every device with nothing else listed.
 - Whoever makes a value answers for its contents being readable by whatever is given it.
+- A type held by a foreign handle (one whose producer is outside this build) is listed by its
+  key: `DmaBufMemory::new().with_foreign(key)` and `WgpuBackend::with_dmabuf_foreign(key,
+  read_only)`. Its values are read through the interface `daedalus:dmabuf` v1 (`DmaBufInterface`,
+  declared in `daedalus-dma-sys` and re-exported by `daedalus-dmabuf`), which the handle offers as
+  its own interface or in a set beside the producer's own. `lent_dmabuf(&handle)` gives the fd, the
+  offset, the length and whether the fd only allows reading, or `None` for a handle that offers
+  no `daedalus:dmabuf`. The space's moves hand the handle on as it is, and one that lends no
+  dma-buf faults on the way in, naming the interface it is.
+- The contract of `daedalus:dmabuf`: the fd stays open for as long as the value does, it is the
+  same fd every time, and it is lent, never given. A reader that keeps it dups it. The wgpu import
+  dups what the device and its sync take, and holds a count on the value for as long as its
+  device buffer lives.
+- `read_only` on `with_dmabuf_foreign` is the type's promise, used when the graph is planned. A
+  value whose table says its fd only allows reading is imported read-only, or copied, whatever its
+  type promised: nothing writes through it (`backends/wgpu/tests/import_foreign.rs`).
 
 `backends/dma-sys` is the binding to the dma-buf and dma-heap kernel interfaces (`DmaBuf`,
 `DmaHeap`). It declares no memory space and runs no nodes.
