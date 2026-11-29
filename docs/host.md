@@ -30,7 +30,12 @@ let doubled = host.take_copy::<i64>("doubled")?;
   after that.
 - **Feed.** `feed_typed(port, Arc<T>)` hands in a value by its handle. `T` has a type key
   (`Typed`), and it has to be the port's type: a value of another type is refused, naming the
-  port, the type it takes and the type fed (`HostError::FedType`), and nothing is stored. `feed_inline(port, bytes)`
+  port, the type it takes and the type fed (`HostError::FedType`), and nothing is stored.
+  `feed_typed_as(port, key, Arc<T>)` is for a type with no `Typed` impl, such as one from a
+  crate that doesn't depend on Daedalus: the caller names the key, which has to be the port's or
+  the value is refused the same way. Nothing records which Rust type a key stands for, so the
+  caller vouches for `T`. A node checks the type it reads, so a value of another type under the
+  right key fails that node's step and is never misread. `feed_inline(port, bytes)`
   puts plain data of 16 bytes or less in place, with no allocation. A feed never runs a tick.
 - **Step.** `step()` runs one tick: every step whose inputs changed, in order. A tick with
   nothing to do reads a few words and returns.
