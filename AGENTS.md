@@ -1,7 +1,8 @@
 # Working on the Daedalus `next` branch
 
 `next` is a clean-slate rebuild of Daedalus. It started empty on purpose. `dev` is the frozen
-reference, and nothing here changes it. The work is a pre-planned list of PRs into `next`.
+reference, and nothing here changes it. The planned PRs with briefs are all merged; what is
+open is the unchecked rows of [`TODO.md`](TODO.md).
 
 ## If you are picking this up
 
@@ -10,14 +11,16 @@ reference, and nothing here changes it. The work is a pre-planned list of PRs in
    [`docs/architecture.md`](docs/architecture.md) is the longer walkthrough of the same design: worked
    examples, the reasoning, where each `dev` crate goes, the groups and waves. `docs/design.md` wins
    if they differ. [`docs/architecture.html`](docs/architecture.html) is that document with diagrams.
-2. Run `python3 scripts/pr-status.py` to see what's merged, open, ready and blocked.
-3. Take a PR marked ready and read its brief at `docs/prs/<id>.md`. The brief is the whole
-   assignment: what it needs, what it creates, which files on `dev` to read, what to build and what
-   proves it. A bullet starting "Settled:" wins over an earlier bullet in the same brief.
+2. `TODO.md`'s checkboxes are the record of what is merged. `python3 scripts/pr-status.py` reads
+   GitHub's `pr/<id>` branches, so a row landed under another branch name (J1 to J12, by
+   `scripts/dev/land.sh`) shows there as ready or blocked although it is merged.
+3. Take an open row. A planned PR's brief is `docs/prs/<id>.md`, and it is the whole assignment:
+   what it needs, what it creates, which files on `dev` to read, what to build and what proves it.
+   A bullet starting "Settled:" wins over an earlier bullet in the same brief. The K rows and the
+   rows after them have no brief: the row is the assignment, and a row that says its design goes
+   to the coordinator first waits for that.
 
-[`TODO.md`](TODO.md) is the full list.
-
-Every PR in `TODO.md` is merged. No PR
+[`TODO.md`](TODO.md) is the full list. No PR
 runs in the cloud until the user says so, whatever a brief's `Runs:` line says.
 
 ## Working a PR
@@ -49,7 +52,8 @@ runs in the cloud until the user says so, whatever a brief's `Runs:` line says.
 ## Workers
 
 A worker takes one item to a pushed branch. The lander runs `scripts/gate.sh` on it before it
-merges, and that run is the proof.
+merges (`scripts/dev/land.sh`, offline in cargo homes of its own; see `docs/development.md`), and
+that run is the proof.
 
 - A worker doesn't run the full gate before pushing. It runs `scripts/check.sh`, the fail-before
   proof for its change (the new check fails without the change and passes with it), and `cargo fmt`
@@ -84,7 +88,13 @@ merges, and that run is the proof.
 - Each budget in the design must be matched or beaten. A PR that makes one worse says so.
 - `unsafe` only where the boundary check allows it, with one operation per block and a `SAFETY`
   comment.
-- No dependency on Lemnos.
+- No dependency on Lemnos, with one exception: the three libc-only shared-memory crates the process
+  workers use (`shm-fdpass`, `shm-ring-buffers`, `shm-ring-holds`), from the Lemnos repository at
+  the one revision the root `Cargo.toml` pins. `scripts/boundaries.py` allows exactly those.
+- Plugins cross one C boundary. A plugin describes its layout a shape at a time and the host
+  checks it fits (`docs/plugins.md`, "The check at load"). The Rust-ABI install path, plugin
+  fingerprints and versioned plugin handshakes are gone (`docs/migration-from-dev.md`). A shape
+  grows only at its end, and a field it lacks reads as absent.
 - No Rust file over 800 lines.
 - Remove legacy outright: no compatibility shims and no code paths for old callers.
 - Hardware you can't reach gets a record at `testing/board-runs/<id>.md`. Its first line is a
