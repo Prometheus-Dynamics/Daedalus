@@ -322,21 +322,33 @@ def write(path, text):
 def capture(argv, limit, env=None):
     """Runs `argv` with its output on a pipe and reads it to the end, giving up after `limit`
     seconds rather than blocking on a child that holds the pipe. Returns the exit code, the
-    output, the seconds until the pipe ended, and whether it ended."""
+    output, how many seconds after the command exited its output ended, and whether it ended.
+    Output that ends well after the command is held by something it left behind: what each case
+    checks, by cause rather than by a wall bound a loaded machine can miss."""
     child = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
-    chunks = []
-    reader = threading.Thread(target=lambda: chunks.append(child.stdout.read()), daemon=True)
+    chunks, marks = [], {}
+
+    def read():
+        chunks.append(child.stdout.read())
+        marks["end"] = time.monotonic()
+
+    def wait():
+        child.wait()
+        marks["exit"] = time.monotonic()
+
     start = time.monotonic()
+    reader = threading.Thread(target=read, daemon=True)
+    waiter = threading.Thread(target=wait, daemon=True)
     reader.start()
+    waiter.start()
     reader.join(limit)
-    took = time.monotonic() - start
     ended = not reader.is_alive()
-    try:
-        code = child.wait(timeout=max(1.0, limit - took))
-    except subprocess.TimeoutExpired:
+    waiter.join(max(1.0, limit - (time.monotonic() - start)))
+    if waiter.is_alive():
         child.kill()
-        code = child.wait()
-    return code, b"".join(chunks).decode(errors="replace"), took, ended
+        waiter.join()
+    late = marks["end"] - marks["exit"] if ended else float("inf")
+    return child.returncode, b"".join(chunks).decode(errors="replace"), late, ended
 
 
 def planted(path):
@@ -349,7 +361,7 @@ def planted(path):
 
 
 # The checks the self-test makes, each printed once.
-CHECKS = 30
+CHECKS = 31
 
 
 def self_test():
@@ -387,15 +399,26 @@ def self_test():
             _, pids = case("sleeper")
             # A sleeper past its bound, with a child of its own and an orphan that holds the output
             # pipe: the run fails at the bound, the reader sees the end, and nothing is left.
-            code, out, took, ended = capture(
+            code, out, late, ended = capture(
                 [sys.executable, "-I", me, "2", "planted-sleeper", "sh", "-c", sleeper(pids)], 30)
             seen(pids)
             return [("a sleeper fails at its bound", code == TIMED_OUT),
                     ("the failure names the step and its bound",
                      "planted-sleeper: still running at its bound of 2 s" in out),
-                    ("its output ends within the bound and the grace",
-                     ended and took < 2 + GRACE + 3),
+                    ("its output ends with the run, not held by what it left",
+                     ended and late < GRACE),
                     ("nothing it started is left running", gone(planted(pids)))]
+
+        def a_late_output():
+            _, pids = case("late")
+            # The check above, against what it catches: a command that exits at once and leaves a
+            # child holding the pipe for longer than the grace. Run bare, with no runner to stop
+            # the child, its output ends late, and the check says so.
+            plant = f"(sleep {GRACE + 3}) & echo $! >> {pids}; exit 0"
+            code, _, late, ended = capture(["sh", "-c", plant], 30)
+            seen(pids)
+            return [("a run whose output a leftover holds is caught by the same check",
+                     code == 0 and ended and not late < GRACE)]
 
         def an_orphan():
             _, pids = case("orphan")
@@ -403,12 +426,12 @@ def self_test():
             # sees the end, the run keeps the command's own exit code, and the orphan is stopped
             # and named.
             plant = f"(sleep 600 & echo $! >> {pids}; wait) & echo $! >> {pids}; exit 3"
-            code, out, took, ended = capture(
+            code, out, late, ended = capture(
                 [sys.executable, "-I", me, "60", "planted-orphan", "sh", "-c", plant], 30)
             seen(pids)
             return [("an orphan's run keeps the command's exit code", code == 3),
                     ("the orphan is named", "planted-orphan: left" in out),
-                    ("the output ends without waiting on the orphan", ended and took < GRACE + 3),
+                    ("the output ends without waiting on the orphan", ended and late < GRACE),
                     ("the orphan is stopped", gone(planted(pids)))]
 
         def a_term():
@@ -482,13 +505,13 @@ def self_test():
             # named, and stops.
             write(os.path.join(tree, "scripts", "ci.d", "planted.sh"),
                   f"#!/usr/bin/env bash\n# bound: 2 s (planted)\n{sleeper(pids)}\n")
-            code, out, took, ended = capture(
+            code, out, late, ended = capture(
                 ["bash", os.path.join(tree, "scripts", "ci.sh"), "planted"], 30, env=env)
             seen(pids)
             return [("a gate step past its bound fails, named",
                      code != 0 and "planted: still running at its bound of 2 s" in out),
-                    ("the step's output ends within the bound and the grace",
-                     ended and took < 2 + GRACE + 3),
+                    ("the step's output ends with the run, not held by what it left",
+                     ended and late < GRACE),
                     ("nothing the step started is left running", gone(planted(pids)))]
 
         def test_binaries():
@@ -513,7 +536,7 @@ def self_test():
             # where its build directory has no record of it (600 s, 2 s scaled).
             write(os.path.join(tree, "scripts", "test-slowest.json"),
                   json.dumps({"planted test sleeper": 400.0}))
-            code, out, took, ended = capture(
+            code, out, late, ended = capture(
                 [sys.executable, "-I", os.path.join(tree, "scripts", "test-parallel.py")], 30,
                 env={**env, "CARGO": cargo, "DAEDALUS_BOUND_SCALE": str(2 / 600)})
             seen(pids)
@@ -522,8 +545,8 @@ def self_test():
                      and "planted test sleeper: still running at its bound of 4 s" in out),
                     ("a binary's orphan is stopped and named, and the binary still passes",
                      "planted test orphan: ok" in out and "(left 2 running: stopped)" in out),
-                    ("the run's output ends within the bound and the grace",
-                     ended and took < 4 + GRACE + 3),
+                    ("the run's output ends with the run, not held by what it left",
+                     ended and late < GRACE),
                     ("nothing the binaries started is left running", gone(planted(pids)))]
 
         def step_env_in(directory):
@@ -650,8 +673,8 @@ def self_test():
                 [sys.executable, "-I", me, "60", "planted-quick", "sh", "-c", "echo out"], 30)
             return [("a quick command passes through", code == 0 and ended and out == "out\n")]
 
-        cases = [a_sleeper, an_orphan, a_term, a_term_while_made, a_gate_step, test_binaries,
-                 tmpdirs,
+        cases = [a_sleeper, a_late_output, an_orphan, a_term, a_term_while_made, a_gate_step,
+                 test_binaries, tmpdirs,
                  waiting("waited", f"sleep 3; {signal_start}; sleep 1",
                          ("a step that waited longer than its bound, then ran within it, passes",
                           lambda code, out, took: code == 0 and out == "")),

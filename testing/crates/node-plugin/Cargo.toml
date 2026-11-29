@@ -11,6 +11,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+daedalus-abi = { path = "../../../core/abi" }
 daedalus-cpu = { path = "../../../backends/cpu" }
 daedalus-cpu-author = { path = "../../../backends/cpu-author" }
 daedalus-cpu-plugin = { path = "../../../backends/cpu-plugin" }
@@ -20,8 +21,8 @@ daedalus-registry = { path = "../../../core/registry" }
 daedalus-types = { path = "../../../core/types" }
 
 [dev-dependencies]
-daedalus-abi = { path = "../../../core/abi" }
 daedalus-backend = { path = "../../../core/backend" }
+daedalus-value = { path = "../../../core/value" }
 daedalus-graph = { path = "../../../core/graph" }
 daedalus-host = { path = "../../../core/host" }
 daedalus-loader = { path = "../../../core/loader" }

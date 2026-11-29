@@ -58,8 +58,9 @@ pub use foreign::{
 #[cfg(feature = "std")]
 pub use foreign_cell::foreign_records_made;
 pub use foreign_cell::{
-    FOREIGN_PENDING, ForeignRecord, ForeignRoom, OWNER_FOREIGN, SharedForeign, foreign_release,
-    foreign_retain, input_foreign, output_foreign, retain_foreign,
+    FOREIGN_PENDING, ForeignRecord, ForeignRoom, ForeignTyped, OWNER_FOREIGN, SharedForeign,
+    foreign_made_here, foreign_release, foreign_retain, input_foreign, output_foreign,
+    retain_foreign,
 };
 #[cfg(feature = "std")]
 pub use guard::panic_message;

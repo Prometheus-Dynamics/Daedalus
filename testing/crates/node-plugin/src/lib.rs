@@ -10,6 +10,14 @@ use daedalus_derive::{NodeConfig, Type, WireForm};
 use daedalus_macros::node;
 use daedalus_registry::NodeRecord;
 
+use std::ffi::c_void;
+use std::sync::Arc;
+
+use daedalus_abi::{
+    ForeignHandle, ForeignTyped, SharedForeign, foreign_interface, provide_foreign,
+};
+use daedalus_types::{TypeExpr, TypeKey, Typed};
+
 /// A node with nothing but its arguments.
 #[node(id = "np.triple", inputs(x), outputs(y))]
 fn triple(x: u32) -> u32 {
@@ -161,8 +169,75 @@ fn at(bytes: &[u8]) -> u32 {
     bytes.as_ptr() as usize as u32
 }
 
+foreign_interface! {
+    /// What a [`Probe`]'s handle answers: a tag.
+    pub interface ProbeFace("np:probe", version = 1);
+    pub struct ProbeTable {
+        pub tag: extern "C" fn(*const c_void) -> u32,
+    }
+}
+
+/// A value held by a foreign handle, as a frame from a camera is: its nodes take and give the
+/// handle, never a copy of what is behind it.
+#[derive(Clone, Debug)]
+pub struct Probe(pub SharedForeign);
+
+impl Typed for Probe {
+    const KEY: TypeKey = TypeKey::new("np.probe");
+    const EXPR: TypeExpr = TypeExpr::Opaque(Self::KEY);
+}
+
+impl ForeignTyped for Probe {
+    fn from_shared(shared: SharedForeign) -> Probe {
+        Probe(shared)
+    }
+    fn shared(&self) -> &SharedForeign {
+        &self.0
+    }
+    fn into_shared(self) -> SharedForeign {
+        self.0
+    }
+}
+
+/// The tag the probes this plugin makes answer with.
+pub const MADE_TAG: u32 = 5;
+
+/// What the plugin owns behind a probe it made.
+struct Made;
+
+extern "C" fn made_tag(_: *const c_void) -> u32 {
+    MADE_TAG
+}
+
+static MADE_TABLE: ProbeTable = ProbeTable { tag: made_tag };
+provide_foreign!(Made: ProbeFace = &MADE_TABLE);
+
+/// Reads a probe where it is: its tag, or 0 for a handle of another interface.
+#[node(id = "np.probe_tag", inputs(probe), outputs(y))]
+fn probe_tag(probe: &Probe) -> u32 {
+    match probe.0.view::<ProbeFace>() {
+        Ok(view) => (view.vtable().tag)(view.data()),
+        Err(_) => 0,
+    }
+}
+
+/// Takes a probe and gives it on, as it is.
+#[node(id = "np.probe_pass", inputs(probe), outputs(probe))]
+fn probe_pass(probe: Probe) -> Probe {
+    probe
+}
+
+/// Makes a probe the plugin owns.
+#[node(id = "np.probe_make", inputs(x), outputs(probe))]
+fn probe_make(x: u32) -> Probe {
+    let _ = x;
+    Probe(SharedForeign::new(
+        ForeignHandle::from_arc::<Made, ProbeFace>(Arc::new(Made)),
+    ))
+}
+
 /// Every node of this crate: what a host that links it registers.
-pub const NODES: [&NodeRecord; 16] = [
+pub const NODES: [&NodeRecord; 19] = [
     &TRIPLE_NODE,
     &TOTAL_NODE,
     &COUNTED_NODE,
@@ -179,6 +254,9 @@ pub const NODES: [&NodeRecord; 16] = [
     &WEIGH_OR_FAIL_NODE,
     &HELD_NODE,
     &AT_NODE,
+    &PROBE_TAG_NODE,
+    &PROBE_PASS_NODE,
+    &PROBE_MAKE_NODE,
 ];
 
 daedalus_cpu_plugin::export_nodes!("node-plugin", NODES);

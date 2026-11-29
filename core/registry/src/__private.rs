@@ -26,6 +26,21 @@ pub trait MovedByValue {
 
 impl<T> MovedByValue for ByValue<T> {}
 
+/// Whether a by-value parameter's type is held by a foreign handle: taking one takes a count on
+/// the handle, so it only reads the value, as a `Copy` type does.
+pub struct CountedByValue<T>(core::marker::PhantomData<T>);
+
+impl<T: daedalus_abi::ForeignTyped> CountedByValue<T> {
+    pub const COUNTED: bool = true;
+}
+
+/// The answer for a type that isn't held by a foreign handle.
+pub trait NotCounted {
+    const COUNTED: bool = false;
+}
+
+impl<T> NotCounted for CountedByValue<T> {}
+
 const fn starts_with(text: &[u8], prefix: &[u8]) -> bool {
     if text.len() < prefix.len() {
         return false;

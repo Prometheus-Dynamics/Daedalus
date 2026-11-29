@@ -223,11 +223,12 @@ impl OutputNames for daedalus_registry::TransferRecord {
 
 /// Refuses an output placed in `cpu.wire` whose type has no wire form, which is the only form a
 /// value leaves this program in: a Rust value in the host's memory never reaches a worker or a
-/// plugin. `outputs` are each output's name, whether its type has a wire form, and the type's
-/// name.
-pub fn check_wire(setup: &Setup<'_>, outputs: &[(&str, bool, &str)]) -> Result<(), String> {
-    for (at, (name, has, ty)) in outputs.iter().enumerate() {
-        if setup.keep.get(at) == Some(&Keep::Wire) && !has {
+/// plugin. A value held by a foreign handle crosses a plugin's boundary as the handle. `outputs`
+/// are each output's name, whether its type has a wire form or is held by a foreign handle, and
+/// the type's name.
+pub fn check_wire(setup: &Setup<'_>, outputs: &[(&str, bool, bool, &str)]) -> Result<(), String> {
+    for (at, (name, has, foreign, ty)) in outputs.iter().enumerate() {
+        if setup.keep.get(at) == Some(&Keep::Wire) && !has && !foreign {
             let by = match setup.plugin {
                 true => "by a node outside this plugin: the edge crosses the plugin's boundary",
                 false => "outside this program (by a worker or a plugin)",

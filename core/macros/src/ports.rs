@@ -203,8 +203,11 @@ fn input_port(name: String, span: Span, ty: &Type, arg: PortArg) -> (Port, bool,
         access: if mode == "Move" {
             quote! {{
                 #[allow(unused_imports)]
-                use ::daedalus_registry::__private::MovedByValue as _;
-                ::daedalus_registry::__private::ByValue::<#value>::ACCESS
+                use ::daedalus_registry::__private::{MovedByValue as _, NotCounted as _};
+                match ::daedalus_registry::__private::CountedByValue::<#value>::COUNTED {
+                    true => ::daedalus_registry::__private::Access::Read,
+                    false => ::daedalus_registry::__private::ByValue::<#value>::ACCESS,
+                }
             }}
         } else {
             access(mode)

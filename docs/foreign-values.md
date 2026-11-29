@@ -156,6 +156,15 @@ Records come from a pool, so a steady stream of values makes none once it has gr
   takes the handle's reference over, and its record keeps the plugin's library until the handle
   is let go: the owner's functions, the table and the interface's key are the plugin's code and
   data, so a value held across a reload still has them (`core/loader/src/foreign.rs`).
+- A `#[node]` takes and gives one through a type of its own: a newtype over `SharedForeign` with an
+  opaque key, and `impl daedalus_abi::ForeignTyped` (`from_shared`, `shared`, `into_shared`). A
+  parameter of it, by reference or by value, reads the handle as it is. A by-value one takes a
+  count, so the planner treats it as a read, and two nodes can take one output with no copy step.
+  A result of it goes out as the handle. In a plugin, a value whose record the plugin made goes
+  through the room (`output_foreign`), so its library stays while the host holds it. One the host
+  gave it goes back as the host's record, and keeps nothing of the plugin's. Linked into a host,
+  the same node does the same with the host's own records. Such a type needs no wire form to
+  cross. Example: `testing/crates/node-plugin` (`Probe`, `np.probe_*`).
 - A plugin built before foreign cells (no `StepCx::foreign_more`) can't read one, so a node of it
   with a port of a type listed by `with_foreign` is refused when the graph is planned, naming the
   node, the port and the type. A plugin built after them is refused by an older host when it

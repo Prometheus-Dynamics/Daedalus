@@ -1108,6 +1108,7 @@ dependencies = [
  "daedalus-planner-tests",
  "daedalus-registry",
  "daedalus-types",
+ "daedalus-value",
 ]
 
 [[package]]

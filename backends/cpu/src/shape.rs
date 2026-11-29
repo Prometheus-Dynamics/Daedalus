@@ -27,6 +27,9 @@ pub enum WireRead {
     Decoded,
     /// A list of numbers, viewed where its bytes are. Decoded only when they aren't aligned.
     Viewed,
+    /// Held by a foreign handle: read as the handle, from a plugin or the host, with nothing
+    /// decoded. A handle doesn't leave its process, so no worker gives one.
+    Held,
 }
 
 impl WireRead {

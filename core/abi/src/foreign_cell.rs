@@ -165,6 +165,29 @@ impl fmt::Debug for SharedForeign {
     }
 }
 
+/// A type whose values are held by a foreign handle: a newtype over a [`SharedForeign`], with an
+/// opaque type key of its own. A `#[node]` parameter or result of such a type reads and writes the
+/// handle as it is, in a host or in a plugin: its count moves or is shared, and the value behind it
+/// is never copied.
+pub trait ForeignTyped: Send + Sync + Sized + 'static {
+    fn from_shared(shared: SharedForeign) -> Self;
+    fn shared(&self) -> &SharedForeign;
+    fn into_shared(self) -> SharedForeign;
+}
+
+/// Whether `shared`'s record came from this build's pool, so its functions are this build's: a
+/// plugin hands such a value to its host through the room (`output_foreign`), never as a cell.
+#[cfg(feature = "std")]
+pub fn foreign_made_here(shared: &SharedForeign) -> bool {
+    pool::made_here(shared)
+}
+
+/// A build with no pool makes no records.
+#[cfg(not(feature = "std"))]
+pub fn foreign_made_here(_shared: &SharedForeign) -> bool {
+    false
+}
+
 /// The foreign value a full cell holds, for as long as the cell holds its count: a step's input.
 /// `None` for any other cell, and for an output still waiting to be settled.
 pub fn input_foreign(cell: &Slot) -> Option<&ForeignHandle> {
@@ -233,6 +256,17 @@ mod pool {
     static FREE: Mutex<Vec<usize>> = Mutex::new(Vec::new());
     /// Records made, in total.
     static MADE: AtomicUsize = AtomicUsize::new(0);
+    /// The `home` of this pool's records: its address names this build.
+    static HOME: u8 = 0;
+
+    fn home() -> *const () {
+        (&raw const HOME).cast()
+    }
+
+    pub(super) fn made_here(shared: &SharedForeign) -> bool {
+        // SAFETY: `shared` holds a count, so its record is live.
+        unsafe { shared.record.as_ref() }.home == home()
+    }
 
     /// How many foreign records this build has made, in total. Flat in a steady stream.
     pub fn foreign_records_made() -> usize {
@@ -259,7 +293,7 @@ mod pool {
                 keep,
                 keep_drop,
                 recycle: Some(recycle),
-                home: core::ptr::null(),
+                home: home(),
             };
             let free = FREE.lock().unwrap_or_else(|e| e.into_inner()).pop();
             let record = match free {
