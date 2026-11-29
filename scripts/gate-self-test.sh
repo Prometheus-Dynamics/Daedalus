@@ -39,6 +39,9 @@ plant() { # TREE GATE_SH: a tree of stub steps around the given gate.sh and the 
   # A step reused, as scripts/step-reuse.py marks it.
   printf '[ -z "${PLANT_CI_ONLY:-}" ] || echo "passed(reused:0123456789ab)" > "$GATE_LANE_STATE_DIR/nostd.status"\n' \
     | sed -i '2r /dev/stdin' "$tree/scripts/ci.d/nostd.sh"
+  # A step that takes a second to stop when TERMed, as a step's runner does stopping its group.
+  printf '[ -z "${PLANT_SLOW_STOP:-}" ] || { echo $$ > "%s/slow.pid"; trap '"'"'sleep 1; touch "%s/slow-ended"; exit 143'"'"' TERM; while :; do sleep 0.05; done; }\n' \
+    "$tree" "$tree" | sed -i '2r /dev/stdin' "$tree/scripts/ci.d/clippy.sh"
   for name in scripts/check-file-sizes.sh scripts/check-workspace-deps.sh testing/boundary/run.sh; do
     printf '#!/usr/bin/env bash\n# bound: 30 s (planted)\nexit "${FAIL_TRAILING:-0}"\n' > "$tree/$name"
   done
@@ -136,6 +139,32 @@ else
   failures=1
 fi
 
+# A gate stopped by TERM (a timeout, a caller's ^C) has ended every process its lanes started, and
+# left nothing in its TMPDIR, by the time it exits: it removed its directory only once they had.
+stops_lanes() { # LABEL GATE_SH: 1 when both hold
+  local tree="$work/stop-$1" gate pid ok=1
+  plant "$tree" "$2"
+  rm -f "$tree"/ran-* "$tree/slow.pid" "$tree/slow-ended"
+  mkdir -p "$tree/tmp"
+  (cd "$tree" && exec env -u DAEDALUS_TARGET_SEED -u GATE_LANE_STATE_DIR CARGO_TARGET_DIR="$tree/target" \
+    TMPDIR="$tree/tmp" PLANT_SLOW_STOP=1 bash scripts/gate.sh > /dev/null 2>&1) &
+  gate=$!
+  until [[ -s $tree/slow.pid ]] || ! kill -0 "$gate" 2>/dev/null; do sleep 0.02; done
+  kill -TERM "$gate" 2>/dev/null
+  wait "$gate"
+  [[ -e $tree/slow-ended && -z "$(ls -A "$tree/tmp")" ]] || ok=0
+  # A step the gate left running: the planted one, by the pid it wrote.
+  pid="$(cat "$tree/slow.pid" 2>/dev/null)"
+  while [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null; do sleep 0.05; done
+  echo $ok
+}
+if [[ "$(stops_lanes real scripts/gate.sh)" == 1 ]]; then
+  echo "gate self-test: a gate stopped by TERM ends its lanes' processes, and leaves nothing in its TMPDIR, before it exits"
+else
+  echo "gate self-test: a gate stopped by TERM exited with a lane's process still running, or left files in its TMPDIR" >&2
+  failures=1
+fi
+
 # Each way of losing a failure, planted in a copy of the gate: the cases above must see it.
 mutant() { # LABEL SED_EXPR [CHECK]: CHECK prints 1 when every case passed (default: check)
   local copy="$work/$1.sh"
@@ -155,5 +184,6 @@ mutant "keeps only a lane's last step's status" 's/scripts\/ci.sh "\$\{!steps\}"
 mutant "drops a trailing script's status" 's/"\$script" \|\| status=1/"$script" || true/'
 mutant "drops tools' status" 's/wait "\$tools_pid" \|\| status=1/wait "$tools_pid" || true/'
 mutant "hides tools' output" '/^  cat "\$logs\/scripts-tools"$/d' tools_beside
+mutant "removes its directory before its lanes have ended" '/^  lanes_ended$/d' stops_lanes
 mutant "runs tools after the rest" 's/^  scripts\/ci.sh tools > "\$logs\/scripts-tools" 2>&1 &$/  :/; s/^  wait "\$tools_pid" \|\| status=1$/  scripts\/ci.sh tools > "$logs\/scripts-tools" 2>\&1 || status=1/' tools_beside
 exit $failures
