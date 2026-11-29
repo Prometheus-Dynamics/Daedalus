@@ -45,6 +45,8 @@ fi
 # hold each step's own and those of everything it waited for: cargo's rustc, the test binaries.
 # `times` runs in this shell, not a subshell, where it would count only the subshell's children.
 cpu_seen=0
+# Removed on any exit, a TERM among them: one mid-step would leave it.
+trap 'rm -f "${TMPDIR:-/tmp}/ci-times.$$"' EXIT
 children_cpu() {
   local file="${TMPDIR:-/tmp}/ci-times.$$"
   times > "$file"

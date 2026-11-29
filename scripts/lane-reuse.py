@@ -189,7 +189,7 @@ ENV = re.compile(r"^(CARGO_|RUST|CC|CXX|AR(_|$)|CFLAGS|CXXFLAGS|LDFLAGS|TARGET_|
 # DAEDALUS_TEST_STAGES are where a run keeps its own records. A keyed variable whose value a run
 # makes anew would move every key on every run (DAEDALUS_TEST_STAGES did, from #392 to its fix: no
 # package was reused): `common` refuses one, named (`per_run`).
-NOT_IN_KEY = {"CARGO_TARGET_DIR", "CARGO_BUILD_JOBS", "DAEDALUS_WORK", "DAEDALUS_LOGS",
+NOT_IN_KEY = {"CARGO_TARGET_DIR", "CARGO_BUILD_JOBS", "DAEDALUS_WORK", "DAEDALUS_LOGS", "DAEDALUS_CARGO_HOME",
               "DAEDALUS_TARGET_SEED", "DAEDALUS_VVL_DIR", "DAEDALUS_TEST_PACKAGES",
               "DAEDALUS_BOUND_STARTED", "DAEDALUS_TEST_ARTIFACTS", "DAEDALUS_TEST_VISIBLE",
               "DAEDALUS_TEST_PLAN", "DAEDALUS_TEST_PASSED", "DAEDALUS_TEST_STAGES"}
@@ -574,13 +574,16 @@ class Keys:
                 if os.path.dirname(here) == here:
                     break
                 here = os.path.dirname(here)
+            # The cargo home by its configuration's content, not by its path: what is built names its
+            # sources as /cargo/... whichever home it is (scripts/home-remap.sh), so the lander's lane
+            # homes, a CI runner's and a developer's key alike. Its path, where a variable holds it
+            # (CARGO_HOME, the remap in CARGO_BUILD_RUSTFLAGS), is keyed as <cargo-home>.
             home = os.environ.get("CARGO_HOME") or os.path.expanduser("~/.cargo")
-            inputs.append(("CARGO_HOME", home))
             for name in ("config.toml", "config"):
                 inputs.append((f"CARGO_HOME/{name}", file_digest(os.path.join(home, name))))
             for words in (["rustc", "-vV"], ["cargo", "-V"], ["cc", "--version"]):
                 inputs.append((" ".join(words), digest(version(words).encode())))
-            env = sorted((k, v.replace(self.root, "<root>")) for k, v in os.environ.items()
+            env = sorted((k, v.replace(self.root, "<root>").replace(home, "<cargo-home>")) for k, v in os.environ.items()
                          if ENV.match(k) and k not in NOT_IN_KEY and not k.startswith("GATE_"))
             fresh = per_run(env)
             if fresh:
@@ -1286,6 +1289,24 @@ def self_test():
                 failures.append(f"{label}: {'refused: ' + said if said else 'keyed, not refused'}")
             else:
                 print(f"    {label}: {'not keyed' if why is None else 'refused, named'}")
+        # The cargo home is keyed by its configuration's content, never by its path: two homes with
+        # one configuration, each with its own remap (scripts/home-remap.sh), key alike; another
+        # configuration doesn't.
+        homes = os.path.join(work, "homes")
+        for name, text in (("a", "one"), ("a-much-longer-second-home", "one"), ("b", "another")):
+            os.makedirs(os.path.join(homes, name), exist_ok=True)
+            with open(os.path.join(homes, name, "config.toml"), "w") as file:
+                file.write(f"# planted: {text}\n")
+
+        def at(name):
+            home = os.path.join(homes, name)
+            return key(package, {"CARGO_HOME": home, "CARGO_BUILD_RUSTFLAGS": f"--remap-path-prefix={home}=/cargo"})
+        for label, other, alike in [("another cargo home's path, the same configuration", "a-much-longer-second-home", True),
+                                    ("a cargo home with another configuration", "b", False)]:
+            if (at("a") == at(other)) != alike:
+                failures.append(f"{label}: the key {'moved' if alike else 'stayed'}")
+            else:
+                print(f"    {label}: {'stayed' if alike else 'moved'}")
         # Every path the runners and judges name outside the packages is keyed or said not to be.
         for script in RUNNERS + JUDGES:
             with open(os.path.join(ROOT, script), errors="replace") as file:

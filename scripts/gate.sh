@@ -64,14 +64,35 @@ export GATE_PID=$$
 mkdir -p "$GATE_LANE_STATE_DIR"
 # Each lane runs in a process group of its own, whose id is the lane's pid, captured as it starts.
 # A gate that ends early (a signal, a timeout) stops the lanes it started that are still running,
-# with everything they started, and nothing else.
+# with everything they started, and nothing else. It removes its directory only once they have all
+# ended: a step's runner (scripts/bounded.py) stops its own group within its grace before it ends,
+# and what was still writing into the directory while it was removed left it behind, part-removed.
 running=()
 stop_lanes() {
   local pid
   for pid in "${running[@]}"; do
     kill -TERM -- "-$pid" 2>/dev/null
   done
+  lanes_ended
   rm -rf "$logs"
+}
+# Each lane reaped (an ended lane not yet waited for is still in its group), then its group waited
+# for until empty: KILL to what is still there after bounded.py's grace and as long again, and
+# after twice that, named and left.
+lanes_ended() {
+  local pid start=$SECONDS
+  for pid in "${running[@]}"; do
+    wait "$pid" 2>/dev/null
+    while kill -0 -- "-$pid" 2>/dev/null; do
+      if ((SECONDS - start >= 20)); then
+        echo "gate: lane group $pid still has processes after KILL; its directory is removed anyway" >&2
+        break
+      elif ((SECONDS - start >= 10)); then
+        kill -KILL -- "-$pid" 2>/dev/null
+      fi
+      sleep 0.05
+    done
+  done
 }
 trap stop_lanes EXIT
 trap 'exit 130' INT TERM
@@ -80,7 +101,8 @@ set -m
 # As in scripts/ci.sh: the CPU seconds of the children this shell has waited for, by `times`.
 cpu_seen=0
 children_cpu() {
-  local file="${TMPDIR:-/tmp}/gate-times.$BASHPID"
+  # In the gate's directory, which goes with it however the gate ends.
+  local file="$logs/times.$BASHPID"
   times > "$file"
   cpu_seen="$(awk 'NR == 2 { for (i = 1; i <= 2; i++) { split($i, t, "m"); s += t[1] * 60 + t[2] } }
     END { printf "%d", s }' "$file")"

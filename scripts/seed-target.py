@@ -158,10 +158,6 @@ def key():
     parts["profiles"] = digest(profiles(open(os.path.join(ROOT, "Cargo.toml")).read()))
     parts["rustc"] = digest(subprocess.run(["rustc", "-vV"], cwd=ROOT, check=True,
                                            capture_output=True, text=True).stdout)
-    # Where the dependencies' sources are read from: their paths are in what they build, and a
-    # build directory made against other homes rebuilds every dependency (scripts/dev/cargo-home.sh).
-    parts["cargo homes"] = digest(json.dumps([os.environ.get("CARGO_HOME") or os.path.expanduser("~/.cargo"),
-                                              os.environ.get("GATE_LANE_HOMES")]))
     return parts
 
 
@@ -360,6 +356,23 @@ def self_test():
     if profiles("[a]\nx = 1\n[profile.dev]\nopt-level = 1\n[b]\ny = 2\n") != \
             "[profile.dev]\nopt-level = 1":
         print("seed self-test: the profiles were not read from the manifest alone", file=sys.stderr)
+        failed = 1
+    # The key holds no cargo home's path: a seed's builds name their sources as /cargo/...
+    # (scripts/home-remap.sh, which the key holds), so two homes key alike.
+    saved = {n: os.environ.get(n) for n in ("CARGO_HOME", "GATE_LANE_HOMES")}
+    keyed = []
+    try:
+        for home in ("/planted/a", "/planted/a-much-longer-second-home"):
+            os.environ.update({"CARGO_HOME": home, "GATE_LANE_HOMES": home + ".lanes"})
+            keyed.append(key())
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+    if keyed[0] != keyed[1]:
+        print(f"seed self-test: two cargo homes key apart, in {differs(keyed[0], keyed[1])}", file=sys.stderr)
         failed = 1
     # `root` makes a missing build directory, empty; on btrfs, a subvolume (its root is inode
     # 256); and leaves one that exists as it is.
