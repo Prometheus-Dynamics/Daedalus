@@ -25,6 +25,12 @@ pub struct UnitInfo {
     pub may_pend: bool,
     /// Inputs this unit converts as it reads them, which nothing else in the plan shows.
     pub decodes: Vec<Decode>,
+    /// The backend can't say what this unit decodes: a plugin built before it could. `decodes`
+    /// is empty, and means nothing.
+    pub decodes_unreported: bool,
+    /// Decodes the backend reported past the room it was given, which `decodes` leaves out. A
+    /// backend that compiles several units in one call counts them on its first.
+    pub decodes_unshown: u32,
 }
 
 /// An input a unit converts from the form its value arrives in to the one its node reads, as part

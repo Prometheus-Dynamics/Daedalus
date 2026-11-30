@@ -73,6 +73,7 @@ impl Backend for PerNode {
                     absorbed: Vec::new(),
                     may_pend: false,
                     decodes: Vec::new(),
+                    ..Default::default()
                 },
                 patch: None,
             }

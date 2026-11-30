@@ -33,7 +33,12 @@ pub struct Place<'a> {
 /// plugin's boundary is in its crossing form; one in `place`'s inner lists carries the value as
 /// it is. Refused, in words, for a body that is not a CPU function, a node with a fan-in, a port
 /// on the boundary whose type has no crossing form, and a constant that does not fit its port.
-pub fn boundary_step(record: &NodeRecord, node: u32, place: &Place<'_>) -> Result<Step, String> {
+/// With the step, the inputs it decodes as it reads them.
+pub fn boundary_step(
+    record: &NodeRecord,
+    node: u32,
+    place: &Place<'_>,
+) -> Result<(Step, Vec<daedalus_backend::Decode>), String> {
     let id = record.decl.id;
     let Some(cpu) = record.body.code.downcast_ref::<CpuBody>() else {
         return Err(format!("{id} has no CPU function for a plugin to build"));
@@ -98,7 +103,6 @@ pub fn boundary_step(record: &NodeRecord, node: u32, place: &Place<'_>) -> Resul
         lent: &[],
         offered: &[],
     };
-    let step = step_of(index, &body, &cx, &wiring, &Readers::default());
-    step.map(|(step, _)| step)
+    step_of(index, &body, &cx, &wiring, &Readers::default())
         .map_err(|refusal| refusal.reason.to_string())
 }

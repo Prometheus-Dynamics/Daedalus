@@ -202,6 +202,7 @@ impl Backend for TestBackend {
             absorbed: Vec::new(),
             may_pend: false,
             decodes: Vec::new(),
+            ..Default::default()
         };
         let probe = id == "t.probe";
         if probe {

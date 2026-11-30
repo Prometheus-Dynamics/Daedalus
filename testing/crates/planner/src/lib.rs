@@ -304,6 +304,7 @@ fn blob(region: &Region<'_>) -> Compiled {
             absorbed: Vec::new(),
             may_pend: false,
             decodes: Vec::new(),
+            ..Default::default()
         }],
     }
 }

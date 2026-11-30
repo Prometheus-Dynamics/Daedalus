@@ -397,3 +397,44 @@ fn a_reader_built_with_interface_sets_finds_its_interface_in_one() {
     assert!(matches!(end, StepEnd::Done), "{reason}");
     assert_eq!(Arc::strong_count(&both), 1, "let go once");
 }
+
+/// The note `explain_plan` gives the unit of `foreign.bad_owner` (numbers in and out), planned
+/// with the plugin at `library`.
+fn decodes_note(library: std::path::PathBuf) -> Option<String> {
+    let (plugin, registry) = open(library);
+    let mut bridge = NodeDoc::new("host");
+    bridge.kind = NodeKindDoc::HostBridge;
+    for port in ["x", "out"] {
+        bridge
+            .port_types
+            .insert(port.to_string(), "u32".to_string());
+    }
+    let graph = GraphBody {
+        nodes: vec![bridge, NodeDoc::new("foreign.bad_owner")],
+        edges: vec![edge(0, "x", 1, "in"), edge(1, "out", 0, "out")],
+        groups: Vec::new(),
+    };
+    let backend = PluginBackend::new(Arc::clone(&plugin), 0);
+    let planned = plan(&graph, &registry, &[&backend], &Config::default()).expect("it plans");
+    let explain = daedalus_planner::explain::explain_plan(&planned);
+    let unit = explain
+        .units
+        .iter()
+        .find(|unit| unit.covers == [1])
+        .expect("the node's unit");
+    unit.decodes_note.clone()
+}
+
+#[test]
+fn a_plugin_built_before_decodes_were_reported_reads_as_none_reported() {
+    assert_eq!(
+        decodes_note(foreign_baseline_library()),
+        Some("none reported".to_string()),
+        "a plugin that can't say is not taken to decode nothing"
+    );
+    assert_eq!(
+        decodes_note(copy_foreign_fixture("decodes")),
+        None,
+        "a plugin that says it decodes nothing, does"
+    );
+}

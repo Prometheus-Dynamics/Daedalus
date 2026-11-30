@@ -545,6 +545,7 @@ pub(crate) fn compile(
             absorbed: Vec::new(),
             may_pend: true,
             decodes: Vec::new(),
+            ..Default::default()
         },
         patch: None,
     })

@@ -5,8 +5,9 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use daedalus_abi::{
-    BackendTable, ByteCodecFn, BytesC, CodecC, ConstC, NodeC, OwnedStep, PluginEntry, PortC,
-    ProduceBytesFn, RegionView, Slots, Status, Step, StepCx, StepEnd, Text, UnitOut, guard_or,
+    BackendTable, ByteCodecFn, BytesC, CodecC, ConstC, DecodeC, NodeC, OwnedStep, PluginEntry,
+    PortC, ProduceBytesFn, RegionView, Slots, Status, Step, StepCx, StepEnd, Text, UnitOut,
+    guard_or,
 };
 use daedalus_abi::{CanTakeFn, CompileFn, write_out};
 
@@ -48,6 +49,18 @@ pub struct Ask<'a> {
     /// The outputs only nodes of this plugin in the region read, by index: they may hand the value
     /// over as it is, for those readers alone.
     pub inner_outputs: &'a [u16],
+    /// The decodes the step says it makes, for the host's `explain_plan`.
+    decoded: &'a core::cell::RefCell<Vec<(u32, u16, String, String)>>,
+}
+
+impl Ask<'_> {
+    /// Says the step decodes input `port` as it reads it, from the form its value arrives in to
+    /// `ty`, and why: the host's `explain_plan` lists it beside the transfers, so the cost shows.
+    pub fn decodes(&self, port: u16, ty: &str, reason: &str) {
+        self.decoded
+            .borrow_mut()
+            .push((self.position, port, ty.to_string(), reason.to_string()));
+    }
 }
 
 /// Builds a node's step for one place in one graph. `data` is the [`MadeNode`]'s own. An `Err`
@@ -564,6 +577,7 @@ unsafe extern "C" fn compile_at<P: PluginSpec, const I: usize>(
         // SAFETY: the host's view is valid for this call, its constants and edges with it.
         let (consts, edges) = unsafe { (view.consts(), view.edges()) };
         let mut steps = Vec::with_capacity(taken.len());
+        let decoded = core::cell::RefCell::new(Vec::new());
         for (position, node) in taken {
             let step = match node {
                 Body::Run(node) => Step::boxed(NodeStep {
@@ -594,6 +608,7 @@ unsafe extern "C" fn compile_at<P: PluginSpec, const I: usize>(
                         consts: &mine,
                         inner_inputs: &inner_inputs,
                         inner_outputs: &inner_outputs,
+                        decoded: &decoded,
                     };
                     match (made.make)(made.data, &ask) {
                         Ok(step) => step,
@@ -620,6 +635,23 @@ unsafe extern "C" fn compile_at<P: PluginSpec, const I: usize>(
                 })
             };
         }
+        let decoded = decoded.into_inner();
+        let text = |words: &str| Text {
+            ptr: words.as_ptr(),
+            len: words.len(),
+        };
+        let said: Vec<DecodeC> = decoded
+            .iter()
+            .map(|(node, port, ty, reason)| DecodeC {
+                node: *node,
+                port: u32::from(*port),
+                ty: text(ty),
+                reason: text(reason),
+            })
+            .collect();
+        // SAFETY: the view's room for decodes is the host's, valid for the call, and the texts
+        // live until this function returns.
+        unsafe { view.report_decodes(&said) };
         Status::OK
     })
 }

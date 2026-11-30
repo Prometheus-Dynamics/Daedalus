@@ -294,6 +294,7 @@ impl Backend for ControlBackend {
             absorbed: Vec::new(),
             may_pend: false,
             decodes: Vec::new(),
+            ..Default::default()
         };
         Ok(Compiled::Steps(vec![StepUnit {
             step,

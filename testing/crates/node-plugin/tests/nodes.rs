@@ -391,6 +391,8 @@ fn a_value_with_no_crossing_form_cannot_leave_the_plugin_and_is_refused_in_words
         ),
         "{words}"
     );
+    // The plugin knows its own nodes; the planner adds who reads the output.
+    assert!(words.contains("; read by t.weigh.kept"), "{words}");
 }
 
 /// A graph from `host.x` through each node in turn, each given as its id, input and output, to
@@ -457,4 +459,71 @@ fn the_host_frees_nothing_the_plugin_made_and_the_plugin_nothing_the_host_made()
         Some(0),
         "the plugin freed memory the host made"
     );
+}
+
+/// `host.a` and `host.b`, pairs, into `np.pairs`, whose sum goes to `host.out`.
+fn two_pairs() -> GraphBody {
+    let mut bridge = NodeDoc::new("host");
+    bridge.kind = NodeKindDoc::HostBridge;
+    for (port, ty) in [("a", "np.pair"), ("b", "np.pair"), ("out", "u32")] {
+        bridge.port_types.insert(port.to_string(), ty.to_string());
+    }
+    GraphBody {
+        nodes: vec![bridge, NodeDoc::new("np.pairs")],
+        edges: vec![
+            edge(0, "a", 1, "a"),
+            edge(0, "b", 1, "b"),
+            edge(1, "y", 0, "out"),
+        ],
+        groups: Vec::new(),
+    }
+}
+
+/// The plan of [`two_pairs`] with the plugin's nodes, its backend given `room` for decodes when
+/// `Some`.
+fn explained(plugin: &Arc<Plugin>, room: Option<usize>) -> daedalus_planner::explain::Explain {
+    let mut registry = Registry::new();
+    plugin.join(&mut registry).expect("the plugin's nodes join");
+    let mut backend = PluginBackend::new(Arc::clone(plugin), 0);
+    if let Some(room) = room {
+        backend = backend.with_decode_room(room);
+    }
+    let planned = plan(&two_pairs(), &registry, &[&backend], &Config::default()).expect("it plans");
+    daedalus_planner::explain::explain_plan(&planned)
+}
+
+#[test]
+fn a_plugins_node_says_what_it_decodes_and_how_many_did_not_fit() {
+    let _inside = inside();
+    let plugin = plugin_of();
+    let whole = explained(&plugin, None);
+    let ports: Vec<(u32, &str)> = whole
+        .decodes
+        .iter()
+        .map(|decode| (decode.node, decode.port.as_str()))
+        .collect();
+    assert_eq!(ports, [(1, "a"), (1, "b")], "{:?}", whole.decodes);
+    assert!(
+        whole.decodes[0]
+            .reason
+            .contains("decoded from its wire form"),
+        "the plugin's words: {:?}",
+        whole.decodes
+    );
+    let unit = whole
+        .units
+        .iter()
+        .find(|unit| unit.covers == [1])
+        .expect("the node's unit");
+    assert_eq!(unit.decodes_note, None, "the list is whole");
+    // Room for one: the first is shown, and the plan says one more is not.
+    let cut = explained(&plugin, Some(1));
+    assert_eq!(cut.decodes.len(), 1, "{:?}", cut.decodes);
+    assert_eq!(cut.decodes[0].port, "a");
+    let unit = cut
+        .units
+        .iter()
+        .find(|unit| unit.covers == [1])
+        .expect("the node's unit");
+    assert_eq!(unit.decodes_note.as_deref(), Some("1 more not shown"));
 }

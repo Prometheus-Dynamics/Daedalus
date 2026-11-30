@@ -70,7 +70,11 @@ fn make(data: &'static (dyn Any + Send + Sync), ask: &Ask<'_>) -> Result<Step, S
         inner_inputs: ask.inner_inputs,
         inner_outputs: ask.inner_outputs,
     };
-    daedalus_cpu::plugin::boundary_step(record, ask.position, &place)
+    let (step, decodes) = daedalus_cpu::plugin::boundary_step(record, ask.position, &place)?;
+    for decode in decodes {
+        ask.decodes(decode.input.port.0, &decode.ty, &decode.reason);
+    }
+    Ok(step)
 }
 
 /// What a plugin named `name` declares for `records`: one backend, named as the plugin is, and
