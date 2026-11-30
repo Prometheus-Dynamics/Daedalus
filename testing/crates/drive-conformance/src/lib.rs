@@ -185,9 +185,11 @@
 //!
 //! The lines must equal the golden lines `golden/codec-KIND.out`, which the reference driver made,
 //! one per body. The corpus holds the bytes the first version sent. A field added since is encoded
-//! at its default on re-encoding, so a body that has one gets longer. For the client corpus every
-//! re-encoding is the body itself. For the server corpus two are longer: a fault event (its `code`
-//! and `own_code`) and a telemetry inspection (its row timings). The golden holds the longer form.
+//! at its default on re-encoding, so a body that has one gets longer. For the client corpus one is
+//! longer: body 6, a start (its node metrics flag and overhead window, both at their defaults). For
+//! the server corpus two are longer: body 19, a telemetry inspection (its row timings, and its
+//! metric rows and omitted count, both empty), and a fault event (its `code` and `own_code`). The
+//! golden holds the longer form.
 //!
 //! ## Not covered
 //!

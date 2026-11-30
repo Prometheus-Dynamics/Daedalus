@@ -231,6 +231,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
                     time_ns: 900,
                     bytes: 64,
                 }],
+                ..TelemetryInfo::default()
             })),
         ),
         (

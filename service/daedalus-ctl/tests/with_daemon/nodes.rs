@@ -12,10 +12,11 @@ fn nodes_lists_the_daemons_nodes_as_text_and_json() {
     assert!(text.contains("    id: fixture.pass\n"), "{text}");
     assert!(text.contains("    plugin: dylib-fixture\n"), "{text}");
     assert_eq!(daemon.ok(&["nodes", "--prefix", "zz."]), "nodes: []\n");
-    assert_eq!(
-        daemon.ok(&["nodes", "--plugin", "absent"]),
-        "nodes: []\n",
-        "a plugin the daemon doesn't hold has no nodes"
+    let absent = daemon.run(&["nodes", "--plugin", "absent"]);
+    assert_eq!(absent.status.code(), Some(1), "{absent:?}");
+    assert!(
+        stderr(&absent).contains("no plugin named absent; loaded: dylib-fixture"),
+        "a plugin the daemon doesn't hold is refused by name: {absent:?}"
     );
     let usage = daemon.run(&["nodes", "extra"]);
     assert_eq!(usage.status.code(), Some(2), "{usage:?}");

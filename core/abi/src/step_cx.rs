@@ -121,6 +121,10 @@ impl DetailSink {
 
 /// One metric of one node: what its body reported since the plan was loaded. A step is the only
 /// writer of its cells, during its own call, and the host reads them between ticks.
+///
+/// The three figures are `u64`: the sum of the values, how many there were, and the largest. The
+/// sum and the count saturate at `u64::MAX` and never wrap, so at the top they read as the top
+/// and not as a small figure; the maximum is exact.
 #[repr(C)]
 pub struct MetricCell {
     pub(crate) sum: core::cell::UnsafeCell<u64>,
@@ -143,12 +147,14 @@ impl MetricCell {
     }
 
     /// Adds one reported value: to the sum and the count, and to the maximum if it is the largest.
+    /// The sum and the count saturate at `u64::MAX` and never wrap, so a figure that is that
+    /// large reads as the top, not as a small number. The maximum needs no add, so it is exact.
     #[inline]
     pub fn record(&self, value: u64) {
         // SAFETY: only the step these cells belong to calls this, during its own call.
         unsafe {
-            *self.sum.get() = (*self.sum.get()).wrapping_add(value);
-            *self.count.get() += 1;
+            *self.sum.get() = (*self.sum.get()).saturating_add(value);
+            *self.count.get() = (*self.count.get()).saturating_add(1);
             if value > *self.max.get() {
                 *self.max.get() = value;
             }
@@ -542,5 +548,31 @@ impl StepCx {
 impl Default for StepCx {
     fn default() -> Self {
         StepCx::new()
+    }
+}
+
+#[cfg(test)]
+mod metric_tests {
+    use super::MetricCell;
+
+    /// At the edge the sum and the count stop at `u64::MAX` and never wrap: a value that would
+    /// pass it leaves the sum at the top, and the max still holds the largest value.
+    #[test]
+    fn a_metric_sum_and_count_saturate_at_the_top_and_never_wrap() {
+        let cell = MetricCell::new();
+        cell.record(u64::MAX - 1);
+        cell.record(5);
+        assert_eq!(cell.read(), (u64::MAX, 2, u64::MAX - 1));
+        cell.record(u64::MAX);
+        assert_eq!(cell.read(), (u64::MAX, 3, u64::MAX));
+    }
+
+    #[test]
+    fn a_metric_count_saturates_too() {
+        let mut cell = MetricCell::new();
+        // Set just short of the top: `get_mut` is safe, and takes no reference that is shared.
+        *cell.count.get_mut() = u64::MAX;
+        cell.record(7);
+        assert_eq!(cell.read(), (7, u64::MAX, 7));
     }
 }

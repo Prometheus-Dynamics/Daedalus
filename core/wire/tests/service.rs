@@ -6,9 +6,9 @@ use crate::service_support;
 use std::collections::HashMap;
 
 use daedalus_wire::service::{
-    Capabilities, ClientMsg, ErrorCode, Event, EventBody, Op, OpKind, Reply, Request, Response,
-    SERVICE_LAYOUT_HASH, SERVICE_VERSION, SESSION_CAP, ServerMsg, ServiceError, ServiceHello,
-    TRACE_RING, TelemetryEvent, TraceRing, TypedValue, WATCH_QUEUE, WatchQueue,
+    Capabilities, ClientMsg, ErrorCode, Event, EventBody, Inspection, Op, OpKind, Reply, Request,
+    Response, SERVICE_LAYOUT_HASH, SERVICE_VERSION, SESSION_CAP, ServerMsg, ServiceError,
+    ServiceHello, TRACE_RING, TelemetryEvent, TraceRing, TypedValue, WATCH_QUEUE, WatchQueue,
 };
 use daedalus_wire::{
     DEFAULT_CAP, PacketError, Schema, WireError, WireType, WireValue, read_packet, write_packet,
@@ -467,11 +467,24 @@ fn every_truncation_and_noise_gives_an_error_and_never_a_panic() {
             // cut is an error.
             match ServerMsg::decode(&body[..cut], &schema) {
                 Err(_) => {}
-                Ok(read) => assert_eq!(
-                    read,
-                    service_support::as_first_sent(message.clone()),
-                    "cut at {cut}"
-                ),
+                Ok(read) => {
+                    // A telemetry answer cut where its metric tail begins is one a server built
+                    // before metrics sent: its rows are whole, timed fields and all.
+                    let mut before_metrics = message.clone();
+                    if let ServerMsg::Response(Response {
+                        result: Ok(Reply::Inspection(Inspection::Telemetry(info))),
+                        ..
+                    }) = &mut before_metrics
+                    {
+                        info.metrics.clear();
+                        info.metrics_omitted = 0;
+                    }
+                    let first = service_support::as_first_sent(message.clone());
+                    assert!(
+                        read == first || read == before_metrics,
+                        "cut at {cut}: {read:?}"
+                    );
+                }
             }
         }
     }

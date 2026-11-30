@@ -179,6 +179,7 @@ pub fn telemetry(found: &Value) -> Option<TelemetryInfo> {
         faults: number(found, "faults")?,
         skipped: number(found, "skipped")?,
         rows,
+        ..TelemetryInfo::default()
     })
 }
 

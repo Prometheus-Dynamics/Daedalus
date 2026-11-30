@@ -24,7 +24,7 @@ commands:
   patch-graph GRAPH FILE
   plan GRAPH [--form steps|blob|source] [--inspect] [--priority ID,ID]
   start GRAPH [--fifo N] [--fault-reports N] [--telemetry off|basic|detailed|trace]
-              [--unmerged] [--priority ID,ID]
+              [--unmerged] [--priority ID,ID] [--node-metrics] [--overhead-window N]
   feed RUN PORT TYPE:VALUE      for example u32:5, f64:1.5, bool:true, string:hello, bytes:00ff
   step RUN [COUNT]
   take RUN PORT
@@ -340,8 +340,14 @@ impl Command {
             }
             "start" => {
                 let words = words(
-                    &["--fifo", "--fault-reports", "--telemetry", "--priority"],
-                    &["--unmerged"],
+                    &[
+                        "--fifo",
+                        "--fault-reports",
+                        "--telemetry",
+                        "--priority",
+                        "--overhead-window",
+                    ],
+                    &["--unmerged", "--node-metrics"],
                 )?;
                 words.arity(&["GRAPH"], 0)?;
                 let telemetry = match words.flag("--telemetry") {
@@ -367,6 +373,10 @@ impl Command {
                         telemetry,
                         unmerged: words.has("--unmerged"),
                         priority: priority(&words),
+                        node_metrics: words.has("--node-metrics"),
+                        overhead_window: words
+                            .flag("--overhead-window")
+                            .map_or(Ok(0), |text| number("--overhead-window", text))?,
                     },
                 }
             }
@@ -604,4 +614,47 @@ pub fn watch(
         }
     }
     Ok(ended || count.is_some_and(|count| seen >= count))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Command, TelemetryLevel};
+
+    fn words(list: &[&str]) -> Vec<String> {
+        list.iter().map(|word| (*word).to_owned()).collect()
+    }
+
+    #[test]
+    fn start_takes_the_node_metrics_flag_and_the_overhead_window() {
+        let rest = words(&[
+            "g",
+            "--telemetry",
+            "detailed",
+            "--node-metrics",
+            "--overhead-window",
+            "9",
+        ]);
+        let Command::Start { config, .. } = Command::parse("start", &rest).unwrap() else {
+            panic!("expected a start");
+        };
+        assert!(config.node_metrics);
+        assert_eq!(config.overhead_window, 9);
+        assert_eq!(config.telemetry, TelemetryLevel::Detailed);
+
+        let Command::Start { config, .. } = Command::parse("start", &words(&["g"])).unwrap() else {
+            panic!("expected a start");
+        };
+        assert!(!config.node_metrics);
+        assert_eq!(config.overhead_window, 0);
+    }
+
+    #[test]
+    fn a_window_that_is_not_a_number_is_refused_by_its_flag() {
+        let error =
+            Command::parse("start", &words(&["g", "--overhead-window", "lots"])).unwrap_err();
+        assert!(
+            error.contains("--overhead-window must be a number"),
+            "{error}"
+        );
+    }
 }

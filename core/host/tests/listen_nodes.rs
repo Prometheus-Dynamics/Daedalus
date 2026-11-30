@@ -222,7 +222,8 @@ fn a_listing_filters_by_plugin_and_by_prefix() {
         ["q.c"],
         "both filters at once"
     );
-    assert!(flat(&pages(&client, Some("absent"), None, 0)).is_empty());
+    let error = refused(page(&client, Some("absent"), None, None, 0));
+    assert_eq!(error.message, "no plugin named absent; loaded: q");
     assert!(flat(&pages(&client, None, Some("zz"), 0)).is_empty());
 }
 
@@ -319,5 +320,35 @@ fn a_plugin_taken_out_between_pages_leaves_the_listing_well_formed() {
     // From the start, none of it is left.
     let after_out = flat(&pages(&client, None, None, 0));
     assert!(after_out.iter().all(|id| !id.starts_with("q.")));
-    assert!(flat(&pages(&client, Some("q"), None, 0)).is_empty());
+    // A first page of the plugin taken out is refused, the loaded list now empty.
+    let error = refused(page(&client, Some("q"), None, None, 0));
+    assert_eq!(error.message, "no plugin named q; loaded: none");
+}
+
+/// A plugin the host doesn't hold is named on the first page: refused in words that list what is
+/// loaded, rather than an empty listing that looks like a plugin with no nodes.
+#[test]
+fn an_unknown_plugin_on_the_first_page_is_refused_naming_it_and_the_loaded_ones() {
+    let (_host, client) = serving(registry(), None);
+    let error = refused(page(&client, Some("nope"), None, None, 0));
+    assert_eq!(error.code, ErrorCode::InvalidRequest);
+    assert_eq!(error.message, "no plugin named nope; loaded: q");
+}
+
+/// A later page of a plugin that has gone, because it was taken out mid-listing, is an empty page
+/// with no next page: the plugin may have been taken out between two pages, so it is not refused.
+#[test]
+fn a_later_page_of_a_plugin_taken_out_mid_listing_is_empty() {
+    let (_host, client) = serving(registry(), None);
+    let (first, next) = page(&client, Some("q"), None, None, 2).unwrap();
+    assert!(!first.is_empty());
+    let next = next.expect("more q nodes follow");
+    client.take_out_plugin("q").unwrap();
+    let (nodes, after) = page(&client, Some("q"), None, Some(&next), 2).unwrap();
+    assert!(nodes.is_empty(), "{nodes:?}");
+    assert_eq!(after, None);
+    // A later page of a name never loaded is empty too.
+    let (nodes, after) = page(&client, Some("nope"), None, Some("a"), 2).unwrap();
+    assert!(nodes.is_empty());
+    assert_eq!(after, None);
 }

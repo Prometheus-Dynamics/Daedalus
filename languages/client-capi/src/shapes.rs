@@ -151,6 +151,8 @@ pub(crate) unsafe fn start_config(config: *const Config) -> Result<StartConfig, 
         telemetry: telemetry(config.telemetry)?,
         unmerged: config.unmerged != 0,
         priority,
+        // The C config has no metrics or overhead fields yet: the product half is its own work.
+        ..StartConfig::default()
     })
 }
 
