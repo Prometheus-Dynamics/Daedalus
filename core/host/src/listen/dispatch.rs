@@ -104,6 +104,7 @@ impl ServiceHost {
                 version: daedalus_wire::service::SERVICE_VERSION,
             }),
             Op::LoadPlugin { path } => self.load_plugin(path).map(Reply::Plugin),
+            Op::TakeOutPlugin { name } => self.take_out_plugin(name).map(Reply::PluginOut),
             Op::PutGraph { name, json } => self.put_graph(space, name, json),
             Op::PatchGraph { graph, patch } => self.patch_graph(space, graph, patch),
             Op::Plan { graph, options } => self.plan(space, graph, options),
@@ -152,14 +153,14 @@ impl ServiceHost {
             backends,
             plugins,
             loaded,
+            taken_out,
             ..
         } = &mut *engine;
-        let Some(loader) = plugins else {
-            return Err(refuse(ErrorCode::Unsupported, "this host loads no plugins"));
-        };
+        let loader = super::loader(plugins)?;
         let info = loader
             .load(path, registry, backends)
             .map_err(|reason| refuse(ErrorCode::PluginError, reason))?;
+        taken_out.remove(&info.name);
         if !loaded.contains(&info.name) {
             loaded.push(info.name.clone());
         }
@@ -191,12 +192,24 @@ impl ServiceHost {
                 std::format!("the host holds {limit} runs at once"),
             ));
         }
-        let bound = lock(&self.engine).bound(session, name, config)?;
+        // The engine stays locked until the run is listed, so a plugin's take-out either sees
+        // the run and is refused, or comes first and this start finds its nodes gone.
+        let engine = lock(&self.engine);
+        let bound = engine.bound(session, name, config)?;
+        let uses = super::take_out::uses(&bound);
         let host = LoadedHost::load(bound, Self::load_options(config))
             .map_err(|error| ServiceError::planning(error.to_string(), Vec::new()))?;
         let run = self.next_run();
-        let entry = Arc::new(RunEntry::new(run, session, name, host, config.clone()));
+        let entry = Arc::new(RunEntry::new(
+            run,
+            session,
+            name,
+            host,
+            config.clone(),
+            uses,
+        ));
         lock(&self.runs).insert(run, entry);
+        drop(engine);
         Ok(Reply::Started { run })
     }
 
@@ -318,18 +331,24 @@ impl ServiceHost {
 
     fn reload(&self, session: &str, entry: &Arc<RunEntry>, name: &str) -> Answer {
         entry.live()?;
-        let config = lock(&entry.run).config.clone();
-        let bound = lock(&self.engine).bound(session, name, &config)?;
-        let report = lock(&entry.run)
-            .host
-            .reload(bound)
-            .map_err(|error| match error {
-                ReloadError::OtherBridges { .. } => {
-                    refuse(ErrorCode::InvalidRequest, error.to_string())
-                }
-                ReloadError::Load(_) => ServiceError::planning(error.to_string(), Vec::new()),
-            })?;
+        // The run first, then the engine, held through the reload as a start holds it, so a
+        // take-out never races the new steps in. Not the other way round: a tick holds the run,
+        // and the engine would wait on it for every session.
+        let mut run = lock(&entry.run);
+        let config = run.config.clone();
+        let engine = lock(&self.engine);
+        let bound = engine.bound(session, name, &config)?;
+        let uses = super::take_out::uses(&bound);
+        let report = run.host.reload(bound).map_err(|error| match error {
+            ReloadError::OtherBridges { .. } => {
+                refuse(ErrorCode::InvalidRequest, error.to_string())
+            }
+            ReloadError::Load(_) => ServiceError::planning(error.to_string(), Vec::new()),
+        })?;
+        drop(run);
         *lock(&entry.graph) = String::from(name);
+        *lock(&entry.uses) = uses;
+        drop(engine);
         Ok(Reply::Reloaded(carry(&report)))
     }
 

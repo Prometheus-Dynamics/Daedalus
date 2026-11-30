@@ -36,7 +36,7 @@ pub use record::{
     TypeRef, port_type,
 };
 #[cfg(feature = "std")]
-pub use registry::{ConversionEntry, Entry, Registry};
+pub use registry::{ConversionEntry, Entry, Registry, TakenOut};
 #[cfg(feature = "std")]
 pub use requires::RequireError;
 #[cfg(feature = "std")]

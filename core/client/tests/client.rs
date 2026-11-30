@@ -9,9 +9,10 @@ use std::time::{Duration, Instant};
 
 use daedalus_client::protocol::{
     CacheInfo, Capabilities, CarryReport, ClientMsg, EndReason, ErrorCode, Event, EventBody,
-    EventKinds, InspectTarget, Inspection, Op, OpKind, PlanOptions, PlanSummary, PluginInfo, Reply,
-    Request, Response, SERVICE_LAYOUT_HASH, SERVICE_VERSION, ServerMsg, ServiceError, ServiceHello,
-    StartConfig, StepSummary, StopMode, TelemetryEvent, TypedValue, WatchTarget,
+    EventKinds, InspectTarget, Inspection, Op, OpKind, PlanOptions, PlanSummary, PluginInfo,
+    PluginOut, Reply, Request, Response, SERVICE_LAYOUT_HASH, SERVICE_VERSION, ServerMsg,
+    ServiceError, ServiceHello, StartConfig, StepSummary, StopMode, TelemetryEvent, TypedValue,
+    WatchTarget,
 };
 use daedalus_client::{
     BACKOFF_CAP, Backoff, Client, ClientError, Clock, Endpoint, Options, WatchPoll, WireError,
@@ -84,6 +85,7 @@ fn reply_for(request: &Request, sub: u64) -> Result<Reply, ServiceError> {
             bytes: graph.clone().into_bytes(),
         },
         Op::PutPlan { .. } => Reply::Ack,
+        Op::TakeOutPlugin { name } => Reply::PluginOut(PluginOut::new(name.clone(), 1)),
         Op::Start { .. } => Reply::Started { run: 7 },
         Op::Feed { .. } => Reply::Fed {
             woke: 1,
@@ -333,6 +335,7 @@ fn every_op_has_a_typed_method() {
     let tools = client.in_session("tools").expect("session");
     assert_eq!(tools.ping().unwrap(), SERVICE_VERSION);
     assert_eq!(tools.load_plugin("libdemo.so").unwrap().name, "libdemo.so");
+    assert_eq!(tools.take_out_plugin("demo").unwrap().name, "demo");
     assert!(tools.put_graph("g", "{}").unwrap().is_empty());
     assert!(tools.patch_graph("g", "{}").unwrap().is_empty());
     assert_eq!(tools.plan("g", PlanOptions::default()).unwrap().hash, 9);

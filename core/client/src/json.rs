@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::protocol::{
     CarryReport, Diagnostic, ErrorCode, Event, EventBody, Inspection, Names, PlanSummary,
-    PluginInfo, RunState, Severity, StepSummary, TraceEntry, TypedValue,
+    PluginInfo, PluginOut, RunState, Severity, StepSummary, TraceEntry, TypedValue,
 };
 use crate::{WireType, WireValue};
 use daedalus_types::Scalar;
@@ -155,6 +155,16 @@ pub fn plugin(info: &PluginInfo) -> Value {
         "generation": info.generation,
         "nodes": info.nodes,
         "backends": info.backends,
+    })
+}
+
+pub fn plugin_out(taken: &PluginOut) -> Value {
+    json!({
+        "name": taken.name,
+        "generation": taken.generation,
+        "nodes": taken.nodes,
+        "backends": taken.backends,
+        "library_closed": taken.library_closed,
     })
 }
 

@@ -138,6 +138,12 @@ impl<P> PlanCache<P> {
         self.entries.push(Entry { key, plan, used });
     }
 
+    /// Keeps only the plans `keep` says yes to: how a host drops the plans made with something
+    /// it no longer has. The counters stay.
+    pub fn retain(&mut self, mut keep: impl FnMut(&P) -> bool) {
+        self.entries.retain(|entry| keep(&entry.plan));
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }

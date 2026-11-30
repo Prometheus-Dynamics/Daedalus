@@ -43,6 +43,35 @@ pub struct PluginInfo {
     pub backends: Vec<String>,
 }
 
+/// What taking a plugin out took, and whether its library closed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PluginOut {
+    pub name: String,
+    /// The generation taken out: the load of the name it was.
+    pub generation: u32,
+    /// The nodes that left the registry with it, conversions among them.
+    pub nodes: Vec<String>,
+    /// The backends that left the host with it.
+    pub backends: Vec<String>,
+    /// True when the library was closed once the host let go of everything of it. False while a
+    /// value from it is still held somewhere (bytes it made, a handle, a value a run took out):
+    /// the library closes when the last one is dropped.
+    pub library_closed: bool,
+}
+
+impl PluginOut {
+    /// What taking out `name` at `generation` took, with nothing listed and the library open;
+    /// the fields are set after.
+    pub fn new(name: impl Into<String>, generation: u32) -> PluginOut {
+        PluginOut {
+            name: name.into(),
+            generation,
+            ..PluginOut::default()
+        }
+    }
+}
+
 /// What planning a graph gave.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PlanSummary {
@@ -462,6 +491,8 @@ pub enum Reply {
         hash: u64,
         bytes: Vec<u8>,
     },
+    /// A plugin was taken out.
+    PluginOut(PluginOut),
 }
 
 fn put_diagnostics(out: &mut Writer, items: &[Diagnostic]) -> Result<(), WireError> {
@@ -565,6 +596,14 @@ impl Reply {
                 out.u64(*hash);
                 out.bytes(bytes)?;
             }
+            Reply::PluginOut(taken) => {
+                out.u8(15);
+                out.str(&taken.name)?;
+                out.u32(taken.generation);
+                put_strs(out, &taken.nodes)?;
+                put_strs(out, &taken.backends)?;
+                out.bool(taken.library_closed);
+            }
         }
         Ok(())
     }
@@ -634,6 +673,13 @@ impl Reply {
                 hash: input.u64()?,
                 bytes: input.bytes()?,
             },
+            15 => Reply::PluginOut(PluginOut {
+                name: input.str()?,
+                generation: input.u32()?,
+                nodes: get_strs(input)?,
+                backends: get_strs(input)?,
+                library_closed: flag(input, "library closed flag")?,
+            }),
             tag => return Err(bad("reply", u32::from(tag))),
         })
     }

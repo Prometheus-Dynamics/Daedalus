@@ -233,3 +233,32 @@ fn an_event_kind_or_error_code_from_a_newer_server_is_seen_as_unknown() {
     assert!(!OpKind::ALL.contains(&OpKind::Other));
     assert!(!ErrorCode::ALL.contains(&ErrorCode::Other));
 }
+
+/// A take-out is op 20, added after the first version, with the plugin's name as its one field.
+/// A host built before it has ops 1 to 19, so it reads the request as one it doesn't have: the
+/// answer is `unsupported`, under the request's id, naming op 20, and the session goes on. Its
+/// hello never lists the op, so a client that reads the hello first knows not to send it.
+#[test]
+fn a_take_out_sent_to_a_host_built_before_it_is_answered_unsupported_and_named() {
+    let schema = Schema::new();
+    let op = Op::TakeOutPlugin {
+        name: "np".to_owned(),
+    };
+    let body = ClientMsg::Request(Request::new(41, op))
+        .encode(&schema)
+        .expect("encode");
+    let at = body.len() - (4 + 2) - 1;
+    assert_eq!(body[at], OpKind::TakeOutPlugin as u8);
+    assert_eq!(OpKind::TakeOutPlugin as u8, 20);
+    assert_eq!(&body[at + 1..], &[2, 0, 0, 0, b'n', b'p']);
+    // What a host built before it does with the body: op 20 is past its last, so its decode
+    // refuses it as an op it doesn't have, as this side refuses one past its own last.
+    let mut older = body.clone();
+    older[at] = 21;
+    let refused = ClientMsg::decode(&older, &schema).expect_err("an op the host doesn't have");
+    assert_eq!(refused, WireError::UnknownOp(21));
+    assert_eq!(ClientMsg::request_id(&body), Some(41));
+    let error = ServiceError::from_wire(&WireError::UnknownOp(20));
+    assert_eq!(error.code, ErrorCode::Unsupported);
+    assert!(error.message.contains("op 20"), "{}", error.message);
+}

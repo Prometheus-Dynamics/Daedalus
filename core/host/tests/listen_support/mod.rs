@@ -23,7 +23,7 @@ use daedalus_runner::{
 };
 use daedalus_types::{Scalar, SpaceIndex, TypeIndex, TypeKey};
 use daedalus_wire::service::{
-    ClientMsg, Op, PluginInfo, Request, ServerMsg, ServiceHello, TypedValue,
+    ClientMsg, Op, PluginInfo, PluginOut, Request, ServerMsg, ServiceHello, TypedValue,
 };
 use daedalus_wire::{DEFAULT_CAP, Schema, WireType, WireValue, read_packet, write_packet};
 use std::net::{SocketAddr, TcpStream};
@@ -189,7 +189,7 @@ impl Backend for TestBackend {
             .find(|body| body.node == *node)
             .map_or("", |body| body.id);
         let kind = match id {
-            "t.double" | "t.blob" | "t.probe" => Kind::Double,
+            "t.double" | "t.blob" | "t.probe" | "p.double" => Kind::Double,
             "t.boom" => Kind::Boom,
             id if id.starts_with("t.echo.") => Kind::Echo,
             id if id.starts_with("t.typed.") => Kind::Typed,
@@ -386,4 +386,110 @@ pub fn until(what: &str, mut done: impl FnMut() -> bool) {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
         std::thread::sleep(Duration::from_millis(2));
     }
+}
+
+/// The backend [`OutLoader`]'s plugin `p` brings: [`TestBackend`] under the id `p`, holding
+/// the plugin's token as a loaded plugin's backend holds its library.
+struct PluginLike {
+    _token: Arc<()>,
+}
+
+impl Backend for PluginLike {
+    fn id(&self) -> &str {
+        "p"
+    }
+
+    fn memory(&self) -> Vec<MemorySpace> {
+        TestBackend.memory()
+    }
+
+    fn transfers(&self) -> Vec<Transfer> {
+        Vec::new()
+    }
+
+    fn can_take(&self, offer: &Offer<'_>) -> Vec<NodeRef> {
+        TestBackend.can_take(offer)
+    }
+
+    fn compile(&self, region: &Region<'_>, cx: &CompileCx<'_>) -> Result<Compiled, Refusal> {
+        TestBackend.compile(region, cx)
+    }
+}
+
+/// A loader with one plugin, `p`, loaded from the path `p`: its node `p.double` doubles on its
+/// backend `p`. Its library is a token: open while anything holds it.
+#[derive(Default)]
+pub struct OutLoader {
+    loaded: Option<(u32, std::sync::Weak<()>)>,
+    generation: u32,
+}
+
+impl PluginLoader for OutLoader {
+    fn load(
+        &mut self,
+        path: &str,
+        registry: &mut Registry,
+        backends: &mut Vec<Arc<dyn Backend>>,
+    ) -> Result<PluginInfo, String> {
+        if path != "p" {
+            return Err(format!("{path}: no such plugin"));
+        }
+        let u32_ty = || TypeRef::Key(Scalar::U32.key());
+        match registry.register_owned(OwnedDecl::new(
+            "p.double",
+            "plugin p",
+            vec![OwnedPort::new("in", u32_ty())],
+            vec![OwnedPort::new("out", u32_ty())],
+            OwnedBody::text("p", "p.double"),
+        )) {
+            Ok(()) | Err(daedalus_registry::RegError::DuplicateBody { .. }) => {}
+            Err(error) => return Err(error.to_string()),
+        }
+        let token = Arc::new(());
+        self.generation += 1;
+        self.loaded = Some((self.generation, Arc::downgrade(&token)));
+        backends.retain(|known| known.id() != "p");
+        backends.push(Arc::new(PluginLike { _token: token }));
+        Ok(PluginInfo {
+            name: "p".to_string(),
+            generation: self.generation,
+            nodes: vec!["p.double".to_string()],
+            backends: vec!["p".to_string()],
+        })
+    }
+
+    fn plugin_backends(&self, name: &str) -> Option<Vec<String>> {
+        (name == "p" && self.loaded.is_some()).then(|| vec!["p".to_string()])
+    }
+
+    fn take_out(
+        &mut self,
+        name: &str,
+        registry: &mut Registry,
+        backends: &mut Vec<Arc<dyn Backend>>,
+    ) -> Option<PluginOut> {
+        if name != "p" {
+            return None;
+        }
+        let (generation, probe) = self.loaded.take()?;
+        let taken = registry.take_out(&["p"]);
+        backends.retain(|known| known.id() != "p");
+        let mut out = PluginOut::new(name, generation);
+        out.nodes = taken.nodes.iter().map(|id| id.to_string()).collect();
+        out.backends = vec!["p".to_string()];
+        out.library_closed = probe.strong_count() == 0;
+        Some(out)
+    }
+}
+
+/// A host with [`OutLoader`], listening on a loopback port.
+pub fn serving_plugins() -> (Arc<ServiceHost>, SocketAddr) {
+    let host = ServiceHost::builder(registry())
+        .backend(Arc::new(TestBackend))
+        .plugins(Box::new(OutLoader::default()))
+        .build();
+    let (_listener, addr) = host
+        .listen_tcp("127.0.0.1:0".parse().unwrap())
+        .expect("listen");
+    (host, addr)
 }

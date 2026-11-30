@@ -262,11 +262,47 @@ plugin.join(&mut registry)?;        // its nodes join the registry
 - A load that fails is a typed error. `load_with_retry` tries again with a delay that doubles
   from 250 ms and never exceeds 8 s, and stops only when it is told to.
 
+## Taking a plugin out
+
+A host that holds its plugins in a `PluginSet` takes one out by name:
+
+```rust
+let mut plugins = PluginSet::new();
+plugins.add(loader.open(path)?, &mut registry, &mut backends)?;
+// ...
+let taken = plugins.take_out("np", &mut registry, &mut backends);
+```
+
+- Every body on the plugin's backends leaves the registry (`Registry::take_out`), and with it
+  every node left with no body, the conversions its codecs made among them. A node that also has
+  a body of another backend stays, with that body.
+- Its backends leave the host's list, and the set lets go of it.
+- What stays: the declarations promoted when it loaded. They are text and constants, never the
+  plugin's code, kept by their content for the life of the process; the same plugin loaded again
+  finds them, so `promoted_declarations()` does not grow when it is taken out and loaded again.
+- The library closes when the last thing holding it is dropped. `library_closed` in the answer is
+  read once the host has let go of everything of it: false while a value of it is still held
+  somewhere (bytes it made, a handle it made, a value taken from one of its steps), and the
+  library then closes when that value is dropped.
+- It loads again afterwards as a new generation.
+
+A host takes a plugin out only while nothing it runs uses it: the service refuses a take-out while
+a run, going or cancelled and not yet stopped, holds a step of it, and names each one, for example
+"plugin `np` is in use by graphs `a` (run 1, running) and `b` (run 2, cancelled and still loaded):
+stop them first". A take-out never pulls a body out from under a graph. A start racing a take-out
+ends one of two ways: the start lists its run first and the take-out is refused naming it, or the
+take-out comes first and the start is refused naming the node that is gone.
+
 ## In the daemon
 
 `daedalusd` loads every library in its plugin directory at start, and `load_plugin` loads one
 on request. A library that fails to load is tried again in the background for as long as its
-file is there, and never stops the daemon. Every backend the daemon has comes from a plugin,
+file is there, and never stops the daemon. `take_out_plugin NAME` (`daedalus-ctl
+take-out-plugin NAME`) takes one out as above: the answer names its generation, the nodes and
+backends that went and whether the library closed; the plans the cache made with its backends go
+too, and a retry of the file it was loaded from stops. A name that is not loaded, or was taken
+out already, is refused as not loaded. A host that loads no plugins offers neither op and refuses
+both in the same words, and one built before the take-out answers it as an op it does not have. Every backend the daemon has comes from a plugin,
 except the process backend of a daemon built with the `workers` feature, which runs the worker
 programs its config names (see [ffi.md](ffi.md#workers-in-the-daemon)).
 A reload of a run after its plugin was loaded again moves the run onto the new generation, and

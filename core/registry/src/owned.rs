@@ -300,7 +300,10 @@ fn promoted() -> &'static Mutex<BTreeMap<String, &'static NodeRecord>> {
 }
 
 /// How many distinct declarations have been promoted into `'static` records. Loading an
-/// unchanged plugin again adds none, so this does not grow with reloads.
+/// unchanged plugin again adds none, so this does not grow with reloads. A plugin taken out
+/// ([`Registry::take_out`]) leaves its declarations here: they are text and constants, never its
+/// code, and the same plugin loaded again finds them, so taking out and loading again adds none
+/// either.
 pub fn promoted_declarations() -> usize {
     promoted()
         .lock()

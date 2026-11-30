@@ -269,7 +269,9 @@ feeding an input of another.
 - `daedalus-ctl` is the command line client, and `daedalus-client` the Rust one.
   `daedalus-ctl --help` lists the commands.
 - The daemon's backends come from the plugins in its plugin directory: see
-  [plugins.md](plugins.md).
+  [plugins.md](plugins.md). `load_plugin` and `take_out_plugin` load and take out one while it
+  runs ([plugins.md](plugins.md#taking-a-plugin-out)); a host with no plugin loader leaves both
+  out of the ops its hello lists.
 - [`service/daedalusd/packaging`](../service/daedalusd/packaging) has the unit files and a
   sample config.
 - A warm feed, step or take allocates nothing on the socket path: its names are read in place
