@@ -1111,6 +1111,7 @@ dependencies = [
  "daedalus-registry",
  "daedalus-types",
  "daedalus-value",
+ "trybuild",
 ]
 
 [[package]]

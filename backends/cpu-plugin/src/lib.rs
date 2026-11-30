@@ -6,7 +6,9 @@
 //! ```
 //!
 //! `NODES` is the array of node records the crate registers when it is linked into a host
-//! (`&[&NodeRecord]`). The plugin carries the CPU backend with it, as its own backend under the
+//! (`[&NodeRecord; N]`), a `const`: every port's type must have a key of its own, which the
+//! build checks. A list, an option, a tuple or a map has none, so it is a build error on a port
+//! of an exported node. The plugin carries the CPU backend with it, as its own backend under the
 //! plugin's name, and builds each node's step itself: nothing about the compiler that built the
 //! host has to match, only the shapes every plugin is checked for.
 //!
@@ -31,22 +33,60 @@ fn kept<T>(value: T) -> &'static T {
     Box::leak(Box::new(value))
 }
 
+/// Keeps a refusal's words for the life of the process, which the host reads after the call.
+#[doc(hidden)]
+pub fn kept_words(words: String) -> &'static str {
+    kept(words).as_str()
+}
+
 /// A port as a plugin's entry says it: its name, its type's key, and whether it may stay unwired.
-/// `None` for a port whose type has no key of its own, which an entry cannot name.
-fn port(decl: &PortDecl) -> Option<PortDef> {
+/// A port whose type has no key of its own can't be named in an entry, and is refused in words.
+fn port(node: &str, side: &str, decl: &PortDecl) -> Result<PortDef, String> {
     let TypeRef::Key(key) = &decl.ty else {
-        return None;
+        return Err(format!(
+            "node `{node}` can't be exported: its {side} `{}` has a type with no key of its own, \
+             and a plugin's entry names a port's type by its key; give the port a keyed type",
+            decl.name
+        ));
     };
-    Some(PortDef {
+    Ok(PortDef {
         name: decl.name,
         key: kept(key.as_str().to_owned()),
         optional: decl.optional,
     })
 }
 
-fn ports(decls: &[PortDecl]) -> Option<&'static [PortDef]> {
-    let ports: Option<Vec<PortDef>> = decls.iter().map(port).collect();
-    Some(kept(ports?).as_slice())
+fn ports(node: &str, side: &str, decls: &[PortDecl]) -> Result<&'static [PortDef], String> {
+    let ports = decls
+        .iter()
+        .map(|decl| port(node, side, decl))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(kept(ports).as_slice())
+}
+
+/// Whether every port of every record has a type with a key of its own, which an entry can
+/// name. [`export_nodes!`] checks it as the plugin builds, so a node an entry can't declare is a
+/// build error, not a plugin a host refuses.
+pub const fn every_port_keyed(records: &[&NodeRecord]) -> bool {
+    let mut at = 0;
+    while at < records.len() {
+        if !keyed(records[at].decl.inputs) || !keyed(records[at].decl.outputs) {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+const fn keyed(ports: &[PortDecl]) -> bool {
+    let mut at = 0;
+    while at < ports.len() {
+        if !matches!(ports[at].ty, TypeRef::Key(_)) {
+            return false;
+        }
+        at += 1;
+    }
+    true
 }
 
 /// Builds the step of the node record `data` is, for its place in a region and the constants
@@ -78,26 +118,26 @@ fn make(data: &'static (dyn Any + Send + Sync), ask: &Ask<'_>) -> Result<Step, S
 }
 
 /// What a plugin named `name` declares for `records`: one backend, named as the plugin is, and
-/// each record as a node whose step the plugin builds. `None` when a node has a port whose type
-/// an entry cannot name.
+/// each record as a node whose step the plugin builds. Refused in words when a node has a port
+/// whose type an entry cannot name.
 pub fn definition(
     name: &'static str,
     records: &'static [&'static NodeRecord],
-) -> Option<&'static PluginDef> {
+) -> Result<&'static PluginDef, String> {
     let mut made = Vec::with_capacity(records.len());
     for record in records {
         made.push(MadeNode {
             id: record.decl.id,
             source: name,
             backend: name,
-            inputs: ports(record.decl.inputs)?,
-            outputs: ports(record.decl.outputs)?,
+            inputs: ports(record.decl.id, "input", record.decl.inputs)?,
+            outputs: ports(record.decl.id, "output", record.decl.outputs)?,
             make,
             data: kept(*record),
         });
     }
     let backends: &'static [&'static str] = kept([name]);
-    Some(kept(PluginDef {
+    Ok(kept(PluginDef {
         name,
         backends,
         nodes: &[],
@@ -113,14 +153,23 @@ macro_rules! export_nodes {
     ($name:expr, $nodes:expr) => {
         struct __DaedalusNodes;
 
+        const _: () = ::core::assert!(
+            $crate::every_port_keyed(&$nodes),
+            "a node given to export_nodes! has a port whose type has no key of its own (a list, \
+             an option, a tuple or a map, or a type its body supplies), which a plugin's entry \
+             can't name: give the port a keyed type. To see which node and port, call \
+             daedalus_cpu_plugin::definition with the same records: its error names them"
+        );
+
         impl $crate::__loader::export::PluginSpec for __DaedalusNodes {
-            fn def() -> &'static $crate::__loader::export::PluginDef {
-                static DEF: ::std::sync::OnceLock<&'static $crate::__loader::export::PluginDef> =
-                    ::std::sync::OnceLock::new();
-                DEF.get_or_init(|| {
-                    $crate::definition($name, &$nodes)
-                        .expect("every port of an exported node has a type with a key")
-                })
+            fn def() -> ::core::result::Result<
+                &'static $crate::__loader::export::PluginDef,
+                &'static str,
+            > {
+                static DEF: ::std::sync::OnceLock<
+                    ::core::result::Result<&'static $crate::__loader::export::PluginDef, &'static str>,
+                > = ::std::sync::OnceLock::new();
+                *DEF.get_or_init(|| $crate::definition($name, &$nodes).map_err($crate::kept_words))
             }
         }
 

@@ -511,6 +511,10 @@ pub struct PluginEntry {
     pub produce: Option<ProduceBytesFn>,
     /// Frees the tables above. A plugin that leaves it unset keeps its tables for its lifetime.
     pub release: Option<ReleaseEntryFn>,
+    /// Why the plugin refused to describe itself, with a status that isn't OK; empty otherwise.
+    /// Valid while the library is loaded. A plugin from before it leaves it zero: no words.
+    #[cfg(not(daedalus_abi_baseline))]
+    pub refusal: Text,
 }
 
 /// The entry point's signature. `out` points at `room` zeroed bytes the caller owns, at least a

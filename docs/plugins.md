@@ -44,8 +44,12 @@ built as a `cdylib`, depends on `daedalus-cpu-plugin`, and adds one line:
 daedalus_cpu_plugin::export_nodes!("acme-nodes", NODES);
 ```
 
-`NODES` is the array of node records the crate registers when it is linked into a host. The
-plugin carries the CPU backend with it, as a backend of its own under the plugin's name, and
+`NODES` is the array of node records the crate registers when it is linked into a host, a
+`const`. An entry names a port's type by its key, so every port of an exported node needs a
+type with a key of its own: a list, an option, a tuple or a map has none, and `export_nodes!`
+fails the plugin's build on one. A plugin built some other way that can't declare a node
+refuses at load in words, which the host returns as `LoadError::Declined`; it never aborts the
+host. The plugin carries the CPU backend with it, as a backend of its own under the plugin's name, and
 builds each node's step itself. Nothing about the compiler that built the host has to match:
 the check at load is the one every plugin gets. `testing/crates/node-plugin` is such a crate,
 and its tests load it beside the same nodes linked in.

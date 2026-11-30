@@ -28,6 +28,7 @@ daedalus-host = { path = "../../../core/host" }
 daedalus-loader = { path = "../../../core/loader" }
 daedalus-planner = { path = "../../../core/planner" }
 daedalus-planner-tests = { path = "../planner" }
+trybuild = { workspace = true }
 
 [lints]
 workspace = true

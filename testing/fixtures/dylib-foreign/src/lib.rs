@@ -161,11 +161,27 @@ static NODES: [NodeDef; 4] = [
     node("foreign.unwritten", &NUMBER, &HANDLE_OUT, unwritten),
 ];
 
-daedalus_loader::export_plugin!(PluginDef {
+static DEF: PluginDef = PluginDef {
     name: "dylib-foreign-fixture",
     backends: &["foreign.cpu"],
     nodes: &NODES,
     made: &[],
     codecs: &[],
     produce: None,
-});
+};
+
+/// The plugin, or, when the process that loads it says so, a plugin that can't declare a node:
+/// what a host gets from one is its words, not an abort.
+struct Spec;
+
+impl daedalus_loader::export::PluginSpec for Spec {
+    fn def() -> Result<&'static PluginDef, &'static str> {
+        if std::env::var_os("DAEDALUS_FIXTURE_REFUSES").is_some() {
+            return Err("node `foreign.keyless` can't be exported: its input `a` has a type \
+                        with no key of its own");
+        }
+        Ok(&DEF)
+    }
+}
+
+daedalus_loader::export_plugin_spec!(Spec);
