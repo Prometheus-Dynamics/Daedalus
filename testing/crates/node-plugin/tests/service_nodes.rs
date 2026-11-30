@@ -219,11 +219,13 @@ fn the_plugins_nodes_are_listed_over_the_service_as_declared_and_go_with_it() {
     assert!(prefixed.iter().all(|node| node.id.starts_with("np.s")));
 
     client.take_out_plugin(&plugin).unwrap();
+    let gone = client
+        .nodes(&NodeFilter::all().plugin(&plugin))
+        .expect_err("a plugin taken out is not a plugin the host has");
     assert!(
-        client
-            .nodes(&NodeFilter::all().plugin(&plugin))
-            .unwrap()
-            .is_empty()
+        gone.to_string()
+            .contains(&format!("no plugin named {plugin}; loaded: none")),
+        "{gone}"
     );
     assert!(
         client.nodes(&NodeFilter::all()).unwrap().is_empty(),

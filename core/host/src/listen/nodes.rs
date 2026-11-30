@@ -144,6 +144,22 @@ impl Engine {
                 })
                 .map(|(name, _)| name.as_str())
         };
+        // A plugin the host doesn't hold, named on the first page, is a bad argument: refused, with
+        // what is loaded. A later page is not: the plugin may have been taken out between pages,
+        // so that page is empty, with no next page.
+        let unknown = query.plugin.filter(|name| {
+            query.after.is_none() && !self.loaded.iter().any(|loaded| loaded == name)
+        });
+        if let Some(name) = unknown {
+            let loaded = match self.loaded.is_empty() {
+                true => "none".to_owned(),
+                false => self.loaded.join(", "),
+            };
+            return Err(ServiceError::new(
+                ErrorCode::InvalidRequest,
+                std::format!("no plugin named {name}; loaded: {loaded}"),
+            ));
+        }
         let wanted = query.plugin.map(|name| {
             owners
                 .iter()

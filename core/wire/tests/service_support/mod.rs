@@ -11,7 +11,7 @@ use daedalus_wire::service::{
     ServiceError, ServiceHello, Severity, StartConfig, StepSummary, StopMode, TelemetryEvent,
     TelemetryInfo, TelemetryLevel, TelemetryRow, TraceEntry, TypedValue, WatchTarget,
 };
-use daedalus_wire::service::{ConfigInfo, Lit, MetricInfo, NodeInfo, nodes};
+use daedalus_wire::service::{ConfigInfo, Lit, MetricInfo, MetricRow, NodeInfo, nodes};
 use daedalus_wire::{WireType, WireValue};
 
 pub fn value() -> TypedValue {
@@ -59,6 +59,10 @@ pub fn ops() -> Vec<Op> {
                 telemetry: TelemetryLevel::Trace,
                 unmerged: true,
                 priority: vec!["cpu".to_owned()],
+                // The first version sent neither: the samples keep them at their defaults, and
+                // a test of their own sends them set (see service_additive).
+                node_metrics: false,
+                overhead_window: 0,
             },
         },
         Op::Feed {
@@ -247,6 +251,11 @@ pub fn inspections() -> Vec<Inspection> {
                 time_ns: 3400,
                 bytes: 4096,
             }],
+            metrics: vec![
+                MetricRow::new("work", "threshold", "ns", 3_400, 2, 2_000),
+                MetricRow::new("work", "candidates", "count", u64::MAX, u64::MAX, 9),
+            ],
+            metrics_omitted: 3,
         }),
         Inspection::Host(HostInfo {
             sessions: vec![DEFAULT_SESSION.to_owned()],
@@ -475,6 +484,9 @@ pub fn as_first_sent(mut message: ServerMsg) -> ServerMsg {
                 row.time_ns = 0;
                 row.bytes = 0;
             }
+            // Metric rows and their omitted count came after the first version.
+            info.metrics.clear();
+            info.metrics_omitted = 0;
         }
         _ => {}
     }

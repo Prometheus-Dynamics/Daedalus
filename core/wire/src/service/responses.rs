@@ -4,6 +4,7 @@ use super::errors::{Diagnostic, ErrorCode};
 use super::fields::{
     TypedValue, bad, flag, get_list, get_opt_str, get_strs, put_list, put_opt_str, put_strs,
 };
+use super::metrics::{MetricRow, decode_tail, encode_tail};
 use super::nodes::NodeInfo;
 use super::requests::{OpKind, PlanForm, RunId, SubId, TelemetryLevel};
 use crate::codec::{Reader, Writer};
@@ -251,6 +252,15 @@ pub struct TelemetryInfo {
     pub skipped: u64,
     /// One row per step. Empty below the detailed level.
     pub rows: Vec<TelemetryRow>,
+    /// The metrics the run's nodes reported: one row per metric, in node order. Empty below the
+    /// detailed level, and for a run started without node metrics. A server built before metrics
+    /// sends none. Fills up to the reply's byte budget, and the rest are counted in
+    /// `metrics_omitted`.
+    pub metrics: Vec<MetricRow>,
+    /// How many metric rows were left out of this reply because the rest would not fit its byte
+    /// budget. The rows sent and this count add up to every metric row the run has. Zero when
+    /// nothing was left out, and always zero from a server built before metrics.
+    pub metrics_omitted: u32,
 }
 
 /// The host as a whole.
@@ -334,6 +344,7 @@ impl Inspection {
                         Ok(())
                     })
                 })?;
+                encode_tail(info, out)?;
             }
             Inspection::Host(info) => {
                 out.u8(4);
@@ -370,35 +381,40 @@ impl Inspection {
                 hits: input.u64()?,
                 misses: input.u64()?,
             }),
-            3 => Inspection::Telemetry(TelemetryInfo {
-                run: input.u64()?,
-                level: TelemetryLevel::decode(input)?,
-                tick: input.u64()?,
-                step_calls: input.u64()?,
-                faults: input.u64()?,
-                skipped: input.u64()?,
-                rows: get_list(input, |input| {
-                    input.record(|input| {
-                        let mut row = TelemetryRow {
-                            step: input.u32()?,
-                            nodes: get_strs(input)?,
-                            calls: input.u32()?,
-                            failures: input.u32()?,
-                            backing_off: flag(input, "backing off")?,
-                            disabled: flag(input, "disabled")?,
-                            auto_off: flag(input, "auto off")?,
-                            ..TelemetryRow::default()
-                        };
-                        // Added together: all three are there, or none is.
-                        if input.more() {
-                            row.timed_runs = input.u32()?;
-                            row.time_ns = input.u64()?;
-                            row.bytes = input.u64()?;
-                        }
-                        Ok(row)
-                    })
-                })?,
-            }),
+            3 => {
+                let mut info = TelemetryInfo {
+                    run: input.u64()?,
+                    level: TelemetryLevel::decode(input)?,
+                    tick: input.u64()?,
+                    step_calls: input.u64()?,
+                    faults: input.u64()?,
+                    skipped: input.u64()?,
+                    rows: get_list(input, |input| {
+                        input.record(|input| {
+                            let mut row = TelemetryRow {
+                                step: input.u32()?,
+                                nodes: get_strs(input)?,
+                                calls: input.u32()?,
+                                failures: input.u32()?,
+                                backing_off: flag(input, "backing off")?,
+                                disabled: flag(input, "disabled")?,
+                                auto_off: flag(input, "auto off")?,
+                                ..TelemetryRow::default()
+                            };
+                            // Added together: all three are there, or none is.
+                            if input.more() {
+                                row.timed_runs = input.u32()?;
+                                row.time_ns = input.u64()?;
+                                row.bytes = input.u64()?;
+                            }
+                            Ok(row)
+                        })
+                    })?,
+                    ..TelemetryInfo::default()
+                };
+                decode_tail(input, &mut info)?;
+                Inspection::Telemetry(info)
+            }
             4 => Inspection::Host(HostInfo {
                 sessions: get_strs(input)?,
                 graphs: get_strs(input)?,

@@ -5,8 +5,9 @@ use crate::service_support;
 
 use daedalus_wire::codec::Writer;
 use daedalus_wire::service::{
-    Capabilities, ClientMsg, ErrorCode, Event, EventBody, KNOWN, Op, OpKind, Request, Response,
-    SERVICE_LAYOUT_HASH, ServerMsg, ServiceError, ServiceHello,
+    Capabilities, ClientMsg, ErrorCode, Event, EventBody, Inspection, KNOWN, MetricRow, Op, OpKind,
+    Reply, Request, Response, SERVICE_LAYOUT_HASH, ServerMsg, ServiceError, ServiceHello,
+    StartConfig, TelemetryInfo, TelemetryLevel, TelemetryRow, telemetry_answer_len,
 };
 use daedalus_wire::{Schema, WireError};
 use service_support::{client_messages, server_messages};
@@ -261,4 +262,143 @@ fn a_take_out_sent_to_a_host_built_before_it_is_answered_unsupported_and_named()
     let error = ServiceError::from_wire(&WireError::UnknownOp(20));
     assert_eq!(error.code, ErrorCode::Unsupported);
     assert!(error.message.contains("op 20"), "{}", error.message);
+}
+
+/// A start that sends the node metrics and the overhead window round-trips them, the largest
+/// window included.
+#[test]
+fn a_start_round_trips_its_metrics_flag_and_overhead_window() {
+    let schema = Schema::new();
+    for (node_metrics, overhead_window) in [(true, 9), (false, 0), (true, u32::MAX)] {
+        let message = ClientMsg::Request(Request::new(
+            3,
+            Op::Start {
+                graph: "g".to_owned(),
+                config: StartConfig {
+                    telemetry: TelemetryLevel::Detailed,
+                    node_metrics,
+                    overhead_window,
+                    ..StartConfig::default()
+                },
+            },
+        ));
+        let body = message.encode(&schema).expect("encode");
+        assert_eq!(ClientMsg::decode(&body, &schema).expect("decode"), message);
+    }
+}
+
+/// A telemetry answer that ends at its step rows, as a server built before metrics sends it, reads
+/// as no metrics and nothing omitted. The tail a current server adds to a row is its record's
+/// length, the list's count, the row and the omitted count: twelve bytes and the row's own.
+#[test]
+fn a_telemetry_answer_that_ends_at_its_rows_reads_as_no_metrics() {
+    let schema = Schema::new();
+    let row = MetricRow::new("work", "seen", "count", 3, 1, 3);
+    let info = TelemetryInfo {
+        run: 1,
+        level: TelemetryLevel::Detailed,
+        rows: vec![TelemetryRow {
+            step: 0,
+            nodes: vec!["work".to_owned()],
+            calls: 2,
+            ..TelemetryRow::default()
+        }],
+        metrics: vec![row.clone()],
+        ..TelemetryInfo::default()
+    };
+    let message = ServerMsg::Response(Response {
+        id: 4,
+        result: Ok(Reply::Inspection(Inspection::Telemetry(info.clone()))),
+    });
+    let whole = message.encode(&schema).expect("encode");
+    let tail = 12 + row.wire_len().expect("length");
+    let first_version = &whole[..whole.len() - tail];
+    let mut without = info;
+    without.metrics.clear();
+    assert_eq!(
+        ServerMsg::decode(first_version, &schema).expect("decode"),
+        ServerMsg::Response(Response {
+            id: 4,
+            result: Ok(Reply::Inspection(Inspection::Telemetry(without))),
+        })
+    );
+}
+
+/// The new fields are fixed-size: a start's flag and window are the same bytes whatever their
+/// values, and a reply's tail is its record, the list's count and the omitted count, with each
+/// metric row's bytes added to it. So a host can count an answer's size before it fills it.
+#[test]
+fn the_new_fields_are_fixed_size_and_a_metric_row_adds_only_its_bytes() {
+    let schema = Schema::new();
+    let start = |config: StartConfig| {
+        ClientMsg::Request(Request::new(
+            5,
+            Op::Start {
+                graph: "g".to_owned(),
+                config,
+            },
+        ))
+        .encode(&schema)
+        .expect("encode")
+    };
+    let default = start(StartConfig::default());
+    let set = start(StartConfig {
+        node_metrics: true,
+        overhead_window: u32::MAX,
+        ..StartConfig::default()
+    });
+    assert_eq!(set.len(), default.len());
+
+    let answer = |metrics: Vec<MetricRow>| {
+        ServerMsg::Response(Response {
+            id: 1,
+            result: Ok(Reply::Inspection(Inspection::Telemetry(TelemetryInfo {
+                run: 1,
+                level: TelemetryLevel::Basic,
+                metrics,
+                ..TelemetryInfo::default()
+            }))),
+        })
+        .encode(&schema)
+        .expect("encode")
+    };
+    let row = MetricRow::new("work", "seen", "count", 3, 1, 3);
+    let none = answer(Vec::new());
+    let one = answer(vec![row.clone()]);
+    assert_eq!(one.len() - none.len(), row.wire_len().expect("length"));
+}
+
+/// The size a host fills a telemetry answer to is exact: the answer without its metric rows, plus
+/// each row's own length, is the answer's size on the wire.
+#[test]
+fn telemetry_answer_len_plus_each_metric_row_is_the_answer_on_the_wire() {
+    let schema = Schema::new();
+    let info = TelemetryInfo {
+        run: 2,
+        level: TelemetryLevel::Trace,
+        rows: vec![TelemetryRow {
+            step: 1,
+            nodes: vec!["a".to_owned(), "b".to_owned()],
+            ..TelemetryRow::default()
+        }],
+        metrics: vec![
+            MetricRow::new("a", "seen", "count", u64::MAX, u64::MAX, 7),
+            MetricRow::new("b", "span", "ns", 0, 0, 0),
+        ],
+        metrics_omitted: 5,
+        ..TelemetryInfo::default()
+    };
+    let whole = ServerMsg::Response(Response {
+        id: 0,
+        result: Ok(Reply::Inspection(Inspection::Telemetry(info.clone()))),
+    })
+    .encode(&schema)
+    .expect("encode")
+    .len();
+    let rows: usize = info
+        .metrics
+        .iter()
+        .map(|row| row.wire_len().expect("length"))
+        .sum();
+    assert_eq!(telemetry_answer_len(&info).expect("length") + rows, whole);
 }

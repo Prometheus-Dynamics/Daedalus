@@ -244,26 +244,49 @@ pub fn inspection(found: &Inspection) -> Value {
             "hits": info.hits,
             "misses": info.misses,
         }),
-        Inspection::Telemetry(info) => json!({
-            "run": info.run,
-            "level": info.level.name(),
-            "tick": info.tick,
-            "step_calls": info.step_calls,
-            "faults": info.faults,
-            "skipped": info.skipped,
-            "rows": info.rows.iter().map(|row| json!({
-                "step": row.step,
-                "nodes": row.nodes,
-                "calls": row.calls,
-                "failures": row.failures,
-                "backing_off": row.backing_off,
-                "disabled": row.disabled,
-                "auto_off": row.auto_off,
-                "timed_runs": row.timed_runs,
-                "time_ns": row.time_ns,
-                "bytes": row.bytes,
-            })).collect::<Vec<_>>(),
-        }),
+        Inspection::Telemetry(info) => {
+            let mut out = json!({
+                "run": info.run,
+                "level": info.level.name(),
+                "tick": info.tick,
+                "step_calls": info.step_calls,
+                "faults": info.faults,
+                "skipped": info.skipped,
+                "rows": info.rows.iter().map(|row| json!({
+                    "step": row.step,
+                    "nodes": row.nodes,
+                    "calls": row.calls,
+                    "failures": row.failures,
+                    "backing_off": row.backing_off,
+                    "disabled": row.disabled,
+                    "auto_off": row.auto_off,
+                    "timed_runs": row.timed_runs,
+                    "time_ns": row.time_ns,
+                    "bytes": row.bytes,
+                })).collect::<Vec<_>>(),
+            });
+            // The metric keys come only when a reply has metrics or left some out, so a reply
+            // without them is the same JSON it was before metrics.
+            if !info.metrics.is_empty() || info.metrics_omitted > 0 {
+                out["metrics"] = info
+                    .metrics
+                    .iter()
+                    .map(|row| {
+                        json!({
+                            "node": row.node,
+                            "name": row.name,
+                            "unit": row.unit,
+                            "sum": row.sum,
+                            "count": row.count,
+                            "max": row.max,
+                        })
+                    })
+                    .collect::<Vec<_>>()
+                    .into();
+                out["metrics_omitted"] = info.metrics_omitted.into();
+            }
+            out
+        }
         Inspection::Host(info) => json!({
             "sessions": info.sessions,
             "graphs": info.graphs,

@@ -51,6 +51,10 @@ required-features = ["listen"]
 name = "listen_made"
 required-features = ["listen"]
 
+[[test]]
+name = "listen_metrics"
+required-features = ["listen", "planner"]
+
 # Its own process: installs its own global allocator.
 [[test]]
 name = "socket_alloc"

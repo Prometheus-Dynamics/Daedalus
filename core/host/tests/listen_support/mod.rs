@@ -16,7 +16,9 @@ use daedalus_graph::{
     EdgeDoc, EdgePolicyDoc, GraphBody, GraphDoc, NodeDoc, NodeKindDoc, PortRefDoc,
 };
 use daedalus_host::listen::{ListenOptions, PluginLoader, ServiceHost};
-use daedalus_registry::{OwnedBody, OwnedDecl, OwnedPort, Registry, TypeRef};
+use daedalus_registry::{
+    MetricUnit, OwnedBody, OwnedDecl, OwnedMetric, OwnedPort, Registry, TypeRef,
+};
 use daedalus_runner::{
     INLINE_BYTES, put_inline, put_shared, put_typed, read_inline, skip_cancelled, take_typed,
     write_inline,
@@ -44,6 +46,9 @@ enum Kind {
     Echo,
     /// Hands a typed `String` or `Vec<u8>` on, the way a node written as a Rust function does.
     Typed,
+    /// Doubles its input, and reports it on its two metrics: `seen` counts it and `span` takes it
+    /// ten times over, the way a body reports its own work.
+    Metered,
 }
 
 struct Body {
@@ -75,6 +80,15 @@ impl OwnedStep for Body {
         };
         match self.kind {
             Kind::Double => {
+                let Some(cell) = slots.cell(1) else {
+                    return StepEnd::Fault;
+                };
+                write_inline(&(input * 2), &mut self.out, cell);
+                StepEnd::Done
+            }
+            Kind::Metered => {
+                cx.metric(0u16, u64::from(input));
+                cx.metric(1u16, u64::from(input) * 10);
                 let Some(cell) = slots.cell(1) else {
                     return StepEnd::Fault;
                 };
@@ -191,6 +205,7 @@ impl Backend for TestBackend {
         let kind = match id {
             "t.double" | "t.blob" | "t.probe" | "p.double" => Kind::Double,
             "t.boom" => Kind::Boom,
+            "t.metered" => Kind::Metered,
             id if id.starts_with("t.echo.") => Kind::Echo,
             id if id.starts_with("t.typed.") => Kind::Typed,
             _ => Kind::Wait,
@@ -245,6 +260,7 @@ pub fn registry() -> Registry {
         ("t.boom".to_string(), Box::new(u32_ty)),
         ("t.wait".to_string(), Box::new(u32_ty)),
         ("t.probe".to_string(), Box::new(u32_ty)),
+        ("t.metered".to_string(), Box::new(u32_ty)),
         ("t.blob".to_string(), Box::new(blob)),
         (
             "t.typed.string".to_string(),
@@ -262,19 +278,30 @@ pub fn registry() -> Registry {
         });
     for (id, ty) in nodes.into_iter().chain(echoes) {
         let id = id.as_str();
-        registry
-            .register_owned(OwnedDecl::new(
-                id.to_string(),
-                "listen test",
-                vec![OwnedPort::new("in", ty())],
-                vec![OwnedPort::new("out", ty())],
-                OwnedBody {
-                    backend: "t".to_string(),
-                    text: id.to_string(),
-                    code: None,
+        let mut decl = OwnedDecl::new(
+            id.to_string(),
+            "listen test",
+            vec![OwnedPort::new("in", ty())],
+            vec![OwnedPort::new("out", ty())],
+            OwnedBody {
+                backend: "t".to_string(),
+                text: id.to_string(),
+                code: None,
+            },
+        );
+        if id == "t.metered" {
+            decl.metrics = vec![
+                OwnedMetric {
+                    name: "seen".to_string(),
+                    unit: MetricUnit::Count,
                 },
-            ))
-            .unwrap();
+                OwnedMetric {
+                    name: "span".to_string(),
+                    unit: MetricUnit::Ns,
+                },
+            ];
+        }
+        registry.register_owned(decl).unwrap();
     }
     registry
 }

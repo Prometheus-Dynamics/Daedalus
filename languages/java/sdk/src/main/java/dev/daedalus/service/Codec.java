@@ -303,12 +303,24 @@ public final class Codec {
             w.u8(config.telemetry().code());
             w.bool(config.unmerged());
             strs(w, config.priority());
+            // The node metrics flag and the overhead window came after the first version: a default
+            // start writes them as off and zero.
+            w.bool(false);
+            w.u32(0);
         });
     }
 
     private static Ops.StartConfig readStartConfig(Bytes.Reader in) {
-        return in.record(r -> new Ops.StartConfig(r.u32(), r.u32(),
-            byCode(TelemetryLevel.values(), r.u8(), "telemetry level"), flag(r, "unmerged flag"), strList(r)));
+        return in.record(r -> {
+            Ops.StartConfig config = new Ops.StartConfig(r.u32(), r.u32(),
+                byCode(TelemetryLevel.values(), r.u8(), "telemetry level"), flag(r, "unmerged flag"), strList(r));
+            // Read and not kept: the SDK has no field for them. Added together, so both or neither.
+            if (r.more()) {
+                flag(r, "node metrics flag");
+                r.u32();
+            }
+            return config;
+        });
     }
 
     private static StopMode stopMode(Bytes.Reader in) {
@@ -532,6 +544,11 @@ public final class Codec {
                     r.u64(row.timeNs());
                     r.u64(row.bytes());
                 }));
+                // The metric rows and the count left out, at their defaults: none.
+                out.record(r -> {
+                    r.len(0);
+                    r.u32(0);
+                });
             }
             case Inspection.Host host -> {
                 out.u8(4);
@@ -557,8 +574,15 @@ public final class Codec {
                 strList(r)));
             case 1 -> new Inspection.Graph(in.str(), in.str());
             case 2 -> new Inspection.Cache(in.u32(), in.u64(), in.u64());
-            case 3 -> new Inspection.Telemetry(in.u64(), byCode(TelemetryLevel.values(), in.u8(), "telemetry level"),
-                in.u64(), in.u64(), in.u64(), in.u64(), list(in, r -> r.record(Codec::readRow)));
+            case 3 -> {
+                Inspection.Telemetry telemetry = new Inspection.Telemetry(in.u64(),
+                    byCode(TelemetryLevel.values(), in.u8(), "telemetry level"),
+                    in.u64(), in.u64(), in.u64(), in.u64(), list(in, r -> r.record(Codec::readRow)));
+                // The metric rows and the count left out came after the first version: read and
+                // skipped, as the SDK has no field for them. A reply without them ends at its rows.
+                if (in.more()) in.record(r -> null);
+                yield telemetry;
+            }
             case 4 -> new Inspection.Host(strList(in), strList(in), list(in, r -> r.record(f -> new RunBrief(
                 f.u64(), f.str(), f.str(), byCode(RunState.values(), f.u8(), "run state")))), strList(in));
             default -> throw new IllegalArgumentException("bad inspection " + tag);

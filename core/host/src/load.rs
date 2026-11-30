@@ -34,7 +34,10 @@ pub struct LoadOptions {
     pub fifo_capacity: u32,
     /// How many failure reports the host keeps.
     pub fault_reports: usize,
-    /// How many ticks of overhead to keep. Zero leaves the probe off.
+    /// How many ticks of overhead to keep. Zero leaves the probe off. What a window costs: one
+    /// clock read a step that runs, and one at the start of each timed tick, and three additions
+    /// a step. Its memory is one `TickSample` (24 bytes) a tick kept, sized when the plan loads
+    /// and never grown. The service caps it at `daedalus_host::listen::OVERHEAD_WINDOW_CAP`.
     pub overhead_window: usize,
     /// The bytes of detail kept for a step's failure. Zero keeps none.
     pub fault_detail_bytes: usize,
@@ -283,15 +286,18 @@ pub struct MetricInfo {
 }
 
 /// What a node's body has reported for one of its metrics.
+///
+/// The figures are `u64`. `sum` and `count` saturate at `u64::MAX` and never wrap, so a figure at
+/// the top reads as the top; `max` is the largest value reported, exact.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MetricRow {
     /// The node, as the host names it.
     pub node: String,
     pub name: String,
     pub unit: daedalus_registry::MetricUnit,
-    /// The values reported, added up.
+    /// The values reported, added up. Saturates at `u64::MAX`.
     pub sum: u64,
-    /// How many values were reported.
+    /// How many values were reported. Saturates at `u64::MAX`.
     pub count: u64,
     /// The largest value reported.
     pub max: u64,
@@ -525,8 +531,9 @@ impl LoadedHost {
     }
 
     /// What each node's body has reported for each of its metrics since the plan was loaded: the
-    /// sum of the values, how many there were, and the largest. Empty unless the host was loaded
-    /// with [`LoadOptions::node_metrics`]. A reload starts them again.
+    /// sum of the values, how many there were, and the largest. The sum and the count saturate at
+    /// `u64::MAX` and never wrap. Empty unless the host was loaded with
+    /// [`LoadOptions::node_metrics`]. A reload starts them again.
     pub fn metric_rows(&self) -> Vec<MetricRow> {
         let cells = self.metric_list.iter().zip(&self.metric_cells);
         cells

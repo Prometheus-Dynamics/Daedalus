@@ -12,7 +12,7 @@ use daedalus_wire::service::{
     StartConfig, StepSummary, StopMode, TelemetryEvent, TypedValue,
 };
 
-use super::runs::RunEntry;
+use super::runs::{OVERHEAD_WINDOW_CAP, RunEntry};
 use super::session::Session;
 use super::values::FeedRefusal;
 use super::{Engine, ServiceHost, lock};
@@ -189,13 +189,23 @@ impl ServiceHost {
                 0 => defaults.fault_reports,
                 reports => reports as usize,
             },
-            overhead_window: 0,
+            overhead_window: config.overhead_window as usize,
             fault_detail_bytes: defaults.fault_detail_bytes,
-            node_metrics: false,
+            node_metrics: config.node_metrics,
         }
     }
 
     fn start(&self, session: &str, name: &str, config: &StartConfig) -> Answer {
+        if config.overhead_window > OVERHEAD_WINDOW_CAP {
+            return Err(refuse(
+                ErrorCode::InvalidRequest,
+                std::format!(
+                    "overhead_window {} is over the cap of {OVERHEAD_WINDOW_CAP} ticks, which \
+                     this host keeps for a run: a larger window is refused",
+                    config.overhead_window
+                ),
+            ));
+        }
         let limit = self.options().max_runs as usize;
         if limit > 0 && lock(&self.runs).len() >= limit {
             return Err(refuse(
@@ -403,7 +413,12 @@ impl ServiceHost {
     ) -> Result<Inspection, ServiceError> {
         Ok(match target {
             InspectTarget::Run(run) => Inspection::Run(self.run(*run)?.info()),
-            InspectTarget::Telemetry(run) => Inspection::Telemetry(self.run(*run)?.telemetry()),
+            InspectTarget::Telemetry(run) => {
+                // The answer is kept under the packet cap of the client that asks, and under the
+                // host's own bound when that is smaller.
+                let budget = self.telemetry_bytes.min(cap as usize);
+                Inspection::Telemetry(self.run(*run)?.telemetry(budget)?)
+            }
             InspectTarget::Graph(name) => self.inspect_graph(session, name)?,
             InspectTarget::Cache => self.inspect_cache()?,
             InspectTarget::Host => {

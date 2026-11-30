@@ -177,8 +177,8 @@ Nothing is turned off automatically.
   plan was loaded: the sum, the count and the largest value. The host keeps them only when it
   was loaded with `LoadOptions::node_metrics`, which is separate from `overhead_window`: a host
   can have stage numbers without the per-step clock reads, or the other way round. Off, the
-  runner makes one test a step and nothing else happens. On, each report is two additions
-  and a compare, in a table sized when the plan loads, 24 bytes a metric. A reload starts the
+  runner makes one test a step and nothing else happens. On, each report is two saturating
+  adds and a compare, in a table sized when the plan loads, 24 bytes a metric. A reload starts the
   figures again. They are read in process: the service's telemetry rows and the trace log do
   not carry them.
 - `set_node_on(node, on)`: turn a node off or on by hand.
@@ -280,7 +280,10 @@ feeding an input of another.
   and unit only: the values a run reports are not served yet. `ports_only` marks a node whose
   plugin sent no declaration bytes, being built before declarations crossed: its labels, units,
   defaults, configs and metrics never arrived. `--plugin` keeps the nodes with a body on that
-  plugin's backends, and `--prefix` the ones whose id starts with the text.
+  plugin's backends, and `--prefix` the ones whose id starts with the text. A `--plugin` name
+  no loaded plugin has is refused on the first page, in words naming it and the loaded plugins
+  (`no plugin named X; loaded: a, b`, or `loaded: none`), as `invalid_request`. A later page of
+  such a name is empty, with no next page, since the plugin may have been taken out between pages.
 - The listing comes in pages. A request names the id the last page ended at (`after`) and a
   `limit` (zero leaves it to the host); the answer's `next` is the last id on the page when more
   follow, and `Client::nodes` asks until it is empty. A page also stops before it would take
@@ -295,6 +298,37 @@ feeding an input of another.
   can't read the request and answers `invalid_request: unknown inspect target tag 5`, under the
   request's id, and the session goes on; `Client::nodes` turns that into `unsupported: this host
   does not list nodes; it predates K11`.
+- Node metrics and the overhead window are on the start. `StartConfig` has `node_metrics` (a
+  flag, off unless set) and `overhead_window` (ticks of overhead the run keeps, zero for none).
+  `daedalus-ctl start` takes `--node-metrics` and `--overhead-window N`; `Client::start` takes
+  the fields. A client built before them sends neither, which is off and zero; a server built
+  before them ignores the tail of the start.
+  - *Metrics in telemetry.* A run started with `node_metrics` keeps what each node's body
+    reports (see the `loaded.metric_rows()` item above). `inspect telemetry` carries them at the
+    detailed level and above, one row per metric, in node order: the node, name, unit word
+    (`ns` or `count`), sum, count and max. They are not in the watch events, and a run
+    without `node_metrics` has an empty list at every level.
+  - *Types and overflow.* The three figures are `u64`. The sum and the count saturate at
+    `u64::MAX` and never wrap, so a figure at the top reads as the top; the maximum is exact. The
+    same holds in process (`MetricCell`, `MetricRow`).
+  - *Size.* A telemetry answer is one reply, so the metric rows fill up to a byte budget: the
+    smaller of the host's bound (1 MiB, `ServiceHostBuilder::telemetry_bytes`) and the asking
+    client's packet cap. A row that does not fit stops the fill; it and the rest are counted in
+    `metrics_omitted`, and the rows sent and that count add up to every row the run has. Nothing
+    is dropped silently and the reply is never failed for its metrics. `daedalus-ctl` prints
+    "N metric rows omitted: the reply limit" when the count is above zero. The JSON carries the
+    `metrics` and `metrics_omitted` keys only when a reply has metric rows or omits some, so a
+    reply without them is the JSON it was before metrics.
+  - *The overhead window.* `overhead_window` is the number of ticks the run keeps for its probe.
+    Its cost per node: one clock read a step that runs, and one at the start of each timed
+    tick, plus three additions a step (about 140 ns a stage with the probe on, on a CM5 board: the
+    C24 board run, [testing/board-runs/C24.md](../testing/board-runs/C24.md), table row "Window
+    mean `overhead_ns`"; measured when a step took two clock reads, so with one it is an upper
+    bound; not re-measured for this change). Its memory is one `TickSample` (24 bytes) a tick, sized once when the run
+    loads. The host caps it at `OVERHEAD_WINDOW_CAP`, 65,536 ticks: that is 1.5 MiB a run, the
+    most one client can make a run hold. A larger value is refused when the run starts, in words
+    naming the value and the cap. With a window, a step's `time_ns` is non-zero over the service;
+    with none, it is zero.
 - Who may load or take out a plugin is who can reach the service: the socket's file permissions,
   or the loopback port. There is no per-session role or check beyond that. Any client that can
   connect can load a plugin, which runs its code in the daemon, and take one out.

@@ -116,6 +116,14 @@ pub struct StartConfig {
     pub unmerged: bool,
     /// Backend ids in the order ties go to. Empty leaves the host's own order.
     pub priority: Vec<String>,
+    /// Keep what the nodes' bodies report as their metrics, for the run's telemetry at the
+    /// detailed level and above. Off unless asked: a client built before this field sends none,
+    /// which is off.
+    pub node_metrics: bool,
+    /// How many ticks of overhead the run keeps, each step timed. Zero leaves the probe off, and
+    /// it is the default: a client built before this field sends none, which is zero. A host
+    /// refuses a value above its cap, naming both (see the host's `OVERHEAD_WINDOW_CAP`).
+    pub overhead_window: u32,
 }
 
 impl StartConfig {
@@ -125,19 +133,31 @@ impl StartConfig {
             out.u32(self.fault_reports);
             out.u8(self.telemetry as u8);
             out.bool(self.unmerged);
-            put_strs(out, &self.priority)
+            put_strs(out, &self.priority)?;
+            // Added after the first version: always written, so a later field at the end of this
+            // record is read after them. A server built before them reads the record without.
+            out.bool(self.node_metrics);
+            out.u32(self.overhead_window);
+            Ok(())
         })
     }
 
     fn decode(input: &mut Reader<'_>) -> Result<StartConfig, WireError> {
         input.record(|input| {
-            Ok(StartConfig {
+            let mut config = StartConfig {
                 fifo_capacity: input.u32()?,
                 fault_reports: input.u32()?,
                 telemetry: TelemetryLevel::decode(input)?,
                 unmerged: flag(input, "unmerged flag")?,
                 priority: get_strs(input)?,
-            })
+                ..StartConfig::default()
+            };
+            // Added together: both are there, or neither is, and neither is a client built before.
+            if input.more() {
+                config.node_metrics = flag(input, "node metrics flag")?;
+                config.overhead_window = input.u32()?;
+            }
+            Ok(config)
         })
     }
 }
@@ -204,7 +224,9 @@ pub enum InspectTarget {
     /// skips a node that stays.
     Nodes {
         /// Only the nodes of the loaded plugin of this name: the ones with a body on one of its
-        /// backends. A name the host holds no plugin of lists none.
+        /// backends. On the first page (`after` is `None`), a name no loaded plugin has is refused
+        /// as `invalid_request`, naming it and listing the loaded plugins. On a later page it lists
+        /// none, with no next page: the plugin may have been taken out between two pages.
         plugin: Option<String>,
         /// Only the nodes whose id starts with this.
         prefix: Option<String>,

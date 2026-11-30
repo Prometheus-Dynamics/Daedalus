@@ -197,6 +197,10 @@ function encodeStartConfig(out, config) {
     r.u8(indexOf(LEVELS, config.telemetry, "telemetry level"));
     r.bool(config.unmerged);
     putStrs(r, config.priority);
+    // The node metrics flag and the overhead window came after the first version: a default
+    // start writes them as off and zero, as the server reads them.
+    r.bool(false);
+    r.u32(0);
   });
 }
 
@@ -207,7 +211,13 @@ function decodeStartConfig(input) {
     const level = r.u8();
     if (level >= LEVELS.length) throw badTag("telemetry level", level);
     const unmerged = flag(r, "unmerged flag");
-    return { fifoCapacity, faultReports, telemetry: LEVELS[level], unmerged, priority: getStrs(r) };
+    const config = { fifoCapacity, faultReports, telemetry: LEVELS[level], unmerged, priority: getStrs(r) };
+    // Read and not kept: the SDK has no field for them. Added together, so both or neither.
+    if (r.more()) {
+      flag(r, "node metrics flag");
+      r.u32();
+    }
+    return config;
   });
 }
 
@@ -464,6 +474,8 @@ function encodeInspection(out, inspection) {
         r.u64(row.timeNs);
         r.u64(row.bytes);
       }));
+      // The metric rows and the count left out, at their defaults: none.
+      out.record((r) => { r.u32(0); r.u32(0); });
       break;
     case "host":
       out.u8(4);
@@ -513,6 +525,9 @@ function decodeInspection(input) {
         }
         return row;
       }));
+      // The metric rows and the count left out came after the first version: read and skipped,
+      // as the SDK has no field for them. A reply without them ends at its rows.
+      if (input.more()) input.record(() => {});
       return info;
     }
     case 4: return {

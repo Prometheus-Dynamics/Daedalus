@@ -56,6 +56,7 @@ use daedalus_wire::service::{
 
 pub use nodes::NODE_PAGE_BYTES;
 pub use probe::SocketAllocations;
+pub use runs::{OVERHEAD_WINDOW_CAP, TELEMETRY_BYTES};
 pub use session::{Channel, FIRST_PACKET_BYTES, KEPT_PACKET_BYTES, SPARE_PACKETS};
 pub use tcp::TcpAcceptor;
 #[cfg(unix)]
@@ -262,6 +263,8 @@ pub struct ServiceHost {
     pub(crate) probe: probe::SocketProbe,
     /// Most bytes a page of `inspect nodes` takes as a packet.
     pub(crate) node_page_bytes: usize,
+    /// Most bytes a telemetry answer takes as a packet, before the client's own cap.
+    pub(crate) telemetry_bytes: usize,
 }
 
 /// Collects what a host is made of.
@@ -272,6 +275,7 @@ pub struct ServiceHostBuilder {
     codecs: WireCodecs,
     options: ListenOptions,
     node_page_bytes: usize,
+    telemetry_bytes: usize,
 }
 
 impl ServiceHostBuilder {
@@ -306,6 +310,14 @@ impl ServiceHostBuilder {
         self
     }
 
+    /// Bounds a telemetry answer to `bytes` as a packet, in place of [`TELEMETRY_BYTES`]. The
+    /// metric rows fill up to it, and the rest are counted in `metrics_omitted`. A test fills a
+    /// few rows with a small bound.
+    pub fn telemetry_bytes(mut self, bytes: usize) -> ServiceHostBuilder {
+        self.telemetry_bytes = bytes;
+        self
+    }
+
     pub fn build(self) -> Arc<ServiceHost> {
         Arc::new(ServiceHost {
             serves_plugins: self.plugins.is_some(),
@@ -334,6 +346,7 @@ impl ServiceHostBuilder {
             started: Instant::now(),
             probe: probe::SocketProbe::new(),
             node_page_bytes: self.node_page_bytes,
+            telemetry_bytes: self.telemetry_bytes,
         })
     }
 }
@@ -403,6 +416,7 @@ impl ServiceHost {
             codecs: WireCodecs::scalars(),
             options: ListenOptions::default(),
             node_page_bytes: NODE_PAGE_BYTES,
+            telemetry_bytes: TELEMETRY_BYTES,
         }
     }
 
