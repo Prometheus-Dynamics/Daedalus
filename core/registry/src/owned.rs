@@ -242,7 +242,7 @@ fn leak_slice<T>(items: Vec<T>) -> &'static [T] {
 }
 
 /// A constant kept for the whole process, as a linked declaration's is.
-fn literal(lit: Lit) -> Literal {
+fn literal(lit: Lit) -> Literal<'static> {
     match lit {
         Lit::Unit => Literal::Unit,
         Lit::Bool(value) => Literal::Bool(value),

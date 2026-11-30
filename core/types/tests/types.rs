@@ -111,7 +111,10 @@ fn literal_range_checks() {
         bool::from_literal(&Literal::Int(1)).unwrap_err().code,
         Code::InvalidLiteral
     );
-    assert_eq!(<&str>::from_literal(&Literal::Str("a")), Ok("a"));
+    assert_eq!(
+        String::from_literal(&Literal::Str("a")),
+        Ok("a".to_string())
+    );
 }
 
 #[test]

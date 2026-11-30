@@ -205,16 +205,13 @@ Nothing is turned off automatically.
     with state already made that test, for a restart; a body without state makes it now,
     about 3 instructions a call. A patch costs about 6,000 instructions: the decode, the
     table's new copy, and the step taking the value.
-  - Memory: decoding a constant keeps memory for the life of the process when the value
-    has text, lists, structs or enum names in it. Numbers and bools keep nothing. A text
-    keeps its bytes; a list 32 bytes an element; a struct 48 bytes a field and its field
-    names; an enum its name, and 32 bytes when it carries a value. So a struct of 8 numeric
-    fields given as an input constant keeps 384 bytes and its field names, about 500 bytes,
-    once when its step is built and once for each patch that changes it. A config's own
-    fields are not kept, only what a field's value holds: a config of numbers keeps nothing.
-    `daedalus_cpu::literal_bytes_kept()` is the running count for the process, so this can be
-    read and need not be taken on trust. A value that changes often belongs on a host input,
-    held with `feed_typed`, which keeps nothing.
+  - Memory: decoding a constant keeps nothing. A decode borrows text, bytes and names from the
+    plan value it reads, and builds any list or struct slice in a scratch arena that is freed
+    when the decode returns. A decoded config or constant owns its values (`String`, `Vec<u8>`,
+    numbers), so a value that changes often costs its decode and nothing that stays.
+    `daedalus_cpu::literal_bytes_kept()` is kept for compatibility and always reads 0. A value
+    that changes often belongs on a host input, held with `feed_typed`, which keeps nothing
+    either.
 
 ## Recovery per step
 

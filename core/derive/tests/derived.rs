@@ -38,7 +38,7 @@ struct Blur {
     plain: bool,
 }
 
-fn lookup<'a>(rows: &'a [(&str, Literal)]) -> impl Fn(&str) -> Option<&'a Literal> {
+fn lookup<'a, 'b>(rows: &'a [(&'b str, Literal<'b>)]) -> impl Fn(&str) -> Option<&'a Literal<'b>> {
     move |name| {
         rows.iter()
             .find(|(key, _)| *key == name)

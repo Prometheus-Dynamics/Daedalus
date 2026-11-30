@@ -287,7 +287,7 @@ pub(crate) fn derive(input: DeriveInput) -> Result<TokenStream> {
 
             /// Builds the value. A field `lookup` doesn't find takes its default.
             pub fn from_literals<'a>(
-                lookup: impl ::core::ops::Fn(&str) -> ::core::option::Option<&'a #p::Literal>,
+                lookup: impl ::core::ops::Fn(&str) -> ::core::option::Option<&'a #p::Literal<'a>>,
             ) -> ::core::result::Result<Self, #p::Error> {
                 ::core::result::Result::Ok(Self { #(#reads),* })
             }
