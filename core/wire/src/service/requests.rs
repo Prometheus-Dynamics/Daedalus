@@ -272,6 +272,11 @@ pub enum Op {
         name: String,
         bytes: Vec<u8>,
     },
+    /// Takes a loaded plugin out, by its name: its nodes leave the registry and its backends the
+    /// host. Refused while a run uses it. A host that loads no plugins doesn't offer it.
+    TakeOutPlugin {
+        name: String,
+    },
 }
 
 /// Which op a request is, without its fields. The discriminant is the op's kind byte.
@@ -297,13 +302,14 @@ pub enum OpKind {
     Ping = 17,
     MakePlan = 18,
     PutPlan = 19,
+    TakeOutPlugin = 20,
     /// An op a newer side has and this one doesn't, where one is only named: in what a server
     /// says it serves, and in a trace. It is never sent, and a request for it is refused.
     Other = 255,
 }
 
 impl OpKind {
-    pub const ALL: [OpKind; 19] = [
+    pub const ALL: [OpKind; 20] = [
         OpKind::LoadPlugin,
         OpKind::PutGraph,
         OpKind::PatchGraph,
@@ -323,6 +329,7 @@ impl OpKind {
         OpKind::Ping,
         OpKind::MakePlan,
         OpKind::PutPlan,
+        OpKind::TakeOutPlugin,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -346,6 +353,7 @@ impl OpKind {
             OpKind::Ping => "ping",
             OpKind::MakePlan => "make_plan",
             OpKind::PutPlan => "put_plan",
+            OpKind::TakeOutPlugin => "take_out_plugin",
             OpKind::Other => "other",
         }
     }
@@ -397,6 +405,7 @@ impl Op {
             Op::Ping => OpKind::Ping,
             Op::MakePlan { .. } => OpKind::MakePlan,
             Op::PutPlan { .. } => OpKind::PutPlan,
+            Op::TakeOutPlugin { .. } => OpKind::TakeOutPlugin,
         }
     }
 
@@ -424,7 +433,7 @@ impl Op {
                 InspectTarget::Host => "host".to_owned(),
             },
             Op::MakePlan { graph, .. } => graph.clone(),
-            Op::PutPlan { name, .. } => name.clone(),
+            Op::PutPlan { name, .. } | Op::TakeOutPlugin { name } => name.clone(),
             Op::Cache { .. } | Op::Trace { .. } | Op::Ping => String::new(),
         }
     }
@@ -433,6 +442,7 @@ impl Op {
         out.u8(self.kind() as u8);
         match self {
             Op::LoadPlugin { path } => out.str(path)?,
+            Op::TakeOutPlugin { name } => out.str(name)?,
             Op::PutGraph { name, json } => {
                 out.str(name)?;
                 out.str(json)?;
@@ -521,6 +531,7 @@ impl Op {
     pub(crate) fn decode(input: &mut Reader<'_>, codecs: &Schema) -> Result<Op, WireError> {
         Ok(match OpKind::from_byte(input.u8()?)? {
             OpKind::LoadPlugin => Op::LoadPlugin { path: input.str()? },
+            OpKind::TakeOutPlugin => Op::TakeOutPlugin { name: input.str()? },
             OpKind::PutGraph => Op::PutGraph {
                 name: input.str()?,
                 json: input.str()?,

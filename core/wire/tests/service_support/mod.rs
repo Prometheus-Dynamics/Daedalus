@@ -6,10 +6,10 @@ use daedalus_types::Scalar;
 use daedalus_wire::service::{
     CacheAction, CacheInfo, Capabilities, CarryReport, ClientMsg, DEFAULT_SESSION, Diagnostic,
     EndReason, ErrorCode, Event, EventBody, EventKinds, FaultEvent, HostInfo, InspectTarget,
-    Inspection, Names, Op, OpKind, PlanForm, PlanOptions, PlanSummary, PluginInfo, PortInfo, Reply,
-    Request, Response, RunBrief, RunInfo, RunState, SERVICE_VERSION, ServerMsg, ServiceError,
-    ServiceHello, Severity, StartConfig, StepSummary, StopMode, TelemetryEvent, TelemetryInfo,
-    TelemetryLevel, TelemetryRow, TraceEntry, TypedValue, WatchTarget,
+    Inspection, Names, Op, OpKind, PlanForm, PlanOptions, PlanSummary, PluginInfo, PluginOut,
+    PortInfo, Reply, Request, Response, RunBrief, RunInfo, RunState, SERVICE_VERSION, ServerMsg,
+    ServiceError, ServiceHello, Severity, StartConfig, StepSummary, StopMode, TelemetryEvent,
+    TelemetryInfo, TelemetryLevel, TelemetryRow, TraceEntry, TypedValue, WatchTarget,
 };
 use daedalus_wire::{WireType, WireValue};
 
@@ -123,6 +123,9 @@ pub fn ops() -> Vec<Op> {
         Op::PutPlan {
             name: "g".to_owned(),
             bytes: vec![0, 1, 254, 255],
+        },
+        Op::TakeOutPlugin {
+            name: "np".to_owned(),
         },
     ]
 }
@@ -344,6 +347,14 @@ pub fn server_messages() -> Vec<ServerMsg> {
             bytes: vec![7, 8, 9],
         }),
     }));
+    let mut taken = PluginOut::new("np", 2);
+    taken.nodes = vec!["np.triple".to_owned()];
+    taken.backends = vec!["cpu-plugin".to_owned()];
+    taken.library_closed = true;
+    messages.push(ServerMsg::Response(Response {
+        id: 20,
+        result: Ok(Reply::PluginOut(taken)),
+    }));
     messages
 }
 
@@ -372,12 +383,14 @@ pub fn as_first_sent(mut message: ServerMsg) -> ServerMsg {
             fault.code = 0;
             fault.own_code = false;
         }
-        // The first version's hello offers no made-plan ops.
+        // The first version's hello offers no made-plan ops, and no take-out.
         ServerMsg::Hello(hello) => {
-            hello
-                .capabilities
-                .ops
-                .retain(|op| !matches!(op, OpKind::MakePlan | OpKind::PutPlan));
+            hello.capabilities.ops.retain(|op| {
+                !matches!(
+                    op,
+                    OpKind::MakePlan | OpKind::PutPlan | OpKind::TakeOutPlugin
+                )
+            });
         }
         ServerMsg::Response(Response {
             result: Ok(Reply::Inspection(Inspection::Telemetry(info))),

@@ -2,8 +2,8 @@
 
 use daedalus_wire::service::{
     CacheAction, CacheInfo, CarryReport, Diagnostic, EventKinds, InspectTarget, Inspection, Op,
-    PlanOptions, PlanSummary, PluginInfo, Reply, RunId, SESSION_CAP, StartConfig, StepSummary,
-    StopMode, TraceEntry, TypedValue, WatchTarget,
+    PlanOptions, PlanSummary, PluginInfo, PluginOut, Reply, RunId, SESSION_CAP, StartConfig,
+    StepSummary, StopMode, TraceEntry, TypedValue, WatchTarget,
 };
 
 use crate::connect::{Client, ClientError};
@@ -57,6 +57,17 @@ impl Client {
         match self.call(Op::LoadPlugin { path })? {
             Reply::Plugin(info) => Ok(info),
             other => unexpected("load_plugin", other),
+        }
+    }
+
+    /// Takes the loaded plugin `name` out of the host: its nodes and backends go, and the answer
+    /// says whether its library closed. Refused, naming them, while runs use it, and refused as
+    /// `unsupported` by a host that loads no plugins or was built before the op.
+    pub fn take_out_plugin(&self, name: &str) -> Result<PluginOut, ClientError> {
+        let name = name.to_owned();
+        match self.call(Op::TakeOutPlugin { name })? {
+            Reply::PluginOut(taken) => Ok(taken),
+            other => unexpected("take_out_plugin", other),
         }
     }
 

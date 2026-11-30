@@ -1,8 +1,11 @@
 //! Made plans on the listener, and the ops that need the planner. Without the planner, those ops
 //! are refused as unsupported and left out of the hello; with it, a made plan stored by put_plan
-//! runs the same as the graph it was made from.
+//! runs the same as the graph it was made from. Taking a plugin out is here too: see
+//! `listen_take_out`.
 
 mod listen_support;
+#[cfg(feature = "planner")]
+mod listen_take_out;
 
 use std::sync::Arc;
 use std::thread;

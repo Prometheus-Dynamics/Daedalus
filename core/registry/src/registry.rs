@@ -58,6 +58,17 @@ pub struct ConversionEntry {
     pub lossy: bool,
 }
 
+/// What [`Registry::take_out`] took: each body on the backends named, and each node that was left
+/// with no body and so left the registry. Built only by the registry; read by its fields.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct TakenOut {
+    /// The nodes gone from the registry, conversions among them, sorted by id.
+    pub nodes: Vec<&'static str>,
+    /// Each body taken, as its node's id and its backend, sorted by id and then backend.
+    pub bodies: Vec<(&'static str, &'static str)>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Registry {
     entries: BTreeMap<&'static str, Entry>,
@@ -221,6 +232,45 @@ impl Registry {
         {
             entry.config_faults = faults;
         }
+    }
+
+    /// Takes out every body on one of `backends`, and every node that leaves with no body:
+    /// what a plugin that is taken out brought. A node that keeps a body of another backend stays,
+    /// with the port types its other bodies give. Nothing else changes: a declaration that
+    /// arrived at run time stays promoted for the life of the process (see
+    /// [`promoted_declarations`](crate::promoted_declarations)), keyed by its content, so the same
+    /// plugin loaded again reuses it and the promoted set does not grow.
+    pub fn take_out(&mut self, backends: &[&str]) -> TakenOut {
+        let mut taken = TakenOut::default();
+        self.entries.retain(|id, entry| {
+            let before = entry.bodies.len();
+            entry.bodies.retain(|body| {
+                let out = backends.contains(&body.backend);
+                if out {
+                    taken.bodies.push((id, body.backend));
+                }
+                !out
+            });
+            if entry.bodies.is_empty() {
+                taken.nodes.push(id);
+                return false;
+            }
+            if entry.bodies.len() != before {
+                // A port type a taken body gave is known now only if a body left gives it.
+                let decl = entry.decl;
+                entry.resolved = decl
+                    .inputs
+                    .iter()
+                    .chain(decl.outputs)
+                    .filter_map(|port| {
+                        let ty = entry.bodies.iter().find_map(|body| effective(port, body))?;
+                        Some((port.name, ty))
+                    })
+                    .collect();
+            }
+            true
+        });
+        taken
     }
 
     pub fn entry(&self, id: &str) -> Option<&Entry> {

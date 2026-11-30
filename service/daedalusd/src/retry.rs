@@ -44,6 +44,10 @@ pub(crate) enum Note {
     /// A library loaded, by a request or a retry. Nothing is tried again for it. The key is its
     /// [`Attempt::name`].
     Loaded(String),
+    /// A plugin was taken out. A retry waiting for the file it was loaded from stops, as one
+    /// for a loaded library does: it would bring the plugin back. The key is its
+    /// [`Attempt::name`].
+    TakenOut(String),
     /// The daemon is stopping, and the retry thread ends.
     Stop,
 }
@@ -114,6 +118,11 @@ pub(crate) fn retry_in_background(
                 Some(Note::Stop) => return,
                 Some(Note::Loaded(name)) => {
                     waiting.remove(&name);
+                }
+                Some(Note::TakenOut(name)) => {
+                    if waiting.remove(&name).is_some() {
+                        info!("plugin {name} was taken out: no longer retried");
+                    }
                 }
                 // A refusal the thread already waits on is its own failed try coming back.
                 Some(Note::Refused { attempt, reason })
@@ -188,4 +197,63 @@ pub(crate) fn retry_in_background(
         .name("daedalusd-retry".to_owned())
         .spawn(body)
         .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::mpsc::channel;
+
+    use daedalus_host::listen::ServiceHost;
+    use daedalus_registry::Registry;
+
+    use super::{Attempt, Note, retry_in_background};
+
+    /// A plugin's file that never loads, counting each try.
+    struct Failing(Arc<AtomicU32>);
+
+    impl Attempt for Failing {
+        fn kind(&self) -> &'static str {
+            "plugin"
+        }
+
+        fn name(&self) -> String {
+            "lib/np.so".to_owned()
+        }
+
+        fn retry(&mut self, _: &ServiceHost) -> Result<String, String> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err("refused".to_owned())
+        }
+    }
+
+    /// Tries of a file due at once, with `notes` and then a stop queued before the thread reads
+    /// any.
+    fn tries(notes: Vec<Note>) -> u32 {
+        let host = ServiceHost::builder(Registry::new()).build();
+        let tried = Arc::new(AtomicU32::new(0));
+        let (send, receive) = channel();
+        for note in notes {
+            send.send(note).unwrap();
+        }
+        send.send(Note::Stop).unwrap();
+        let starting: Vec<Box<dyn Attempt>> = vec![Box::new(Failing(Arc::clone(&tried)))];
+        retry_in_background(host, Vec::new(), starting, receive)
+            .expect("the thread starts")
+            .join()
+            .unwrap();
+        tried.load(Ordering::SeqCst)
+    }
+
+    #[test]
+    fn a_plugin_taken_out_is_no_longer_retried() {
+        // The thread reads one note, then makes the tries that are due, then reads the next.
+        let unrelated = Note::Loaded("lib/other.so".to_owned());
+        assert_eq!(tries(vec![unrelated]), 1, "a due try is made");
+        let taken = Note::TakenOut("lib/np.so".to_owned());
+        assert_eq!(tries(vec![taken]), 0, "the take-out stopped it");
+        let other = Note::TakenOut("lib/other.so".to_owned());
+        assert_eq!(tries(vec![other]), 1, "another file's take-out did not");
+    }
 }

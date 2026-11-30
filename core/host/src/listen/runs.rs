@@ -31,6 +31,9 @@ pub(crate) struct RunEntry {
     pub(crate) id: RunId,
     pub(crate) session: String,
     pub(crate) graph: Mutex<String>,
+    /// The backends the run's steps were compiled by, sorted: what a plugin's take-out is
+    /// refused over. Set under the engine's lock, where the run starts and reloads.
+    pub(crate) uses: Mutex<Vec<String>>,
     cancel: CancelHandle,
     cancelled: AtomicBool,
     stopped: AtomicBool,
@@ -59,11 +62,13 @@ impl RunEntry {
         graph: &str,
         host: LoadedHost,
         config: StartConfig,
+        uses: Vec<String>,
     ) -> RunEntry {
         RunEntry {
             id,
             session: String::from(session),
             graph: Mutex::new(String::from(graph)),
+            uses: Mutex::new(uses),
             cancel: host.cancel_handle(),
             cancelled: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
@@ -76,6 +81,17 @@ impl RunEntry {
                 skipped: 0,
             }),
         }
+    }
+
+    /// The words a refused take-out names the run with: its graph, number and state.
+    pub(crate) fn named(&self) -> String {
+        let state = match self.state() {
+            RunState::Running => "running",
+            // Cancelled and not stopped: no longer stepped, and still loaded.
+            RunState::Cancelled => "cancelled and still loaded",
+            RunState::Stopped => "stopping",
+        };
+        std::format!("`{}` (run {}, {state})", lock(&self.graph), self.id)
     }
 
     pub(crate) fn state(&self) -> RunState {

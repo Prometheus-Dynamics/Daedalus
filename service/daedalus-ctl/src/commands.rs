@@ -17,6 +17,7 @@ pub(crate) const COMMANDS: &str = "\
 commands:
   ping
   load-plugin PATH
+  take-out-plugin NAME
   put-graph NAME FILE
   make-plan GRAPH --out FILE [--unmerged] [--priority ID,ID]
   put-plan NAME FILE
@@ -42,6 +43,9 @@ pub enum Command {
     Ping,
     LoadPlugin {
         path: String,
+    },
+    TakeOutPlugin {
+        name: String,
     },
     PutGraph {
         name: String,
@@ -259,6 +263,13 @@ impl Command {
                 words.arity(&["PATH"], 0)?;
                 Command::LoadPlugin {
                     path: words.at(0).to_owned(),
+                }
+            }
+            "take-out-plugin" => {
+                let words = words(&[], &[])?;
+                words.arity(&["NAME"], 0)?;
+                Command::TakeOutPlugin {
+                    name: words.at(0).to_owned(),
                 }
             }
             "put-graph" => {
@@ -482,6 +493,9 @@ pub fn execute(command: &Command, client: &Client) -> Result<Value, Failure> {
     let sent = match command {
         Command::Ping => client.ping().map(|version| json!({ "version": version })),
         Command::LoadPlugin { path } => client.load_plugin(path).map(|info| json::plugin(&info)),
+        Command::TakeOutPlugin { name } => client
+            .take_out_plugin(name)
+            .map(|taken| json::plugin_out(&taken)),
         Command::PutGraph { name, file } => client
             .put_graph(name, &read(file)?)
             .map(|found| json!({ "graph": name, "diagnostics": json::diagnostics(&found) })),

@@ -48,8 +48,9 @@ pub use requests::{
     StopMode, SubId, TelemetryLevel, WatchTarget,
 };
 pub use responses::{
-    CacheInfo, CarryReport, HostInfo, Inspection, Names, PlanSummary, PluginInfo, PortInfo, Reply,
-    RunBrief, RunInfo, RunState, StepSummary, TelemetryInfo, TelemetryRow, TraceEntry,
+    CacheInfo, CarryReport, HostInfo, Inspection, Names, PlanSummary, PluginInfo, PluginOut,
+    PortInfo, Reply, RunBrief, RunInfo, RunState, StepSummary, TelemetryInfo, TelemetryRow,
+    TraceEntry,
 };
 pub use trace::TraceRing;
 
@@ -105,7 +106,8 @@ pub const SERVICE_LAYOUT_HASH: u64 = daedalus_abi::layout_hash(LAYOUT);
 /// What a server offers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Capabilities {
-    /// The ops the server answers. One without plugins leaves out `load_plugin`.
+    /// The ops the server answers. One without plugins leaves out `load_plugin` and
+    /// `take_out_plugin`.
     pub ops: Vec<OpKind>,
     /// The type keys the server has value codecs for.
     pub codecs: Vec<String>,

@@ -182,7 +182,7 @@ Rows ruled 2026-11-21 to 2026-11-23, in working order. Each is its own PR. No br
 - [x] K7 A plugin's entry carries full node declarations (labels, descriptions, units, defaults, ranges, config fields, metrics) across the one C boundary in the tagged-bytes shape, growable, with no compiler matching; config on plugin nodes folds in. Design (shape, an older plugin without it, tests) goes to the coordinator before anything is built.
 - [x] K8 Values held by foreign handles across the plugin boundary: owner word 7 on a `ForeignRecord`, the room in `StepCx`, a plugin built before it refused at planning, a plugin-made handle keeping its library ([foreign-values.md](docs/foreign-values.md#across-a-plugin-boundary)).
 - [x] K9 `patch_const` offered across the plugin boundary, and a plugin config's self-check (needs K7).
-- [ ] K10 Take a plugin out, in process and over the service.
+- [x] K10 Take a plugin out, in process and over the service.
 - [ ] K11 Inventory over the service, with ports.
 
 ## Held and parked

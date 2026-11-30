@@ -329,3 +329,52 @@ fn bad_ids_and_empty_backends_are_refused() {
         Err(RegError::UnknownBackend { .. })
     ));
 }
+
+#[test]
+fn taking_out_a_backend_takes_its_bodies_and_every_node_left_with_none() {
+    // `demo.blur` has a body on `cpu` and on `alt`; `demo.widen` (a conversion) only on `cpu`.
+    let mut registry = registered(&[&CPU, &ALT, &WIDEN]);
+    assert_eq!(registry.conversions().len(), 1);
+    let taken = registry.take_out(&["cpu"]);
+    assert_eq!(taken.nodes, ["demo.widen"]);
+    assert_eq!(taken.bodies, [("demo.blur", "cpu"), ("demo.widen", "cpu")]);
+    let blur = registry
+        .entry("demo.blur")
+        .expect("the node keeps its other body");
+    assert_eq!(blur.bodies.len(), 1);
+    assert_eq!(blur.bodies[0].backend, "alt");
+    assert!(registry.entry("demo.widen").is_none());
+    assert!(
+        registry.conversions().is_empty(),
+        "the conversion went with its node"
+    );
+    // No entry is left with no body, and a backend not named loses nothing.
+    assert!(registry.entries().all(|entry| !entry.bodies.is_empty()));
+    assert_eq!(registry.take_out(&["cpu", "none"]), TakenOut::default());
+    let taken = registry.take_out(&["alt"]);
+    assert_eq!(taken.nodes, ["demo.blur"]);
+    assert_eq!(registry.entries().count(), 0);
+    // What was taken out joins again under the same rules.
+    registry.register_all(&[&CPU, &WIDEN]).expect("joins again");
+    assert_eq!(registry.conversions().len(), 1);
+}
+
+const UNTYPED: NodeRecord = NodeRecord {
+    decl: &TYPED_DECL_B,
+    body: typed_body("sixth", &[]),
+};
+
+#[test]
+fn a_port_type_a_taken_body_gave_is_unknown_again_unless_another_body_gives_it() {
+    let mut registry = registered(&[&TYPED_A, &TYPED_SAME, &UNTYPED]);
+    registry.take_out(&["alt"]);
+    let entry = registry.entry("demo.typed").unwrap();
+    assert_eq!(
+        entry.port_type(&entry.decl.inputs[0]),
+        U8,
+        "`fourth` gives it"
+    );
+    registry.take_out(&["fourth"]);
+    let entry = registry.entry("demo.typed").unwrap();
+    assert_eq!(entry.port_type(&entry.decl.inputs[0]), TypeRef::Body);
+}

@@ -470,6 +470,19 @@ mod with_daemon {
         daemon.ok(&["step", "3"]);
         daemon.ok(&["step", "3"]);
         assert_eq!(counted.wait().unwrap().code(), Some(0));
+        // The plugin is taken out once its run is stopped.
+        daemon.ok(&["stop", "3", "--immediate"]);
+        let taken = daemon.ok(&["take-out-plugin", "dylib-fixture"]);
+        assert!(
+            taken.contains(
+                "library_closed: true
+"
+            ) && taken.contains(
+                "name: dylib-fixture
+"
+            ),
+            "{taken}"
+        );
     }
 
     #[test]
@@ -481,6 +494,10 @@ mod with_daemon {
             (&["plan", "absent"], "unknown_graph: "),
             (&["start", "absent"], "unknown_graph: "),
             (&["load-plugin", "/nowhere/libabsent.so"], "plugin_error: "),
+            (
+                &["take-out-plugin", "absent"],
+                "plugin_error: plugin `absent` is not loaded",
+            ),
             (&["inspect", "graph", "absent"], "unknown_graph: "),
             (&["--session", "other", "plan", "g"], "unknown_graph: "),
         ];
@@ -724,11 +741,14 @@ mod with_daemon {
         );
         assert_eq!(watching.wait().unwrap().code(), Some(0));
         shape(&["stop", "1", "--immediate"], &["dropped", "run", "tick"]);
+        let taken = ["backends", "generation", "library_closed", "name", "nodes"];
+        shape(&["take-out-plugin", "dylib-fixture"], &taken);
 
         // Every command was covered: the usage text lists these and no others.
         let listed: BTreeSet<&str> = [
             "ping",
             "load-plugin",
+            "take-out-plugin",
             "put-graph",
             "make-plan",
             "put-plan",
