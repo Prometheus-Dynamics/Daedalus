@@ -21,6 +21,9 @@ mod plugin_worker;
 #[cfg(target_os = "linux")]
 #[path = "shared_memory.rs"]
 mod shared_memory;
+#[cfg(unix)]
+#[path = "startup.rs"]
+mod startup;
 #[path = "supervision.rs"]
 mod supervision;
 mod support;
