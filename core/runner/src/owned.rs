@@ -184,6 +184,10 @@ fn unknown_owner(word: u32) -> ! {
     panic!("a cell has owner word {word}, which this build does not know")
 }
 
+/// The owner word of a value behind an `Arc` of the build that wrote the cell: only that build
+/// can rebuild it, or drop it.
+pub const OWNER_TYPED: u32 = OwnerKind::Typed as u32;
+
 /// Whether an owner word is one this build knows.
 pub fn known_owner(word: u32) -> bool {
     word <= OwnerKind::Foreign as u32

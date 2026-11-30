@@ -5,7 +5,7 @@
 #![forbid(unsafe_code)]
 
 use daedalus_cpu::{Ctx, Fault};
-use daedalus_cpu_author::FanIn;
+use daedalus_cpu_author::{FanIn, OutView, Refused};
 use daedalus_derive::{NodeConfig, Type, WireForm};
 use daedalus_macros::node;
 use daedalus_registry::NodeRecord;
@@ -17,6 +17,11 @@ use daedalus_abi::{
     ForeignHandle, ForeignTyped, SharedForeign, foreign_interface, provide_foreign,
 };
 use daedalus_types::{TypeExpr, TypeKey, Typed};
+
+/// Each build of this crate frees through a heap of its own, so memory one build made and another
+/// freed is counted (`np.heap` reads the count where it runs).
+#[global_allocator]
+static HEAP: daedalus_abi::counting::OwnHeap = daedalus_abi::counting::OwnHeap;
 
 /// A node with nothing but its arguments.
 #[node(id = "np.triple", inputs(x), outputs(y))]
@@ -236,8 +241,21 @@ fn probe_make(x: u32) -> Probe {
     ))
 }
 
+/// The blocks of another build the build this node runs in has freed, plus `x`.
+#[node(id = "np.heap", inputs(x), outputs(y))]
+fn heap(x: u32) -> u32 {
+    x + daedalus_abi::counting::foreign_frees() as u32
+}
+
+/// `n` bytes counting up, written in place.
+#[node(id = "np.ramp", inputs(port(name = "n")))]
+fn ramp(n: u32, mut out: OutView<'_, u8>) -> Result<(), Refused> {
+    out.reserve(n as usize)?;
+    out.extend((0..n).map(|at| at as u8))
+}
+
 /// Every node of this crate: what a host that links it registers.
-pub const NODES: [&NodeRecord; 19] = [
+pub const NODES: [&NodeRecord; 21] = [
     &TRIPLE_NODE,
     &TOTAL_NODE,
     &COUNTED_NODE,
@@ -257,6 +275,8 @@ pub const NODES: [&NodeRecord; 19] = [
     &PROBE_TAG_NODE,
     &PROBE_PASS_NODE,
     &PROBE_MAKE_NODE,
+    &HEAP_NODE,
+    &RAMP_NODE,
 ];
 
 daedalus_cpu_plugin::export_nodes!("node-plugin", NODES);

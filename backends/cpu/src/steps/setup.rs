@@ -228,7 +228,7 @@ impl OutputNames for daedalus_registry::TransferRecord {
 /// the type's name.
 pub fn check_wire(setup: &Setup<'_>, outputs: &[(&str, bool, bool, &str)]) -> Result<(), String> {
     for (at, (name, has, foreign, ty)) in outputs.iter().enumerate() {
-        if setup.keep.get(at) == Some(&Keep::Wire) && !has && !foreign {
+        if setup.keep.get(at).is_some_and(|keep| keep.wire()) && !has && !foreign {
             let by = match setup.plugin {
                 true => "by a node outside this plugin: the edge crosses the plugin's boundary",
                 false => "outside this program (by a worker or a plugin)",

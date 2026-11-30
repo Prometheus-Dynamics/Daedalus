@@ -34,8 +34,18 @@ pub enum Keep {
     Taker,
     /// The output is placed in `cpu.wire`: its value's wire form is written, for a worker to read.
     Wire,
+    /// The output of a plugin's node placed in `cpu.wire`, read past the plugin's boundary: its
+    /// wire form is handed over, so the host lets go of it through the plugin's own code.
+    Crossing,
     /// Only nodes of the same plugin read the output: its value is handed to them as it is.
     Carried,
+}
+
+impl Keep {
+    /// Whether the output is written as its wire form.
+    pub fn wire(self) -> bool {
+        matches!(self, Keep::Wire | Keep::Crossing)
+    }
 }
 
 /// Picks what an output holds between ticks: nothing for an output written inline, and a
@@ -84,9 +94,15 @@ pub trait Keeper<T> {
     }
 }
 
-/// The wire forms an output wrote, kept to be written over.
+/// The wire forms an output wrote, kept to be written over once no one reads them.
 #[cfg(feature = "alloc")]
-pub type WireBuffers = alloc::vec::Vec<alloc::sync::Arc<[u8]>>;
+#[derive(Default)]
+pub struct WireBuffers {
+    /// Put in cells as shared bytes, for readers in this build.
+    pub(crate) shared: alloc::vec::Vec<alloc::sync::Arc<[u8]>>,
+    /// Handed over past a plugin's boundary, and let go of through this build's code.
+    pub(crate) handed: alloc::vec::Vec<alloc::sync::Arc<alloc::vec::Vec<u8>>>,
+}
 
 /// Nothing is kept by an inline output, which never reaches `publish`.
 #[cfg(feature = "alloc")]
@@ -165,7 +181,7 @@ mod with_alloc {
     impl<T> Keeper<T> for Spare<T> {
         fn wire_buffers(&mut self) -> Option<&mut super::WireBuffers> {
             if !matches!(self, Spare::Wire(_)) {
-                *self = Spare::Wire(Vec::new());
+                *self = Spare::Wire(super::WireBuffers::default());
             }
             match self {
                 Spare::Wire(buffers) => Some(buffers),
@@ -190,7 +206,7 @@ mod with_alloc {
             match keep {
                 // A wire output was written as its wire form before it got here; a type with no
                 // wire form was refused when the step was built.
-                Keep::Fresh | Keep::Wire | Keep::Carried => {
+                Keep::Fresh | Keep::Wire | Keep::Crossing | Keep::Carried => {
                     *self = Spare::Empty;
                     put_typed(slot, UNSTAMPED.0, UNSTAMPED.1, Arc::new(value));
                 }
