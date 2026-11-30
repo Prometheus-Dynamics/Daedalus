@@ -26,7 +26,8 @@ daedalus-runner = { path = "../runner" }
 
 [dev-dependencies]
 daedalus-abi = { path = "../abi", features = ["count-alloc", "test-run"] }
-daedalus-host = { path = "../host", features = ["std"] }
+# `listen` for the node listing a test reads a plugin built before declarations crossed through.
+daedalus-host = { path = "../host", features = ["std", "listen"] }
 daedalus-planner = { path = "../planner" }
 
 # This crate may use unsafe, so it carries its own lint table.

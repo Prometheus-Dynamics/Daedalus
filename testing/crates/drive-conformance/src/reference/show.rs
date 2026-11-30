@@ -264,6 +264,15 @@ pub fn inspection(found: &Inspection) -> String {
                 list(&info.plugins)
             )
         }
+        Inspection::Nodes { nodes, next } => {
+            let ids: Vec<String> = nodes.iter().map(|node| node.id.clone()).collect();
+            format!(
+                "inspect nodes ids={} next={}",
+                list(&ids),
+                quote(next.as_deref().unwrap_or(""))
+            )
+        }
+        other => format!("inspect other {}", quote(&format!("{other:?}"))),
     }
 }
 

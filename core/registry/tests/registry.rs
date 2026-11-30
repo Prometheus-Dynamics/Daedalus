@@ -378,3 +378,28 @@ fn a_port_type_a_taken_body_gave_is_unknown_again_unless_another_body_gives_it()
     let entry = registry.entry("demo.typed").unwrap();
     assert_eq!(entry.port_type(&entry.decl.inputs[0]), TypeRef::Body);
 }
+
+#[test]
+fn entries_after_an_id_go_on_from_the_next_id_in_order() {
+    let mut registry = Registry::new();
+    for id in ["b.two", "a.one", "c.three", "b.one"] {
+        registry
+            .register_owned(OwnedDecl::new(
+                id,
+                "test",
+                vec![OwnedPort::new("in", U8)],
+                vec![OwnedPort::new("out", U8)],
+                OwnedBody::text("cpu", id),
+            ))
+            .unwrap();
+    }
+    let after = |id: &str| -> Vec<&str> { registry.entries_after(id).map(|e| e.decl.id).collect() };
+    assert_eq!(after(""), ["a.one", "b.one", "b.two", "c.three"]);
+    assert_eq!(after("b.one"), ["b.two", "c.three"]);
+    assert_eq!(
+        after("b"),
+        ["b.one", "b.two", "c.three"],
+        "an id no node has"
+    );
+    assert!(after("c.three").is_empty());
+}

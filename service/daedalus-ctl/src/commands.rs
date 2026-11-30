@@ -7,7 +7,7 @@ use daedalus_client::protocol::{
     EventBody, EventKinds, InspectTarget, PlanForm, PlanOptions, RunId, StartConfig, StopMode,
     TelemetryLevel, TypedValue, WatchTarget,
 };
-use daedalus_client::{Client, ClientError, WireType, WireValue};
+use daedalus_client::{Client, ClientError, NodeFilter, WireType, WireValue};
 use daedalus_types::Scalar;
 use serde_json::{Value, json};
 
@@ -33,6 +33,7 @@ commands:
   cancel RUN
   stop RUN [--immediate]
   inspect run RUN | graph NAME | telemetry RUN | host
+  nodes [--plugin NAME] [--prefix TEXT]
   trace [LIMIT]
   cache inspect | clear
 ";
@@ -103,6 +104,10 @@ pub enum Command {
     },
     Inspect {
         target: InspectTarget,
+    },
+    /// Every node the daemon can run, read page by page.
+    Nodes {
+        filter: NodeFilter,
     },
     Trace {
         limit: u32,
@@ -461,6 +466,18 @@ impl Command {
                 };
                 Command::Inspect { target }
             }
+            "nodes" => {
+                let words = words(&["--plugin", "--prefix"], &[])?;
+                words.arity(&[], 0)?;
+                let mut filter = NodeFilter::all();
+                if let Some(name) = words.flag("--plugin") {
+                    filter = filter.plugin(name);
+                }
+                if let Some(prefix) = words.flag("--prefix") {
+                    filter = filter.prefix(prefix);
+                }
+                Command::Nodes { filter }
+            }
             "trace" => {
                 let words = words(&[], &[])?;
                 words.arity(&["[LIMIT]"], 1)?;
@@ -540,6 +557,9 @@ pub fn execute(command: &Command, client: &Client) -> Result<Value, Failure> {
         Command::Inspect { target } => client
             .inspect(target.clone())
             .map(|found| json::inspection(&found)),
+        Command::Nodes { filter } => client
+            .nodes(filter)
+            .map(|nodes| json!({ "nodes": nodes.iter().map(json::node).collect::<Vec<_>>() })),
         Command::Trace { limit } => client.trace(*limit).map(|entries| json::trace(&entries)),
         Command::CacheInspect => client.cache_inspect().map(
             |info| json!({ "entries": info.entries, "hits": info.hits, "misses": info.misses }),

@@ -77,10 +77,12 @@ pub(crate) struct Session {
     close: Box<dyn Fn() + Send + Sync>,
     /// Most answers that may wait to be written.
     limit: usize,
+    /// The largest packet the client reads.
+    pub(crate) cap: u32,
 }
 
 impl Session {
-    fn new(id: u64, limit: usize, close: Box<dyn Fn() + Send + Sync>) -> Session {
+    fn new(id: u64, limit: usize, cap: u32, close: Box<dyn Fn() + Send + Sync>) -> Session {
         Session {
             id,
             out: Mutex::new(Outbound {
@@ -97,6 +99,7 @@ impl Session {
             ready: Condvar::new(),
             close,
             limit,
+            cap,
         }
     }
 
@@ -326,6 +329,7 @@ pub(crate) fn serve(host: &Arc<ServiceHost>, mut channel: Channel, refuse: Optio
     let session = Arc::new(Session::new(
         host.next_session(),
         host.options().outbound_queue,
+        cap,
         close,
     ));
     host.session_opened(&session);

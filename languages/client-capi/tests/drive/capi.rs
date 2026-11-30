@@ -419,6 +419,8 @@ impl Service for Session {
                     unsafe { c::daedalus_client_inspect_host(handle, buf, cap, len) }
                 })?))?)
             }
+            // The C surface has no call for any other target, `inspect nodes` among them.
+            _ => return Err(Refused::Code(ErrorCode::Unsupported)),
         })
     }
 

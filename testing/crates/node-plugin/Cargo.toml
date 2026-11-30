@@ -24,7 +24,9 @@ daedalus-types = { path = "../../../core/types" }
 daedalus-backend = { path = "../../../core/backend" }
 daedalus-value = { path = "../../../core/value" }
 daedalus-graph = { path = "../../../core/graph" }
-daedalus-host = { path = "../../../core/host" }
+daedalus-client = { path = "../../../core/client" }
+# The service host: a test loads this crate's plugin into one and lists its nodes over it.
+daedalus-host = { path = "../../../core/host", features = ["listen"] }
 daedalus-loader = { path = "../../../core/loader" }
 daedalus-planner = { path = "../../../core/planner" }
 daedalus-planner-tests = { path = "../planner" }

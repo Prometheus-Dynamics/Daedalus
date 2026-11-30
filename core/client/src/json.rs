@@ -9,8 +9,9 @@
 use serde_json::{Value, json};
 
 use crate::protocol::{
-    CarryReport, Diagnostic, ErrorCode, Event, EventBody, Inspection, Names, PlanSummary,
-    PluginInfo, PluginOut, RunState, Severity, StepSummary, TraceEntry, TypedValue,
+    CarryReport, Diagnostic, ErrorCode, Event, EventBody, Inspection, Lit, Names, NodeInfo,
+    PlanSummary, PluginInfo, PluginOut, RunState, Severity, StepSummary, TraceEntry, TypedValue,
+    nodes,
 };
 use crate::{WireType, WireValue};
 use daedalus_types::Scalar;
@@ -274,7 +275,73 @@ pub fn inspection(found: &Inspection) -> Value {
             })).collect::<Vec<_>>(),
             "plugins": info.plugins,
         }),
+        Inspection::Nodes { nodes, next } => json!({
+            "nodes": nodes.iter().map(node).collect::<Vec<_>>(),
+            "next": next,
+        }),
+        // An inspection a newer server has: shown by its debug form, not dropped.
+        other => json!({ "unknown": format!("{other:?}") }),
     }
+}
+
+/// A declared constant as JSON, written as a value of its kind is: bytes as hex text, a struct
+/// as an object by field name, an enum as its variant's name with its payload.
+pub fn lit(value: &Lit) -> Value {
+    match value {
+        Lit::Unit => Value::Null,
+        Lit::Bool(value) => json!(value),
+        Lit::Int(value) => json!(value),
+        Lit::Float(value) => json!(value),
+        Lit::Str(text) => json!(text),
+        Lit::Bytes(bytes) => json!(hex(bytes)),
+        Lit::List(items) => Value::Array(items.iter().map(lit).collect()),
+        Lit::Struct(fields) => Value::Object(
+            fields
+                .iter()
+                .map(|(name, value)| (name.clone(), lit(value)))
+                .collect(),
+        ),
+        Lit::Enum(name, None) => json!({ "variant": name }),
+        Lit::Enum(name, Some(payload)) => json!({ "variant": name, "payload": lit(payload) }),
+        _ => Value::Null,
+    }
+}
+
+fn port(port: &nodes::PortInfo) -> Value {
+    json!({
+        "name": port.name,
+        "type": port.type_key,
+        "optional": port.optional,
+        "label": port.label,
+        "unit": port.unit,
+        "description": port.description,
+        "default": port.default.as_ref().map(lit),
+    })
+}
+
+/// One node of a listing: its declaration, its backends and its plugin.
+pub fn node(info: &NodeInfo) -> Value {
+    json!({
+        "id": info.id,
+        "summary": info.summary,
+        "description": info.description,
+        "provider": info.provider,
+        "version": info.version,
+        "plugin": info.plugin,
+        "backends": info.backends,
+        "inputs": info.inputs.iter().map(port).collect::<Vec<_>>(),
+        "outputs": info.outputs.iter().map(port).collect::<Vec<_>>(),
+        "config": info.config.iter().map(|config| json!({
+            "name": config.name,
+            "type": config.type_key,
+            "fields": config.fields.iter().map(port).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+        "metrics": info.metrics.iter().map(|metric| json!({
+            "name": metric.name,
+            "unit": metric.unit,
+        })).collect::<Vec<_>>(),
+        "ports_only": info.ports_only,
+    })
 }
 
 pub fn trace(entries: &[TraceEntry]) -> Value {

@@ -139,7 +139,9 @@ impl ServiceHost {
                 Ok(Reply::Ack)
             }
             Op::Stop { run, mode } => self.stop(&self.run(*run)?, *mode),
-            Op::Inspect { target } => self.inspect(space, target).map(Reply::Inspection),
+            Op::Inspect { target } => self
+                .inspect(space, target, session.cap)
+                .map(Reply::Inspection),
             Op::Cache {
                 action: CacheAction::Clear,
             } => self.clear_cache(),
@@ -392,7 +394,13 @@ impl ServiceHost {
         })
     }
 
-    fn inspect(&self, session: &str, target: &InspectTarget) -> Result<Inspection, ServiceError> {
+    /// `cap` is the packet cap of the client that asks: an answer is kept under it.
+    fn inspect(
+        &self,
+        session: &str,
+        target: &InspectTarget,
+        cap: u32,
+    ) -> Result<Inspection, ServiceError> {
         Ok(match target {
             InspectTarget::Run(run) => Inspection::Run(self.run(*run)?.info()),
             InspectTarget::Telemetry(run) => Inspection::Telemetry(self.run(*run)?.telemetry()),
@@ -417,6 +425,28 @@ impl ServiceHost {
                         )
                         .collect(),
                 })
+            }
+            InspectTarget::Nodes {
+                plugin,
+                prefix,
+                after,
+                limit,
+            } => {
+                let query = super::nodes::NodeQuery {
+                    plugin: plugin.as_deref(),
+                    prefix: prefix.as_deref(),
+                    after: after.as_deref(),
+                    limit: *limit,
+                };
+                let budget = self.node_page_bytes.min(cap as usize);
+                let (nodes, next) = lock(&self.engine).node_page(&query, budget)?;
+                Inspection::Nodes { nodes, next }
+            }
+            other => {
+                return Err(refuse(
+                    ErrorCode::Unsupported,
+                    std::format!("this host has no answer for inspect target {other:?}"),
+                ));
             }
         })
     }

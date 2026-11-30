@@ -10,6 +10,7 @@
 
 mod dispatch;
 mod made;
+mod nodes;
 #[cfg(feature = "planner")]
 mod planning;
 mod probe;
@@ -53,6 +54,7 @@ use daedalus_wire::service::{
     ServiceHello, TraceRing,
 };
 
+pub use nodes::NODE_PAGE_BYTES;
 pub use probe::SocketAllocations;
 pub use session::{Channel, FIRST_PACKET_BYTES, KEPT_PACKET_BYTES, SPARE_PACKETS};
 pub use tcp::TcpAcceptor;
@@ -258,6 +260,8 @@ pub struct ServiceHost {
     serves_plugins: bool,
     started: Instant,
     pub(crate) probe: probe::SocketProbe,
+    /// Most bytes a page of `inspect nodes` takes as a packet.
+    pub(crate) node_page_bytes: usize,
 }
 
 /// Collects what a host is made of.
@@ -267,6 +271,7 @@ pub struct ServiceHostBuilder {
     plugins: Option<Box<dyn PluginLoader>>,
     codecs: WireCodecs,
     options: ListenOptions,
+    node_page_bytes: usize,
 }
 
 impl ServiceHostBuilder {
@@ -290,6 +295,14 @@ impl ServiceHostBuilder {
 
     pub fn options(mut self, options: ListenOptions) -> ServiceHostBuilder {
         self.options = options;
+        self
+    }
+
+    /// Bounds a page of `inspect nodes` to `bytes` as a packet, in place of [`NODE_PAGE_BYTES`].
+    /// A page is also kept under the packet cap of the client that asks. A test pages a few
+    /// nodes with a small bound.
+    pub fn node_page_bytes(mut self, bytes: usize) -> ServiceHostBuilder {
+        self.node_page_bytes = bytes;
         self
     }
 
@@ -320,6 +333,7 @@ impl ServiceHostBuilder {
             codecs: self.codecs,
             started: Instant::now(),
             probe: probe::SocketProbe::new(),
+            node_page_bytes: self.node_page_bytes,
         })
     }
 }
@@ -388,6 +402,7 @@ impl ServiceHost {
             plugins: None,
             codecs: WireCodecs::scalars(),
             options: ListenOptions::default(),
+            node_page_bytes: NODE_PAGE_BYTES,
         }
     }
 
