@@ -426,3 +426,115 @@ fn random_and_mutated_bytes_never_panic() {
     claim.extend_from_slice(&u32::MAX.to_le_bytes());
     survives(&claim);
 }
+
+/// A config's own check that finds two faults: one in a field, one in the config as a whole.
+fn two_faults(report: daedalus_registry::self_check::Report<'_>) {
+    report(
+        "add",
+        format_args!("`Default` gives 9, which is above its maximum 3"),
+    );
+    report(
+        "",
+        format_args!("`Default` is refused by its own check: odd"),
+    );
+}
+
+static CHECKED_CONFIG: [ConfigDecl; 1] = [ConfigDecl {
+    name: "config",
+    ty: TypeRef::Key(TypeKey::new("t.shift")),
+    fields: &FIELDS,
+    self_check: two_faults,
+}];
+
+static CHECKED: NodeDecl = NodeDecl {
+    id: "t.checked",
+    at: SourceAt("here"),
+    summary: "",
+    description: "",
+    inputs: &INPUTS,
+    outputs: &OUTPUTS,
+    config: &CHECKED_CONFIG,
+    fanin: &[],
+    fire: Fire::All,
+    reusable: false,
+    shareable: false,
+    conversion: None,
+    group: None,
+    metrics: &[],
+    provider: Provider::NONE,
+};
+
+#[test]
+fn a_configs_own_faults_cross_with_it_and_are_reported_in_the_linked_words() {
+    let bytes = write_decl(&CHECKED).expect("it writes");
+    let mut owned = from_entry(&CHECKED, "t.checked");
+    read_decl(&bytes, &mut owned).expect("it reads");
+    let faults = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(field, what)| (field.to_string(), what.to_string()))
+            .collect()
+    };
+    assert_eq!(
+        owned.config[0].faults,
+        faults(&[
+            ("add", "`Default` gives 9, which is above its maximum 3"),
+            ("", "`Default` is refused by its own check: odd"),
+        ])
+    );
+    let mut registry = Registry::new();
+    registry.register_owned(owned).expect("it joins");
+    assert_eq!(
+        registry.config_faults(),
+        [
+            "node `t.checked` config `config` field `add`: `Default` gives 9, which is above its \
+             maximum 3",
+            "node `t.checked` config `config`: `Default` is refused by its own check: odd",
+        ]
+    );
+}
+
+/// A declaration of one config record holding `inner`, after its name and key.
+fn config_with(inner: &[Vec<u8>]) -> Vec<u8> {
+    let mut config = [
+        record(decl::config::NAME, b"config"),
+        record(decl::config::KEY, b"t.shift"),
+    ]
+    .concat();
+    for one in inner {
+        config.extend_from_slice(one);
+    }
+    with(&[record(decl::node::CONFIG, &config)])
+}
+
+#[test]
+fn a_fault_repeats_and_its_own_fields_do_not() {
+    let fault = |field: &[u8], what: &[u8]| {
+        let inner = [
+            record(decl::fault::FIELD, field),
+            record(decl::fault::WHAT, what),
+        ]
+        .concat();
+        record(decl::config::FAULT, &inner)
+    };
+    let decl = read(&config_with(&[fault(b"a", b"one"), fault(b"a", b"two")]))
+        .expect("a fault may repeat");
+    assert_eq!(decl.config[0].faults.len(), 2);
+    let twice = [
+        record(decl::fault::WHAT, b"one"),
+        record(decl::fault::WHAT, b"two"),
+    ]
+    .concat();
+    assert_eq!(
+        refused(&config_with(&[record(decl::config::FAULT, &twice)])),
+        "fault 0 of config 0 gives its words twice"
+    );
+    let silent = record(decl::fault::FIELD, b"a");
+    assert_eq!(
+        refused(&config_with(&[record(decl::config::FAULT, &silent)])),
+        "fault 0 of config 0 says nothing of what is wrong"
+    );
+    // A plugin built before faults crossed sends none: no check ran, and none is reported.
+    let none = read(&config_with(&[])).expect("it reads");
+    assert!(none.config[0].faults.is_empty());
+}

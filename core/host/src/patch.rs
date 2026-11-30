@@ -272,7 +272,9 @@ impl LoadedHost {
     ///
     /// A const no step takes a later value for is refused by name
     /// ([`PatchError::NotRead`]): `#[node]` bodies on the CPU backend take one for every const
-    /// input and for `config`, which is one const and is patched whole. Anything the planner
+    /// input and for `config`, which is one const and is patched whole, and so do they in a
+    /// plugin (`daedalus_cpu_plugin`). A plugin built before constants could be patched across
+    /// is refused by its name ([`PatchError::Refused`]). Anything the planner
     /// used the const for was settled when the graph was planned, so a change that would move
     /// the plan (a type, an edge, a choice made from the value) takes a replan.
     ///

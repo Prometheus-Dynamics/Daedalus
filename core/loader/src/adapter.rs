@@ -6,7 +6,7 @@ use std::borrow::Cow;
 
 use daedalus_abi::{BoundaryPort, InnerEdgeC, OwnedStep, SlotState, Slots, Step, StepCx, StepEnd};
 use daedalus_backend::{
-    CompileCx, Compiled, MemorySpace, NodeRef, Offer, PortRef, Refusal, Region, SpaceKind,
+    CompileCx, Compiled, MemorySpace, NodeRef, Offer, PortRef, Refusal, Region, Repatch, SpaceKind,
     StepUnit, Transfer, TransferCost, UnitInfo,
 };
 use daedalus_types::{NodeIndex, PortIndex};
@@ -416,6 +416,24 @@ impl PluginBackend {
             for decode in &mut unit.info.decodes {
                 decode.input.node = graph_node(decode.input.node);
             }
+        }
+        // A patch is offered by the planner's node number; one way in shared by several units
+        // stays one.
+        let mut renumbered: Vec<(Arc<dyn Repatch>, Arc<dyn Repatch>)> = Vec::new();
+        for patch in units.iter_mut().filter_map(|unit| unit.patch.as_mut()) {
+            let known = renumbered.iter().find(|(from, _)| Arc::ptr_eq(from, patch));
+            let to = match known {
+                Some((_, to)) => Arc::clone(to),
+                None => {
+                    let to: Arc<dyn Repatch> = Arc::new(crate::patch::Renumbered {
+                        inner: Arc::clone(patch),
+                        theirs: theirs.to_vec(),
+                    });
+                    renumbered.push((Arc::clone(patch), Arc::clone(&to)));
+                    to
+                }
+            };
+            *patch = to;
         }
         Ok(units)
     }

@@ -303,8 +303,70 @@ fn dressed(x: u32, gain: f64, pair: Pair) -> Option<u32> {
     (gain != 0.0).then(|| ((f64::from(x) * gain) as u32).wrapping_add(pair.low))
 }
 
+/// A config field that reads a number, and panics on 666 as it is read: what a step whose
+/// decode panics on one value does to a patch of it.
+#[derive(Clone, Debug, Default, PartialEq, Type)]
+#[type_key("np.touchy")]
+pub struct Touchy {
+    pub n: u32,
+}
+
+/// The value [`Touchy`] panics on.
+pub const DEVIL: i64 = 666;
+
+impl daedalus_types::FromLiteral for Touchy {
+    fn from_literal(value: &daedalus_types::Literal) -> Result<Touchy, daedalus_types::Error> {
+        match value {
+            daedalus_types::Literal::Int(DEVIL) => panic!("touchy can't read {DEVIL}"),
+            other => Ok(Touchy {
+                n: <u32 as daedalus_types::FromLiteral>::from_literal(other)?,
+            }),
+        }
+    }
+}
+
+/// Two numbers a patch gives together, and a field that panics on one value as it is read.
+#[derive(Clone, Default, Type, NodeConfig)]
+#[type_key("np.twins")]
+pub struct Twins {
+    pub a: u32,
+    pub b: u32,
+    pub touchy: Touchy,
+}
+
+/// `x + a` while the config's two numbers agree, and `u32::MAX` when they don't: a config read
+/// half from one value and half from another shows.
+#[node(id = "np.twins", inputs(x, config = Twins), outputs(y))]
+fn twins(x: u32, config: &Twins) -> u32 {
+    if config.a == config.b {
+        x.wrapping_add(config.a).wrapping_add(config.touchy.n)
+    } else {
+        u32::MAX
+    }
+}
+
+/// A config whose `Default` breaks its own declaration: its declared default is 2 and its
+/// maximum 3, and `Default` gives 7. Its check finds both where the plugin is built.
+#[derive(Clone, Type, NodeConfig)]
+#[type_key("np.drifted")]
+pub struct Drifted {
+    #[port(default = 2, max = 3)]
+    pub level: u32,
+}
+
+impl Default for Drifted {
+    fn default() -> Drifted {
+        Drifted { level: 7 }
+    }
+}
+
+#[node(id = "np.drifted", inputs(x, config = Drifted), outputs(y))]
+fn drifted(x: u32, config: &Drifted) -> u32 {
+    x.wrapping_add(config.level)
+}
+
 /// Every node of this crate: what a host that links it registers.
-pub const NODES: [&NodeRecord; 23] = [
+pub const NODES: [&NodeRecord; 25] = [
     &TRIPLE_NODE,
     &TOTAL_NODE,
     &COUNTED_NODE,
@@ -328,6 +390,8 @@ pub const NODES: [&NodeRecord; 23] = [
     &RAMP_NODE,
     &PAIRS_NODE,
     &DRESSED_NODE,
+    &TWINS_NODE,
+    &DRIFTED_NODE,
 ];
 
 daedalus_cpu_plugin::export_nodes!("node-plugin", NODES);

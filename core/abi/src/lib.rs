@@ -31,6 +31,7 @@ mod kept;
 mod layout;
 mod message;
 mod out;
+mod patch;
 mod plain;
 mod shape;
 mod slots;
@@ -79,6 +80,7 @@ pub use items::{LeItem, le_items, le_items_mut};
 pub use layout::{DESCRIPTORS, FROZEN_HASH, SHAPES, abi_desc, layout_hash};
 pub use message::MessageSink;
 pub use out::{Written, write_out, write_text};
+pub use patch::{PatchC, PatchOfferFn, PatchReadsFn, PatchReleaseFn};
 pub use plain::PlainData;
 pub use shape::{
     AbiDesc, FieldInfo, Grown, Mismatch, ShapeDesc, ShapeInfo, find, fits, read_grown,

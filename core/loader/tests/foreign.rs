@@ -517,3 +517,44 @@ fn a_plugin_built_before_declarations_crossed_is_its_ports_and_refuses_a_config_
     assert!(said.contains(words), "{said}");
     assert!(said.contains("PortsOnly"), "{said}");
 }
+
+/// What a patch of the constant on `foreign.bad_owner`'s input says, with the plugin at
+/// `library`: the node is given its input as a constant, and its output goes to the host.
+fn patched(library: std::path::PathBuf) -> daedalus_host::PatchError {
+    let (plugin, registry) = open(library);
+    let mut bridge = NodeDoc::new("host");
+    bridge.kind = NodeKindDoc::HostBridge;
+    bridge
+        .port_types
+        .insert("out".to_string(), "u32".to_string());
+    let mut node = NodeDoc::new("foreign.bad_owner");
+    node.label = Some("bad".to_string());
+    node.consts
+        .insert("in".to_string(), daedalus_graph::Lit::Int(3));
+    let graph = GraphBody {
+        nodes: vec![bridge, node],
+        edges: vec![edge(1, "out", 0, "out")],
+        groups: Vec::new(),
+    };
+    let backend = PluginBackend::new(Arc::clone(&plugin), 0);
+    let planned = plan(&graph, &registry, &[&backend], &Config::default()).expect("it plans");
+    let mut host = LoadedHost::load(planned, LoadOptions::default()).expect("the plan loads");
+    host.patch_const("bad", "in", daedalus_graph::Lit::Int(4))
+        .expect_err("no step of the fixture takes a later value")
+}
+
+#[test]
+fn a_plugin_built_before_constants_could_be_patched_across_is_refused_in_words() {
+    let before = patched(foreign_baseline_library());
+    assert_eq!(
+        before.to_string(),
+        "const `bad.in` was refused: `dylib-foreign-fixture` was built before constants could be \
+         patched across; build it again"
+    );
+    // Built now, its node says no step reads the constant: a plain node registers no reader.
+    let now = patched(copy_foreign_fixture("patches"));
+    assert!(
+        matches!(now, daedalus_host::PatchError::NotRead { .. }),
+        "{now}"
+    );
+}

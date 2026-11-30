@@ -35,13 +35,19 @@
 //! | metric | 1 name, 2 unit word | UTF-8 |
 //! | config | 1 name, 2 type key | UTF-8 |
 //! | config | 3 field | a port record, one per field in order |
+//! | config | 4 fault | a fault record, one per fault its own check found |
+//! | fault | 1 field, 2 what | UTF-8; no field is the config as a whole |
+//!
+//! A config's faults are what its `self_check` reported where the plugin was built, run as the
+//! entry is written. A plugin built before they crossed writes no fault record: that reads as no
+//! fault, and means no check ran, not that one passed.
 
-use daedalus_graph::{Lit, LitField};
+use daedalus_graph::Lit;
 use daedalus_registry::{
-    Fire, MetricUnit, NodeDecl, OwnedConfig, OwnedDecl, OwnedFanIn, OwnedMetric, OwnedPort,
-    OwnedRule, PortDecl, PortRule, TypeRef,
+    Fire, MetricUnit, OwnedConfig, OwnedDecl, OwnedFanIn, OwnedMetric, OwnedPort, OwnedRule,
+    TypeRef,
 };
-use daedalus_types::{Literal, TypeKey};
+use daedalus_types::TypeKey;
 use daedalus_value::Access;
 
 /// The first bytes of a declaration.
@@ -111,206 +117,20 @@ pub mod config {
     pub const NAME: u16 = 1;
     pub const KEY: u16 = 2;
     pub const FIELD: u16 = 3;
+    /// A fault the config's own check found where the plugin was built: a fault record, one per
+    /// fault. The one tag that repeats by meaning; none means the plugin ran no check.
+    pub const FAULT: u16 = 4;
 }
 
-// ---- writing -----------------------------------------------------------------------------------
-
-struct Writer {
-    buf: Vec<u8>,
+/// The tags of a fault record.
+pub mod fault {
+    pub const FIELD: u16 = 1;
+    pub const WHAT: u16 = 2;
 }
 
-impl Writer {
-    fn put(&mut self, tag: u16, value: &[u8]) -> Result<(), String> {
-        let len = u32::try_from(value.len()).map_err(|_| "a record is too long".to_string())?;
-        self.buf.extend_from_slice(&tag.to_le_bytes());
-        self.buf.extend_from_slice(&len.to_le_bytes());
-        self.buf.extend_from_slice(value);
-        Ok(())
-    }
+mod write;
 
-    fn text(&mut self, tag: u16, text: &str) -> Result<(), String> {
-        if text.is_empty() {
-            return Ok(());
-        }
-        self.put(tag, text.as_bytes())
-    }
-
-    fn flag(&mut self, tag: u16, on: bool) -> Result<(), String> {
-        if on { self.put(tag, &[1]) } else { Ok(()) }
-    }
-
-    fn lit(&mut self, tag: u16, value: Option<&Literal>) -> Result<(), String> {
-        let Some(value) = value else {
-            return Ok(());
-        };
-        let bytes = daedalus_made::lit_bytes(&lit_of(value)).map_err(|error| error.to_string())?;
-        self.put(tag, &bytes)
-    }
-
-    fn nest(
-        &mut self,
-        tag: u16,
-        write: impl FnOnce(&mut Writer) -> Result<(), String>,
-    ) -> Result<(), String> {
-        let mut inner = Writer { buf: Vec::new() };
-        write(&mut inner)?;
-        self.put(tag, &inner.buf)
-    }
-}
-
-/// A declaration's constant in the form a stored plan keeps it.
-fn lit_of(value: &Literal) -> Lit {
-    match value {
-        Literal::Unit => Lit::Unit,
-        Literal::Bool(value) => Lit::Bool(*value),
-        Literal::Int(value) => Lit::Int(*value),
-        Literal::Float(value) => Lit::Float(*value),
-        Literal::Str(value) => Lit::Str((*value).to_string()),
-        Literal::Bytes(value) => Lit::Bytes(value.to_vec()),
-        Literal::List(items) => Lit::List(items.iter().map(lit_of).collect()),
-        Literal::Struct(fields) => Lit::Struct(
-            fields
-                .iter()
-                .map(|(name, value)| LitField {
-                    name: (*name).to_string(),
-                    value: lit_of(value),
-                })
-                .collect(),
-        ),
-        Literal::Enum(name, payload) => Lit::Enum {
-            name: (*name).to_string(),
-            payload: payload.map(|value| Box::new(lit_of(value))),
-        },
-    }
-}
-
-fn key_of<'a>(ty: &'a TypeRef, what: &str) -> Result<&'a str, String> {
-    match ty {
-        TypeRef::Key(key) => Ok(key.as_str()),
-        _ => Err(format!(
-            "{what} has a type with no key of its own, and a plugin's entry names a type by its key"
-        )),
-    }
-}
-
-/// A port's record. A node's port is named, and its type and whether it may stay unwired are
-/// in its `PortC`; a config's field carries those too.
-fn write_port(w: &mut Writer, port: &PortDecl, field: bool, what: &str) -> Result<(), String> {
-    w.text(port::NAME, port.name)?;
-    if field {
-        w.text(port::KEY, key_of(&port.ty, what)?)?;
-        w.flag(port::OPTIONAL, port.optional)?;
-    }
-    w.text(port::LABEL, port.label)?;
-    w.text(port::UNIT, port.unit)?;
-    w.text(port::GROUP, port.group)?;
-    w.flag(port::ADVANCED, port.advanced)?;
-    w.text(port::DESCRIPTION, port.description)?;
-    w.lit(port::DEFAULT, port.default.as_ref())?;
-    if !port.rule.is_none() {
-        w.nest(port::RULE, |w| write_rule(w, &port.rule))?;
-    }
-    w.text(port::SOURCE, port.source)?;
-    if port.access != Access::Read {
-        w.put(port::ACCESS, &[access_byte(port.access)])?;
-    }
-    w.flag(port::CONDITIONAL, port.conditional)
-}
-
-fn write_rule(w: &mut Writer, rule: &PortRule) -> Result<(), String> {
-    w.lit(self::rule::MIN, rule.min.as_ref())?;
-    w.lit(self::rule::MAX, rule.max.as_ref())?;
-    w.lit(self::rule::STEP, rule.step.as_ref())?;
-    w.flag(self::rule::ODD, rule.odd)?;
-    w.text(self::rule::POLICY, rule.policy)
-}
-
-fn access_byte(access: Access) -> u8 {
-    match access {
-        Access::Read => 0,
-        Access::Move => 1,
-        Access::Modify => 2,
-        Access::View => 3,
-    }
-}
-
-/// Writes a node's whole declaration, everything a host reads but its id, source, body and the
-/// names, type keys and optionality of its ports, which its `NodeC` carries. Refused in words
-/// when a part has a type with no key of its own, which an entry cannot name.
-pub fn write_decl(decl: &NodeDecl) -> Result<Vec<u8>, String> {
-    let mut w = header();
-    w.text(node::SUMMARY, decl.summary)?;
-    w.text(node::DESCRIPTION, decl.description)?;
-    if decl.fire != Fire::default() {
-        w.put(
-            node::FIRE,
-            &[match decl.fire {
-                Fire::Any => 0,
-                Fire::All => 1,
-            }],
-        )?;
-    }
-    w.flag(node::REUSABLE, decl.reusable)?;
-    w.flag(node::SHAREABLE, decl.shareable)?;
-    for (tag, side, ports) in [
-        (node::INPUT, "input", decl.inputs),
-        (node::OUTPUT, "output", decl.outputs),
-    ] {
-        for one in ports {
-            let what = format!("its {side} `{}`", one.name);
-            w.nest(tag, |w| write_port(w, one, false, &what))?;
-        }
-    }
-    for one in decl.fanin {
-        w.nest(node::FANIN, |w| {
-            w.text(fanin::PREFIX, one.prefix)?;
-            if one.start != 0 {
-                w.put(fanin::START, &one.start.to_le_bytes())?;
-            }
-            let what = format!("its fan-in `{}`", one.prefix);
-            w.text(fanin::KEY, key_of(&one.ty, &what)?)
-        })?;
-    }
-    for one in decl.metrics {
-        w.nest(node::METRIC, |w| {
-            w.text(metric::NAME, one.name)?;
-            w.text(metric::UNIT, one.unit.word())
-        })?;
-    }
-    for one in decl.config {
-        w.nest(node::CONFIG, |w| {
-            w.text(config::NAME, one.name)?;
-            w.text(
-                config::KEY,
-                key_of(&one.ty, &format!("its config `{}`", one.name))?,
-            )?;
-            for field in one.fields {
-                let what = format!("field `{}` of its config `{}`", field.name, one.name);
-                w.nest(config::FIELD, |w| write_port(w, field, true, &what))?;
-            }
-            Ok(())
-        })?;
-    }
-    if w.buf.len() > MAX_LEN {
-        return Err(format!(
-            "its declaration is {} bytes, more than the {MAX_LEN} a host reads",
-            w.buf.len()
-        ));
-    }
-    Ok(w.buf)
-}
-
-/// The declaration of a node that says nothing beyond its ports: the magic and format alone.
-pub fn ports_only_decl() -> Vec<u8> {
-    header().buf
-}
-
-fn header() -> Writer {
-    let mut buf = Vec::with_capacity(64);
-    buf.extend_from_slice(&MAGIC);
-    buf.extend_from_slice(&FORMAT.to_le_bytes());
-    Writer { buf }
-}
+pub use write::{ports_only_decl, write_decl};
 
 // ---- reading -----------------------------------------------------------------------------------
 
@@ -651,6 +471,7 @@ fn read_metric(value: &[u8], depth: u32, what: &str) -> Result<OwnedMetric, Decl
 fn read_config(value: &[u8], depth: u32, what: &str) -> Result<OwnedConfig, DeclError> {
     let mut records = Records::new(value, depth, what)?;
     let (mut name, mut ty, mut fields) = (String::new(), None, Vec::new());
+    let mut faults = Vec::new();
     while let Some((tag, value)) = records.next()? {
         match tag {
             config::NAME => {
@@ -660,6 +481,10 @@ fn read_config(value: &[u8], depth: u32, what: &str) -> Result<OwnedConfig, Decl
             config::KEY => {
                 records.once(tag, "type key")?;
                 ty = Some(key(value, what)?);
+            }
+            config::FAULT => {
+                let fault = format!("fault {} of {what}", faults.len());
+                faults.push(read_fault(value, records.depth + 1, &fault)?);
             }
             config::FIELD => {
                 let field = format!("field {} of {what}", fields.len());
@@ -679,11 +504,32 @@ fn read_config(value: &[u8], depth: u32, what: &str) -> Result<OwnedConfig, Decl
     let Some(ty) = ty else {
         return refuse(format!("{what} has no type key"));
     };
-    Ok(OwnedConfig {
-        name,
-        ty: TypeRef::Key(ty),
-        fields,
-    })
+    let mut config = OwnedConfig::new(name, TypeRef::Key(ty), fields);
+    config.faults = faults;
+    Ok(config)
+}
+
+/// One fault of a config's own check: the field (empty for the config as a whole), and what.
+fn read_fault(value: &[u8], depth: u32, what: &str) -> Result<(String, String), DeclError> {
+    let mut records = Records::new(value, depth, what)?;
+    let (mut field, mut said) = (String::new(), None);
+    while let Some((tag, value)) = records.next()? {
+        match tag {
+            fault::FIELD => {
+                records.once(tag, "field")?;
+                field = text(value, what, "field")?;
+            }
+            fault::WHAT => {
+                records.once(tag, "words")?;
+                said = Some(text(value, what, "words")?);
+            }
+            _ => {}
+        }
+    }
+    let Some(said) = said else {
+        return refuse(format!("{what} says nothing of what is wrong"));
+    };
+    Ok((field, said))
 }
 
 /// Reads a node's declaration into `decl`, whose id, ports and body its `NodeC` gave. Every

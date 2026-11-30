@@ -127,9 +127,15 @@ fn make(data: &'static (dyn Any + Send + Sync), ask: &Ask<'_>) -> Result<Step, S
         inner_inputs: ask.inner_inputs,
         inner_outputs: ask.inner_outputs,
     };
-    let (step, decodes) = daedalus_cpu::plugin::boundary_step(record, ask.position, &place)?;
+    let readers = daedalus_cpu::steps::live::Readers::default();
+    let (step, decodes) =
+        daedalus_cpu::plugin::boundary_step(record, ask.position, &place, &readers)?;
     for decode in decodes {
         ask.decodes(decode.input.port.0, &decode.ty, &decode.reason);
+    }
+    // The step reads its constants and config as a linked one does, so a host's patch reaches it.
+    if let Some(patch) = readers.into_patch() {
+        ask.patch(patch);
     }
     Ok(step)
 }

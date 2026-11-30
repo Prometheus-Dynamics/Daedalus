@@ -10,6 +10,7 @@
 
 use core::ptr;
 
+use crate::patch::PatchC;
 use crate::{Status, Step};
 
 /// Text a plugin hands the host: an address and a length. The bytes must stay valid, unchanged,
@@ -163,6 +164,11 @@ pub struct RegionView {
     pub decode_words_cap: usize,
     #[cfg(not(daedalus_abi_baseline))]
     pub decode_len: *mut usize,
+    /// Room for how later values reach the constants of the compiled steps: the backend writes
+    /// a [`PatchC`] here when a step reads a constant that may change while the graph runs, and
+    /// leaves it as it was otherwise. Null from a host without the room, and for `can_take`.
+    #[cfg(not(daedalus_abi_baseline))]
+    pub patch: *mut PatchC,
 }
 
 /// One input a compiled step decodes from the form its value arrives in to the type its node
@@ -221,7 +227,36 @@ impl RegionView {
             decode_words_cap: 0,
             #[cfg(not(daedalus_abi_baseline))]
             decode_len: core::ptr::null_mut(),
+            #[cfg(not(daedalus_abi_baseline))]
+            patch: core::ptr::null_mut(),
         }
+    }
+
+    /// The view with room for how later values reach its steps' constants.
+    #[allow(unused_mut, unused_variables)]
+    pub fn with_patch(mut self, room: &mut PatchC) -> RegionView {
+        #[cfg(not(daedalus_abi_baseline))]
+        {
+            self.patch = core::ptr::from_mut(room);
+        }
+        self
+    }
+
+    /// Hands the host how later values reach the compiled steps' constants. `false` when the
+    /// view has no room for it, a host's from before it had: `patch` is not written, and the
+    /// caller releases what it holds itself.
+    ///
+    /// # Safety
+    /// The view's `patch` must be null or writable for one [`PatchC`].
+    #[allow(unused_variables)]
+    pub unsafe fn hand_patch(&self, patch: PatchC) -> bool {
+        #[cfg(not(daedalus_abi_baseline))]
+        if !self.patch.is_null() {
+            // SAFETY: the caller promises `patch` writable when it is not null.
+            unsafe { self.patch.write(patch) };
+            return true;
+        }
+        false
     }
 
     /// The view with room for the decodes its steps make: `room` for the entries, `words` for

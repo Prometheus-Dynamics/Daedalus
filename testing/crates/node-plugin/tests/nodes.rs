@@ -227,23 +227,6 @@ fn a_constant_reaches_a_plugins_node_as_it_reaches_it_linked() {
     }
 }
 
-#[test]
-fn a_patched_constant_is_not_offered_to_a_plugins_node_yet_and_is_refused_by_name() {
-    let _inside = inside();
-    let mut graph = chain(&[("np.scale", "x", "y")]);
-    graph.nodes[1].consts.insert("by".to_string(), Lit::Int(3));
-    let mut host = host(loaded(&plugin_of(), &graph));
-    assert_eq!(through(&mut host, 2), Some(6));
-    let error = host
-        .patch_const("np.scale", "by", Lit::Int(5))
-        .expect_err("no step of the plugin takes a later value yet");
-    assert!(
-        matches!(error, daedalus_host::PatchError::NotRead { .. }),
-        "{error}"
-    );
-    assert_eq!(through(&mut host, 2), Some(6));
-}
-
 /// Taken by every test that opens the plugin. Each opens the same library, which the process maps
 /// once, so its count of values held is one count for every test, and every graph of two of its
 /// nodes hands a value from one to the other inside it: a test that counts them must be the only
