@@ -73,6 +73,10 @@ name = "literal_leak"
 path = "tests/literal_leak.rs"
 
 [[test]]
+name = "patch_rule"
+path = "tests/patch_rule.rs"
+
+[[test]]
 name = "chip_alloc"
 path = "tests/chip_alloc.rs"
 

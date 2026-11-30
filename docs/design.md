@@ -546,8 +546,9 @@ build on them.
   `Registry::conversions()` gives B4 the table. Memory handlers are in `Registry::transfers()` and
   `Registry::transfer(key, from, to)`.
 - Config types have `FIELDS`, `CHECKERS` and `from_literals`. A field's limits and step are its
-  `PortDecl::rule`, the same as an input port's. Nothing checks a value against a rule or runs a
-  checker yet: both are recorded. A checker is `fn(&Self) -> Result<(), &'static str>`.
+  `PortDecl::rule`, the same as an input port's. A value that breaks a rule is refused at the
+  plan and at a patch, and a checker runs there too, in the same words. A checker is
+  `fn(&Self) -> Result<(), &'static str>`. A step is a hint: `step` never refuses a value.
 - A default key is `rust:<module path>::<name>`, with the name lowercased. Using a type with a
   default key from another crate is a compile error: such a type needs `#[type_key(..)]`.
 - Generated code names `::daedalus_registry`, so an author's crate depends on it. C14 makes that

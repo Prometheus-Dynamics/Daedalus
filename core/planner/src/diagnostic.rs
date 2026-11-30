@@ -39,6 +39,8 @@ pub enum Code {
     TypeInvalid,
     TypeMismatch,
     ConstMismatch,
+    /// A constant breaks its port's rule: a limit or odd.
+    ConstRuleBroken,
     ConverterMissing,
     AccessViolation,
     RewriteFailed,
@@ -219,6 +221,9 @@ impl From<&ConstError> for Diagnostic {
             ConstError::NoPortOrField { node, name, .. }
             | ConstError::PortsOnly { node, name, .. } => {
                 Diagnostic::error(Code::PortMissing, error).at(node, name)
+            }
+            ConstError::RuleBroken { node, port, .. } => {
+                Diagnostic::error(Code::ConstRuleBroken, error).at(node, port)
             }
         }
     }

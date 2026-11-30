@@ -108,7 +108,7 @@ macro_rules! __daedalus_body {
                 ::core::any::type_name::<$oty>(),
             )),*])?;
             let mut __consts = $crate::__cpu::consts_for(__setup, $fixed);
-            $($crate::__const!($role $at $port: $ty; __setup, __consts);)*
+            $($crate::__const!($role $at $port: $ty; __setup, __consts, $decl);)*
             let __config = $crate::__config!(__setup, __consts; $($config)?);
             let mut __run = __Run {
                 node: __setup.node.0,
@@ -523,9 +523,10 @@ macro_rules! __const {
     (config_val $($rest:tt)*) => {};
     (ctx $($rest:tt)*) => {};
     (fanin $($rest:tt)*) => {};
-    ($role:ident $at:literal $port:literal: $ty:ty; $setup:ident, $consts:ident) => {{
+    ($role:ident $at:literal $port:literal: $ty:ty; $setup:ident, $consts:ident, $decl:ident) => {{
         const __KIND: $crate::__cpu::Kind<$ty> = $crate::__kind!($ty);
-        $crate::__cpu::store_const($setup, $port, $at, __KIND, &mut $consts)?;
+        let __rule = $crate::__cpu::PortRules::rule_of(&$decl, $port);
+        $crate::__cpu::store_const($setup, $port, $at, __KIND, __rule, &mut $consts)?;
     }};
 }
 
@@ -535,12 +536,17 @@ macro_rules! __config {
     ($setup:ident, $consts:ident;) => {
         ()
     };
-    ($setup:ident, $consts:ident; $config:ty) => {
-        $crate::__cpu::read_config($setup, &mut $consts, |__fields| {
-            <$config>::from_literals(|name| $crate::__cpu::field(__fields, name))
-                .map_err(|_| $crate::__cpu::StepString::from("the config doesn't fit its type"))
+    ($setup:ident, $consts:ident; $config:ty) => {{
+        let __id = $crate::__cpu::StepString::from($setup.id);
+        $crate::__cpu::read_config($setup, &mut $consts, move |__fields| {
+            let __config = <$config>::from_literals(|name| $crate::__cpu::field(__fields, name))
+                .map_err(|_| $crate::__cpu::StepString::from("the config doesn't fit its type"))?;
+            __config
+                .check_config()
+                .map_err(|fault| $crate::__cpu::config_refusal(&__id, fault))?;
+            ::core::result::Result::Ok(__config)
         })?
-    };
+    }};
 }
 
 /// Binds one parameter.

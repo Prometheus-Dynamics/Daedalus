@@ -6,7 +6,7 @@
 //! chosen by what a field's type can do, with no bound on it: a field that isn't a number has no
 //! limit to check, and one that can't be compared or printed is passed over.
 
-use core::fmt::{Arguments, Debug};
+use core::fmt::{self, Arguments, Debug};
 
 use daedalus_types::Literal;
 
@@ -137,23 +137,99 @@ fn limit(limit: &Option<Literal>) -> Option<f64> {
     }
 }
 
+/// The limit a number breaks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Limit {
+    Min(f64),
+    Max(f64),
+    Odd,
+}
+
+/// A number that breaks a rule's limit: the number, and the limit it broke. Its `Display` is the
+/// words every refusal of a value uses: `0 breaks min 1`, `12 breaks max 9`, `4 breaks odd`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Breach {
+    pub value: f64,
+    pub limit: Limit,
+}
+
+impl fmt::Display for Breach {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let value = self.value;
+        match self.limit {
+            Limit::Min(min) => write!(f, "{value} breaks min {min}"),
+            Limit::Max(max) => write!(f, "{value} breaks max {max}"),
+            Limit::Odd => write!(f, "{value} breaks odd"),
+        }
+    }
+}
+
+/// The first fault a config's value has when it is checked for a refusal: a field outside its
+/// rule (named by its port name, so `config.<field>` in a refusal), or the refusal of one of the
+/// config's own checks, in that check's words.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ConfigFault {
+    Field { field: &'static str, breach: Breach },
+    Check(&'static str),
+}
+
+impl fmt::Display for ConfigFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ConfigFault::Field { field, breach } => write!(f, "{field}: {breach}"),
+            ConfigFault::Check(why) => write!(f, "{why}"),
+        }
+    }
+}
+
+/// The first limit `(value, even)` breaks, in the order a rule states them: min, max, odd. The
+/// step is a hint and breaks nothing. This is the one rule: a constant is refused with it at a
+/// plan and at a patch, and a config's field with it at a plan and at a patch.
+pub fn breach(rule: &PortRule, (value, even): (f64, bool)) -> Option<Breach> {
+    let which = if let Some(min) = limit(&rule.min).filter(|min| value < *min) {
+        Limit::Min(min)
+    } else if let Some(max) = limit(&rule.max).filter(|max| value > *max) {
+        Limit::Max(max)
+    } else if rule.odd && even {
+        Limit::Odd
+    } else {
+        return None;
+    };
+    Some(Breach {
+        value,
+        limit: which,
+    })
+}
+
 /// Reports a number that breaks `rule`: below its minimum, above its maximum, or even where it
 /// must be odd. The step is a hint and breaks nothing.
-pub fn rule(field: &'static str, rule: &PortRule, (value, even): (f64, bool), report: Report<'_>) {
-    if let Some(min) = limit(&rule.min).filter(|min| value < *min) {
-        report(
+pub fn rule(field: &'static str, rule: &PortRule, number: (f64, bool), report: Report<'_>) {
+    let Some(breach) = breach(rule, number) else {
+        return;
+    };
+    let value = breach.value;
+    match breach.limit {
+        Limit::Min(min) => report(
             field,
             format_args!("`Default` gives {value}, which is below its minimum {min}"),
-        );
-    } else if let Some(max) = limit(&rule.max).filter(|max| value > *max) {
-        report(
+        ),
+        Limit::Max(max) => report(
             field,
             format_args!("`Default` gives {value}, which is above its maximum {max}"),
-        );
-    } else if rule.odd && even {
-        report(
+        ),
+        Limit::Odd => report(
             field,
             format_args!("`Default` gives {value}, which is not odd"),
-        );
+        ),
     }
+}
+
+/// A whole number as [`breach`] takes it: its value, and whether it is even.
+pub fn int_number(value: i64) -> (f64, bool) {
+    (value as f64, value % 2 == 0)
+}
+
+/// A float as [`breach`] takes it: its value, and never even.
+pub fn float_number(value: f64) -> (f64, bool) {
+    (value, false)
 }

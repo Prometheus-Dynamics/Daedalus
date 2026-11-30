@@ -157,6 +157,25 @@ A constant is decoded without keeping its text, bytes, lists, structs or enum na
 - `daedalus_cpu::literal_bytes_kept()` always reads 0. It is kept only for HeliOS's diagnostics,
   and is removed once they stop reading it (see TODO.md).
 
+## A constant is checked against its port's rule (a consumer break)
+
+A port's `min`, `max` and `odd` are now enforced. A constant that breaks one is refused at the
+plan, and a patch of one is refused the same way, with the old value kept. For example:
+
+```text
+const `t.ruled#0.gain` was refused: node `t.ruled` port `gain`: 0 breaks min 1
+```
+
+The const is named as a patch names it: the node's label, or its id with a count for an unlabelled
+node. A config field's rule is refused the same way, as `config.<field>`. The step stays a hint:
+`step` refuses nothing, and a value between two steps is accepted.
+
+- A plan whose constant is out of rule now fails. Move the constant into the rule, or widen the
+  rule if the value is right.
+- `daedalus_cpu::store_const` takes a `rule: PortRule` argument, which the `#[node]` body macro
+  passes. A hand-written call adds `PortRule::NONE` to keep the old behaviour.
+- `node-plugin`'s `np.scale` input `by` gained `min = 1`, as a fixture for the rule check.
+
 ## Owned declarations are built by constructor (a consumer break)
 
 `OwnedDecl`, `OwnedPort` and `OwnedConfig` are `#[non_exhaustive]`, so they grow without breaking a
