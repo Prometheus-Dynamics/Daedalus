@@ -43,12 +43,27 @@ pub struct Setup<'a> {
     pub plugin: bool,
 }
 
-impl Setup<'_> {
-    fn value(&self, port: &str) -> Option<&Lit> {
+impl<'a> Setup<'a> {
+    fn value(&self, port: &str) -> Option<&'a Lit> {
         self.consts
             .iter()
             .find(|one| one.node == self.node && one.port == port)
             .map(|one| one.value)
+    }
+
+    /// The field `name` of the node's config as the plan gives it, borrowed from the plan: the
+    /// planner folds a field set by a const of its own into the config struct, so this is the
+    /// one place a field is. `None` when the node has no config or the config no such field.
+    /// Nothing is copied or kept; decode the value with the node's own reader, or use
+    /// [`read_config`] to decode the whole config and take later values too.
+    pub fn config_field(&self, name: &str) -> Option<&'a Lit> {
+        let Lit::Struct(fields) = self.value("config")? else {
+            return None;
+        };
+        fields
+            .iter()
+            .find(|field| field.name == name)
+            .map(|field| &field.value)
     }
 }
 
