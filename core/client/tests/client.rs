@@ -116,6 +116,12 @@ fn reply_for(request: &Request, sub: u64) -> Result<Reply, ServiceError> {
         })),
         Op::Trace { .. } => Reply::Trace(Vec::new()),
         Op::Unwatch { .. } | Op::Cancel { .. } | Op::Cache { .. } => Reply::Ack,
+        other => {
+            return Err(ServiceError::new(
+                ErrorCode::Unsupported,
+                format!("the fake host has no answer for {other:?}"),
+            ));
+        }
     })
 }
 

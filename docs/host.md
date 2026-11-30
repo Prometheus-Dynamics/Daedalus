@@ -272,6 +272,9 @@ feeding an input of another.
   [plugins.md](plugins.md). `load_plugin` and `take_out_plugin` load and take out one while it
   runs ([plugins.md](plugins.md#taking-a-plugin-out)); a host with no plugin loader leaves both
   out of the ops its hello lists.
+- Who may load or take out a plugin is who can reach the service: the socket's file permissions,
+  or the loopback port. There is no per-session role or check beyond that. Any client that can
+  connect can load a plugin, which runs its code in the daemon, and take one out.
 - [`service/daedalusd/packaging`](../service/daedalusd/packaging) has the unit files and a
   sample config.
 - A warm feed, step or take allocates nothing on the socket path: its names are read in place

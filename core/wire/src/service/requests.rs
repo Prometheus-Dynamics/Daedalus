@@ -197,8 +197,9 @@ pub enum CacheAction {
     Clear,
 }
 
-/// One request.
+/// One request. A later build may add variants, so a match needs a wildcard arm.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Op {
     LoadPlugin {
         path: String,
