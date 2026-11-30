@@ -69,30 +69,24 @@ pub fn type_expr(ty: &WireType) -> Result<TypeExpr, String> {
 /// process backend's, so the node is served by a worker.
 pub fn owned_decl(source: &str, decl: &Declaration) -> Result<OwnedDecl, String> {
     let port = |port: &daedalus_wire::PortSpec| {
-        Ok(OwnedPort {
-            name: port.name.clone(),
-            ty: TypeRef::Expr(
-                type_expr(&port.ty).map_err(|why| format!("port {}: {why}", port.name))?,
-            ),
-            optional: false,
-        })
+        Ok(OwnedPort::new(
+            port.name.clone(),
+            TypeRef::Expr(type_expr(&port.ty).map_err(|why| format!("port {}: {why}", port.name))?),
+        ))
     };
-    Ok(OwnedDecl {
-        id: decl.id.clone(),
-        source: source.to_owned(),
-        inputs: decl
-            .inputs
+    Ok(OwnedDecl::new(
+        decl.id.clone(),
+        source.to_owned(),
+        decl.inputs
             .iter()
             .map(port)
             .collect::<Result<_, String>>()?,
-        outputs: decl
-            .outputs
+        decl.outputs
             .iter()
             .map(port)
             .collect::<Result<_, String>>()?,
-        body: OwnedBody::text(BACKEND_ID, decl.id.clone()),
-        conversion: None,
-    })
+        OwnedBody::text(BACKEND_ID, decl.id.clone()),
+    ))
 }
 
 /// Registers every node of `hello` that `registry` doesn't have, and returns their ids. A node

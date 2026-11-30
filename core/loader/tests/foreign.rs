@@ -490,3 +490,30 @@ fn own_test(name: &str) -> String {
         None => name.to_owned(),
     }
 }
+
+#[test]
+fn a_plugin_built_before_declarations_crossed_is_its_ports_and_refuses_a_config_in_words() {
+    let words =
+        "`dylib-foreign-fixture` was built before node declarations crossed; build it again";
+    let (now, _) = open(copy_foreign_fixture("declares"));
+    assert!(now.nodes().iter().all(|node| node.ports_only.is_none()));
+    let (before, registry) = open(foreign_baseline_library());
+    for node in before.nodes() {
+        assert_eq!(node.ports_only.as_deref(), Some(words), "{}", node.id);
+        assert!(node.config.is_empty() && node.summary.is_empty());
+    }
+    let make = registry.entry("foreign.make").expect("the node joined");
+    assert_eq!(make.ports_only(), Some(words));
+    assert_eq!(make.decl.inputs.len(), 1, "its ports arrive as they did");
+    let mut config = graph("foreign.make", "u32");
+    config.nodes[1].consts.insert(
+        "config".to_string(),
+        daedalus_graph::Lit::Struct(Vec::new()),
+    );
+    let backend = PluginBackend::new(Arc::clone(&before), 0).with_foreign(TypeKey::new(HANDLE));
+    let error = plan(&config, &registry, &[&backend], &Config::default())
+        .expect_err("a config on a node of its ports alone is refused");
+    let said = format!("{error:?}");
+    assert!(said.contains(words), "{said}");
+    assert!(said.contains("PortsOnly"), "{said}");
+}

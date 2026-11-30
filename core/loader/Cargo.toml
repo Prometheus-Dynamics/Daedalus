@@ -11,10 +11,12 @@ repository.workspace = true
 [dependencies]
 daedalus-abi = { path = "../abi" }
 daedalus-backend = { path = "../backend" }
+daedalus-graph = { path = "../graph" }
 daedalus-integrity = { path = "../integrity" }
 daedalus-made = { path = "../made" }
 daedalus-registry = { path = "../registry" }
 daedalus-types = { path = "../types" }
+daedalus-value = { path = "../value" }
 libloading = { workspace = true }
 
 # The move of bytes from `cpu.host` reads the runner's cells. A build that stands for a plugin
@@ -24,8 +26,6 @@ daedalus-runner = { path = "../runner" }
 
 [dev-dependencies]
 daedalus-abi = { path = "../abi", features = ["count-alloc", "test-run"] }
-daedalus-graph = { path = "../graph" }
-daedalus-value = { path = "../value" }
 daedalus-host = { path = "../host", features = ["std"] }
 daedalus-planner = { path = "../planner" }
 

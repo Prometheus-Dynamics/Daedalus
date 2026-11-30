@@ -81,15 +81,25 @@ What such a node gets, and what it does not yet:
   of, a list or a tuple, has no name an entry can carry.
 - A constant the graph gives an input reaches the node: the host hands the plugin each
   constant of the region's nodes with the view it compiles, in the form a stored plan keeps it,
-  and the node's step decodes it as a linked step does. A config does not reach it yet: the
-  entry does not carry a config's fields, so the planner refuses a config for such a node.
-  A constant changed while the graph runs (`patch_const`) is not offered to the plugin yet, and
+  and the node's step decodes it as a linked step does. A config reaches it as it reaches a
+  linked node: the planner folds the graph's config and each field set by its own name into
+  the node's `config` constant, with the declared defaults for the rest. A constant changed while the graph runs (`patch_const`) is not offered to the plugin yet, and
   is refused as one no step reads.
 - A plugin that cannot build a node's step says why, and the words reach the host's refusal:
   `backend node-plugin refused: np.sum takes a fan-in, which a plugin's node cannot yet`.
-- The entry carries a node's id and its ports' names, type keys and whether each may stay
-  unwired. Labels, defaults, config fields and metrics are not declared, so a host lists no
-  metrics for such a node and the node's reports go nowhere.
+- The entry carries each node's whole declaration: its id, summary and description, when it
+  fires, whether it is reusable and shareable, its ports' names, type keys, labels, units,
+  groups, descriptions, defaults, rules (min, max, step, odd, policy), sources, access, and
+  whether each may stay unwired or give nothing, its config and the config's fields, its
+  fan-in and its metrics. The host registers it as it registers the same node linked, field
+  for field, so a host lists the node's metrics and gives the body its cells. It crosses as
+  tagged bytes beside the node's ports (`daedalus_loader::decl`): a tag the host does not know
+  is skipped, a tag absent is that field's empty value, and the host refuses malformed bytes
+  in words naming the node and the field. Where it is declared and who provides it are the
+  plugin's: its name, with no version. A config's own check (`#[validate]`) is code and does
+  not cross. A plugin built before declarations crossed gives its nodes' ports alone, and a
+  graph that gives such a node a config is refused: `` `<plugin>` was built before node
+  declarations crossed; build it again ``.
 - No fan-in. No merging with other nodes, of the host or of the plugin: each node is a step.
   No blob or source form.
 - Cost, in instructions a tick (`testing/crates/node-plugin/examples/measure.rs`): one node

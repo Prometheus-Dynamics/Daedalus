@@ -224,26 +224,22 @@ pub fn closure_node<Args: 'static, F: NodeFn<Args>>(
             gives: given.is_some(),
         });
     }
-    let port = |name: &str, ty: TypeExpr| OwnedPort {
-        name: name.to_string(),
-        ty: TypeRef::Expr(ty),
-        optional: false,
-    };
+    let port = |name: &str, ty: TypeExpr| OwnedPort::new(name.to_string(), TypeRef::Expr(ty));
     let body = Arc::new(body);
-    Ok(OwnedDecl {
-        id: id.to_string(),
-        source: source.to_string(),
-        inputs: inputs
+    Ok(OwnedDecl::new(
+        id.to_string(),
+        source.to_string(),
+        inputs
             .iter()
             .zip(types)
             .map(|(name, ty)| port(name, ty))
             .collect(),
-        outputs: output
+        output
             .zip(given)
             .map(|(name, ty)| port(name, ty))
             .into_iter()
             .collect(),
-        body: OwnedBody::code(
+        OwnedBody::code(
             crate::BACKEND_ID,
             id,
             Arc::new(CpuStepBody::new(move |_| {
@@ -254,6 +250,5 @@ pub fn closure_node<Args: 'static, F: NodeFn<Args>>(
                 }))
             })),
         ),
-        conversion: None,
-    })
+    ))
 }

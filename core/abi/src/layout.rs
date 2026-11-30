@@ -109,6 +109,9 @@ pub const SHAPES: &[ShapeInfo] = shapes! {
     14 frozen ForeignHandle { data, vtable, interface, owner }
     15 frozen Text { ptr, len }
     16 frozen PortC { name, key, optional }
+    #[cfg(not(daedalus_abi_baseline))]
+    17 growable NodeC { id, source, backend, text, inputs, input_count, outputs, output_count | decl, decl_len }
+    #[cfg(daedalus_abi_baseline)]
     17 growable NodeC { id, source, backend, text, inputs, input_count, outputs, output_count }
     18 frozen BoundaryPort { node, port, reserved, type_index, slot }
     #[cfg(not(daedalus_abi_baseline))]

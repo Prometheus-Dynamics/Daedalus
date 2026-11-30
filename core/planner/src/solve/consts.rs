@@ -28,6 +28,14 @@ pub enum ConstError {
         /// The fields of the node's config, so a misspelt one is plain.
         fields: Vec<String>,
     },
+    /// A const names no input port of a node whose declaration arrived as its ports alone, from
+    /// a plugin built before declarations crossed: there is no config to fit it to. `why` says
+    /// which plugin, and to build it again.
+    PortsOnly {
+        node: String,
+        name: String,
+        why: String,
+    },
     /// A config field set both in the packed config and by a const of its own.
     ConfigFieldTwice { node: String, field: String },
     /// The graph gives a const to an input that an edge also feeds.
@@ -64,6 +72,11 @@ impl fmt::Display for ConstError {
                     ),
                 }
             }
+            ConstError::PortsOnly { node, name, why } => write!(
+                f,
+                "node `{node}` has no input port `{name}`, and nothing else of its declaration \
+                 is known: {why}"
+            ),
             ConstError::ConfigFieldTwice { node, field } => write!(
                 f,
                 "node `{node}` sets config field `{field}` both in its config and by itself"
@@ -300,6 +313,14 @@ pub fn run(work: &mut Work<'_>) {
                         } else {
                             errors.push(mismatch(&node.doc.id, name, &field.ty, value));
                         }
+                        continue;
+                    }
+                    None if entry.ports_only().is_some() => {
+                        errors.push(SolveError::Consts(ConstError::PortsOnly {
+                            node: node.doc.id.clone(),
+                            name: name.clone(),
+                            why: entry.ports_only().unwrap_or_default().to_string(),
+                        }));
                         continue;
                     }
                     None => {
