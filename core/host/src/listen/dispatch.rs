@@ -99,6 +99,9 @@ impl ServiceHost {
             OpRef::Take { run, port } => return self.take(&self.run(*run)?, port),
             OpRef::Owned(op) => op,
         };
+        // Every op the wire knows is handled above the wildcard arm. A new op fails this until
+        // its arm is added and the count moved with it.
+        const _: () = assert!(daedalus_wire::service::OpKind::ALL.len() == 20);
         match op {
             Op::Ping => Ok(Reply::Pong {
                 version: daedalus_wire::service::SERVICE_VERSION,
@@ -141,6 +144,12 @@ impl ServiceHost {
                 action: CacheAction::Clear,
             } => self.clear_cache(),
             Op::Trace { limit } => Ok(Reply::Trace(lock(&self.trace).recent(*limit))),
+            // `Op` is non_exhaustive for consumers; this host handles every op its wire knows,
+            // which the count below holds it to.
+            other => Err(refuse(
+                ErrorCode::Unsupported,
+                std::format!("this host has no handler for op {:?}", other.kind()),
+            )),
         }
     }
 

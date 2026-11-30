@@ -448,8 +448,9 @@ impl TraceEntry {
     }
 }
 
-/// A successful answer.
+/// A successful answer. A later build may add variants, so a match needs a wildcard arm.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Reply {
     Pong {
         version: u32,
