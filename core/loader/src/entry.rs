@@ -563,6 +563,12 @@ impl OwnedStep for Pinned {
     }
 }
 
+/// The owner word of a value held by an `Arc` of the build that wrote the cell. The host would
+/// rebuild and drop a plugin's as its own, in its own layout and heap, so a plugin's output never
+/// holds one: it hands its values over, through its own release.
+#[cfg(not(daedalus_abi_baseline))]
+const TYPED: u32 = daedalus_runner::OWNER_TYPED;
+
 impl Pinned {
     /// Turns each output cell the step marked as a hand-over, or as a foreign handle, into a
     /// record. Every marked cell is settled, even when the step faulted, so no marked cell reaches
@@ -598,12 +604,19 @@ impl Pinned {
                 continue;
             }
             #[cfg(not(daedalus_abi_baseline))]
-            if cell.state == SlotState::Full as u32 && !daedalus_runner::known_owner(cell.owner) {
+            if cell.state == SlotState::Full as u32
+                && (!daedalus_runner::known_owner(cell.owner) || cell.owner == TYPED)
+            {
                 let word = cell.owner;
                 *cell = Slot::EMPTY;
-                let reason = format!(
-                    "the plugin wrote owner word {word} on output {k}, which this host does not know"
-                );
+                let reason = match word {
+                    TYPED => format!(
+                        "the plugin wrote owner word {word} on output {k}, a value only the plugin's build can hold"
+                    ),
+                    _ => format!(
+                        "the plugin wrote owner word {word} on output {k}, which this host does not know"
+                    ),
+                };
                 cx.fault(Some(self.node), &reason);
                 fine = false;
             }

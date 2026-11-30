@@ -206,7 +206,10 @@ pub(crate) fn step_of(
                 port: PortIndex(port),
             };
             if wiring.outputs.contains(&port) {
-                Keep::Wire
+                match wiring.plugin {
+                    true => Keep::Crossing,
+                    false => Keep::Wire,
+                }
             } else if wiring.carried.contains(&port) {
                 Keep::Carried
             } else {
@@ -234,7 +237,7 @@ pub(crate) fn step_of(
     let step = match make {
         Make::Function(cpu) => (cpu.make)(&setup),
         // A body made at run time writes no wire form, so it can't feed a worker.
-        Make::Closure(_) if keep.contains(&Keep::Wire) => Err(format!(
+        Make::Closure(_) if keep.iter().any(|keep| keep.wire()) => Err(format!(
             "{} is made at run time and writes no wire form, so its outputs can't go to a worker",
             body.id
         )),

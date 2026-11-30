@@ -253,9 +253,10 @@ fn port(node: u32) -> BoundaryPort {
     }
 }
 
-/// Runs `node` once on a number, and gives what it ended with, its reason and its output cell.
-fn run_alone(node: &'static str) -> (StepEnd, String, Slot) {
-    let (plugin, _) = open(copy_foreign_fixture(node));
+/// Runs `node` once on `number`, and gives what it ended with, its reason and its output cell.
+fn run_alone(node: &'static str, number: u32) -> (StepEnd, String, Slot) {
+    // A copy of its own for each run, so two tests never open one file while it is written.
+    let (plugin, _) = open(copy_foreign_fixture(&format!("{node}-{number}")));
     let backend = &plugin.backends()[0];
     let (nodes, inputs, outputs) = (vec![node], vec![port(0)], vec![port(0)]);
     let region = RegionIn {
@@ -271,7 +272,7 @@ fn run_alone(node: &'static str) -> (StepEnd, String, Slot) {
         .pop()
         .expect("a unit")
         .step;
-    let mut number = 3u32.to_le_bytes();
+    let mut number = number.to_le_bytes();
     let mut cells = [
         Slot {
             state: SlotState::Full as u32,
@@ -292,7 +293,7 @@ fn run_alone(node: &'static str) -> (StepEnd, String, Slot) {
 
 #[test]
 fn an_owner_word_the_host_does_not_know_is_a_fault_named() {
-    let (end, reason, out) = run_alone("foreign.bad_owner");
+    let (end, reason, out) = run_alone("foreign.bad_owner", 99);
     assert!(matches!(end, StepEnd::Fault), "{reason}");
     assert!(reason.contains("owner word 99"), "{reason}");
     assert_eq!(
@@ -303,8 +304,23 @@ fn an_owner_word_the_host_does_not_know_is_a_fault_named() {
 }
 
 #[test]
+fn a_rust_value_in_the_plugins_own_layout_is_a_fault_named() {
+    // Owner word 5 is a value held by an `Arc` of the writer's build: the host would rebuild it,
+    // and drop it, as its own.
+    let (end, reason, out) = run_alone("foreign.bad_owner", 5);
+    assert!(matches!(end, StepEnd::Fault), "{reason}");
+    assert!(reason.contains("owner word 5 on output 0"), "{reason}");
+    assert!(reason.contains("only the plugin's build"), "{reason}");
+    assert_eq!(
+        out.state,
+        SlotState::Empty as u32,
+        "nothing is read from it"
+    );
+}
+
+#[test]
 fn a_foreign_mark_with_nothing_written_is_a_fault() {
-    let (end, reason, out) = run_alone("foreign.unwritten");
+    let (end, reason, out) = run_alone("foreign.unwritten", 3);
     assert!(matches!(end, StepEnd::Fault), "{reason}");
     assert!(reason.contains("never wrote"), "{reason}");
     assert_eq!(out.state, SlotState::Empty as u32);

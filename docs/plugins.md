@@ -139,10 +139,43 @@ to that table, with the shape's name on the line.
 
 - Only `repr(C)` data. A plugin's strings are copied into host storage at load.
 - A node's inputs and outputs are cells. Plain data of 16 bytes or less is in place, and anything
-  larger is bytes behind a shared handle. A plugin never hands the host memory to free.
+  larger is bytes the plugin hands over. A plugin never hands the host memory to free: see
+  "Who frees what" below.
 - A plugin's node can hand bytes to the host without a copy. See "Handing bytes over" below.
 - A panic in a plugin's node does not cross. It is a fault of that step: the tick goes on and the
   host keeps running.
+
+## Who frees what
+
+Two builds may lay a Rust value out differently, and each may have its own heap (a
+`#[global_allocator]`). So nothing the host frees, clones or drops is a plugin's `Arc`, `Vec`,
+`Box` or `String`: every value a plugin made goes back through a function of the plugin's own.
+These are all the places the host lets go of something a plugin made:
+
+| What the plugin made | How the host holds it | How it is let go of |
+|---|---|---|
+| Bytes a node hands over (`OWNER_HANDED`, see below), a `#[node]` output's wire form read past the plugin among them | a counted record of the host's | the plugin's `release`, once, from the record's last count |
+| A value two of the plugin's nodes pass between them | a counted record of the host's, around a box of the plugin's | the plugin's `release` |
+| A foreign handle (`OWNER_FOREIGN`, [foreign-values.md](foreign-values.md#across-a-plugin-boundary)) | a counted record of the host's | the release in the handle's own table |
+| A step's state | the `Step`'s `data` | the step's `release`, when the graph's step goes |
+| Bytes `produce` made | a counted record of the host's | the plugin's `release`, from the record's last count |
+| The entry: node and port lists, strings | read once at load; the strings are copied | `release_entry`, the plugin's |
+| A fault's words | copied out of the step's context | nothing to free |
+
+A codec conversion writes into memory the host lends it, and plain data in a cell (`OWNER_INLINE`)
+is copied out when the step returns: neither is the plugin's to free.
+A cell a plugin wrote with owner word 5, a value behind an `Arc` of its own build, is refused,
+named (`the plugin wrote owner word 5 on output 0, a value only the plugin's build can hold`):
+the host would rebuild it and drop it as its own. A cell with owner word 4, bytes behind an
+`Arc<[u8]>`, is what a plugin built before the hand-over of a wire form wrote, and what one
+writes for a host that lent it no room for that output: the host still frees it with its own
+`Arc`, which is sound only while both builds use the system allocator.
+
+`testing/crates/node-plugin` installs a heap that marks each block with the build that made it
+(`daedalus_abi::counting::OwnHeap`), so a block one build frees that another made is counted.
+`the_host_frees_nothing_the_plugin_made_and_the_plugin_nothing_the_host_made` runs every kind of
+output a plugin's node gives, to the host and inside the plugin, holds more of them than a node
+keeps, and checks that neither build freed a block of the other's.
 
 ## Handing an input on
 

@@ -5,8 +5,9 @@
 //!   handle is another interface, and otherwise hands the input on by reference.
 //! - `foreign.make` makes a handle the plugin owns, for its output: its functions and its
 //!   interface's text are in this library, so the host has to keep the library while it holds it.
-//! - `foreign.bad_owner` writes an owner word no host knows; `foreign.unwritten` marks an output as
-//!   a foreign handle it never wrote. Both are faults, named.
+//! - `foreign.bad_owner` writes the owner word its input names, a full cell with nothing behind
+//!   it: one no host knows, or one whose value only the plugin's build could hold.
+//!   `foreign.unwritten` marks an output as a foreign handle it never wrote. Both are faults, named.
 //!
 //! Built with `--cfg daedalus_abi_baseline`, it is a plugin made before foreign cells: its
 //! `StepCx` has no room for them.
@@ -86,12 +87,16 @@ fn make(slots: &mut Slots, cx: &mut StepCx) -> StepEnd {
 }
 
 fn bad_owner(slots: &mut Slots, _cx: &mut StepCx) -> StepEnd {
+    let Some(word) = slots.cell(0).and_then(|cell| cell.bytes()?.first_chunk::<4>().copied())
+    else {
+        return StepEnd::Fault;
+    };
     let Some(output) = slots.cell(1) else {
         return StepEnd::Fault;
     };
     *output = Slot {
         state: SlotState::Full as u32,
-        owner: 99,
+        owner: u32::from_le_bytes(word),
         ..Slot::EMPTY
     };
     StepEnd::Done

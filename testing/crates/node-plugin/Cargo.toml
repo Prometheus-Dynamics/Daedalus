@@ -11,7 +11,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-daedalus-abi = { path = "../../../core/abi" }
+daedalus-abi = { path = "../../../core/abi", features = ["count-alloc"] }
 daedalus-cpu = { path = "../../../backends/cpu" }
 daedalus-cpu-author = { path = "../../../backends/cpu-author" }
 daedalus-cpu-plugin = { path = "../../../backends/cpu-plugin" }

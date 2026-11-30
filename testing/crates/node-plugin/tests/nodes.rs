@@ -392,3 +392,69 @@ fn a_value_with_no_crossing_form_cannot_leave_the_plugin_and_is_refused_in_words
         "{words}"
     );
 }
+
+/// A graph from `host.x` through each node in turn, each given as its id, input and output, to
+/// `host.out` of type `out`.
+fn chain_to(out: &str, nodes: &[(&str, &str, &str)]) -> GraphBody {
+    let mut graph = chain(nodes);
+    graph.nodes[0]
+        .port_types
+        .insert("out".to_string(), out.to_string());
+    graph
+}
+
+/// Nodes in turn, each given as its id, input and output.
+type Chain<'a> = &'a [(&'a str, &'a str, &'a str)];
+
+#[test]
+fn the_host_frees_nothing_the_plugin_made_and_the_plugin_nothing_the_host_made() {
+    let _inside = inside();
+    let plugin = plugin_of();
+    let before = daedalus_abi::counting::foreign_frees();
+    let graphs: [(&str, Chain<'_>); 6] = [
+        // A wire form of a megabyte, and bytes written in place, to the host.
+        ("bytes", &[("np.fill", "x", "bytes")]),
+        ("bytes", &[("np.ramp", "n", "out")]),
+        // A wire form that fits a cell, and a number.
+        (
+            "u32",
+            &[("np.split", "x", "pair"), ("np.join", "pair", "y")],
+        ),
+        ("u32", &[("np.triple", "x", "y")]),
+        // Values that stay inside the plugin.
+        (
+            "u32",
+            &[("np.keep", "x", "kept"), ("np.weigh", "kept", "y")],
+        ),
+        (
+            "u32",
+            &[("np.fill", "x", "bytes"), ("np.first", "bytes", "y")],
+        ),
+    ];
+    for (out, nodes) in graphs {
+        let mut host = host(loaded(&plugin, &chain_to(out, nodes)));
+        // More values are held than a producer keeps, so the host holds the last count on some.
+        let mut held = Vec::new();
+        for x in 32..64u32 {
+            let io = host.host();
+            io.feed_inline("x", &x.to_le_bytes()).expect("a feed");
+            io.step().expect("a tick");
+            let value = io.take_value("out").expect("a take");
+            held.push(value.unwrap_or_else(|| panic!("no value from {nodes:?} at {x}")));
+        }
+        drop(host);
+        drop(held);
+        assert_eq!(
+            daedalus_abi::counting::foreign_frees() - before,
+            0,
+            "the host freed memory the plugin made, from {nodes:?}"
+        );
+    }
+    // The plugin's own count, read where it runs.
+    let mut host = host(loaded(&plugin, &chain(&[("np.heap", "x", "y")])));
+    assert_eq!(
+        through(&mut host, 0),
+        Some(0),
+        "the plugin freed memory the host made"
+    );
+}
