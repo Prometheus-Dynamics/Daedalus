@@ -120,6 +120,9 @@ pub const SHAPES: &[ShapeInfo] = shapes! {
     22 growable CodecC { key, value_key, wire_key, backend, layout, cost, lossy, to_value, from_value, to_bytes, from_bytes }
     23 frozen BytesC { ptr, len, data, release }
     24 frozen HandedRecord { refs, bytes, keep, keep_drop, recycle, home }
+    #[cfg(not(daedalus_abi_baseline))]
+    25 growable PluginEntry { name, nodes, node_count, backends, backend_count, codecs, codec_count, produce, release | refusal }
+    #[cfg(daedalus_abi_baseline)]
     25 growable PluginEntry { name, nodes, node_count, backends, backend_count, codecs, codec_count, produce, release }
     26 frozen ShapeDesc { id, size, extent, fields, needs, hash }
     27 frozen AbiDesc { shapes, count, reserved }

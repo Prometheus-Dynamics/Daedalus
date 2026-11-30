@@ -127,7 +127,9 @@ pub struct CodecDef {
 
 /// Implemented by [`export_plugin!`](crate::export_plugin) for the plugin's own type.
 pub trait PluginSpec: 'static {
-    fn def() -> &'static PluginDef;
+    /// What the plugin declares, or why it can't: the words reach the host with the load's
+    /// error, in place of a panic inside the entry point that would abort it.
+    fn def() -> Result<&'static PluginDef, &'static str>;
 }
 
 /// A node's step on the plugin side: runs the body under a panic guard that names the node.
@@ -177,7 +179,14 @@ pub unsafe fn entry<P: PluginSpec>(out: *mut PluginEntry, room: usize) -> Status
     if room < size_of::<PluginEntry>() {
         return Status::VERSION_MISMATCH;
     }
-    let def = P::def();
+    let def = match P::def() {
+        Ok(def) => def,
+        Err(why) => {
+            // SAFETY: `out` is writable for a whole entry, as checked above.
+            unsafe { out.write(refused(why)) };
+            return Status::NOT_SUPPORTED;
+        }
+    };
     if def.backends.len() > MAX_BACKENDS || def.codecs.len() > MAX_CODECS {
         return Status::from_errno(22);
     }
@@ -232,6 +241,8 @@ pub unsafe fn entry<P: PluginSpec>(out: *mut PluginEntry, room: usize) -> Status
         codec_count: codec_ptr.1,
         produce,
         release: Some(release_entry),
+        #[cfg(not(daedalus_abi_baseline))]
+        refusal: Text::EMPTY,
     };
     // SAFETY: `out` is writable, as this function's contract says.
     unsafe { out.write(entry) };
@@ -273,6 +284,27 @@ fn port_c(port: &PortDef) -> PortC {
         name: Text::of(port.name),
         key: Text::of(port.key),
         optional: port.optional,
+    }
+}
+
+/// An entry that holds only why the plugin refused: no tables, nothing to release.
+#[allow(unused_variables)]
+fn refused(why: &'static str) -> PluginEntry {
+    PluginEntry {
+        name: Text::EMPTY,
+        nodes: core::ptr::null(),
+        node_count: 0,
+        backends: core::ptr::null(),
+        backend_count: 0,
+        codecs: core::ptr::null(),
+        codec_count: 0,
+        produce: None,
+        release: None,
+        #[cfg(not(daedalus_abi_baseline))]
+        refusal: Text {
+            ptr: why.as_ptr(),
+            len: why.len(),
+        },
     }
 }
 
@@ -379,7 +411,7 @@ unsafe extern "C" fn produce_at<P: PluginSpec>(index: u32, out: *mut BytesC) -> 
         if out.is_null() {
             return Status::from_errno(22);
         }
-        let Some(produce) = P::def().produce else {
+        let Some(produce) = P::def().ok().and_then(|def| def.produce) else {
             return Status::NOT_SUPPORTED;
         };
         let Some(bytes) = produce(index) else {
@@ -454,7 +486,7 @@ unsafe extern "C" fn codec_at<P: PluginSpec, const I: usize, const D: usize>(
         if needed.is_null() {
             return Status::from_errno(22);
         }
-        let Some(codec) = P::def().codecs.get(I) else {
+        let Some(codec) = P::def().ok().and_then(|def| def.codecs.get(I)) else {
             return Status::NOT_SUPPORTED;
         };
         let input: &[u8] = if input.is_null() || input_len == 0 {
@@ -526,7 +558,7 @@ unsafe extern "C" fn can_at<P: PluginSpec, const I: usize>(
         }
         // SAFETY: the host passes a valid view for this call.
         let view = unsafe { &*view };
-        let Some(taken) = taken(P::def(), I, view) else {
+        let Some(taken) = P::def().ok().and_then(|def| taken(def, I, view)) else {
             return Status::NOT_SUPPORTED;
         };
         let mut flags = vec![0u8; view.node_count];
@@ -561,7 +593,7 @@ unsafe extern "C" fn compile_at<P: PluginSpec, const I: usize>(
         }
         // SAFETY: the host passes a valid view for this call.
         let view = unsafe { &*view };
-        let Some(taken) = taken(P::def(), I, view) else {
+        let Some(taken) = P::def().ok().and_then(|def| taken(def, I, view)) else {
             return Status::NOT_SUPPORTED;
         };
         // SAFETY: `needed` is writable, as this function's contract says.
@@ -685,9 +717,9 @@ macro_rules! export_plugin {
         struct __DaedalusPluginSpec;
 
         impl $crate::export::PluginSpec for __DaedalusPluginSpec {
-            fn def() -> &'static $crate::export::PluginDef {
+            fn def() -> ::core::result::Result<&'static $crate::export::PluginDef, &'static str> {
                 static DEF: $crate::export::PluginDef = $def;
-                &DEF
+                ::core::result::Result::Ok(&DEF)
             }
         }
 

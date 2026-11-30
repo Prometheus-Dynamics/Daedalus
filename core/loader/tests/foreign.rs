@@ -438,3 +438,55 @@ fn a_plugin_built_before_decodes_were_reported_reads_as_none_reported() {
         "a plugin that says it decodes nothing, does"
     );
 }
+
+/// Run by [`a_plugin_that_cannot_declare_a_node_is_refused_in_words`] in a process of its own,
+/// where the fixture refuses. Alone, it has nothing to do.
+#[test]
+fn a_refusing_plugin_loads_in_its_own_process() {
+    if std::env::var_os("DAEDALUS_FIXTURE_REFUSES").is_none() {
+        return;
+    }
+    let Err(refused) = Loader::new().open(copy_foreign_fixture("refuses")) else {
+        panic!("a plugin that can't declare a node does not load");
+    };
+    assert!(
+        matches!(refused, daedalus_loader::LoadError::Declined { .. }),
+        "{refused}"
+    );
+    assert!(
+        refused.to_string().ends_with(
+            ": the plugin refused to load: node `foreign.keyless` can't be exported: its input \
+             `a` has a type with no key of its own"
+        ),
+        "{refused}"
+    );
+}
+
+#[test]
+fn a_plugin_that_cannot_declare_a_node_is_refused_in_words() {
+    // In a process of its own, so no other test's load of the fixture sees it refuse.
+    let child = std::process::Command::new(std::env::current_exe().expect("the test's own path"))
+        .args([
+            "--exact",
+            &own_test("a_refusing_plugin_loads_in_its_own_process"),
+        ])
+        .env("DAEDALUS_FIXTURE_REFUSES", "1")
+        .output()
+        .expect("the test runs itself");
+    let said = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        child.status.success(),
+        "{said}{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+    // The child ran the test, not none: a name that matched nothing passes too.
+    assert!(said.contains("1 passed"), "{said}");
+}
+
+/// A test's name as its binary lists it: the module path within the crate, then the name.
+fn own_test(name: &str) -> String {
+    match module_path!().split_once("::") {
+        Some((_, module)) => format!("{module}::{name}"),
+        None => name.to_owned(),
+    }
+}

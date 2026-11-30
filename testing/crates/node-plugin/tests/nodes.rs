@@ -527,3 +527,36 @@ fn a_plugins_node_says_what_it_decodes_and_how_many_did_not_fit() {
         .expect("the node's unit");
     assert_eq!(unit.decodes_note.as_deref(), Some("1 more not shown"));
 }
+
+#[node(id = "t.listed", inputs(items), outputs(count))]
+#[allow(clippy::ptr_arg)] // the port is a list, which is the point
+fn listed(items: &Vec<u32>) -> u32 {
+    items.len() as u32
+}
+
+#[node(id = "t.spread", inputs(n), outputs(items))]
+fn spread(n: u32) -> Vec<u32> {
+    (0..n).collect()
+}
+
+/// What `export_nodes!` checks as the plugin builds: a const, so a node whose port an entry
+/// can't name fails the build.
+const EVERY_PORT_KEYED: bool = daedalus_cpu_plugin::every_port_keyed(&NODES);
+const LISTED_KEYED: bool = daedalus_cpu_plugin::every_port_keyed(&[&LISTED_NODE]);
+const SPREAD_KEYED: bool = daedalus_cpu_plugin::every_port_keyed(&[&SPREAD_NODE]);
+
+#[test]
+fn a_port_whose_type_has_no_key_fails_the_build_and_is_refused_in_words() {
+    const { assert!(EVERY_PORT_KEYED) };
+    const { assert!(!LISTED_KEYED, "a list has no key of its own") };
+    const { assert!(!SPREAD_KEYED, "on an output either") };
+    static RECORDS: [&daedalus_registry::NodeRecord; 1] = [&LISTED_NODE];
+    let refused = daedalus_cpu_plugin::definition("listed", &RECORDS)
+        .err()
+        .expect("a node whose port an entry can't name is refused");
+    assert_eq!(
+        refused,
+        "node `t.listed` can't be exported: its input `items` has a type with no key of its own, \
+         and a plugin's entry names a port's type by its key; give the port a keyed type"
+    );
+}
