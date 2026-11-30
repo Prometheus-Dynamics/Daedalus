@@ -518,6 +518,31 @@ fn a_plugin_built_before_declarations_crossed_is_its_ports_and_refuses_a_config_
     assert!(said.contains("PortsOnly"), "{said}");
 }
 
+/// A service host's node listing marks a node of a plugin that sent no declaration bytes as
+/// its ports alone, and one of a plugin built now as not.
+#[test]
+fn a_plugin_built_before_declarations_crossed_lists_its_nodes_as_ports_only() {
+    let listed = |library| {
+        let (_plugin, registry) = open(library);
+        let host = daedalus_host::listen::ServiceHost::builder(registry).build();
+        let (nodes, next) = host.node_page(None, None, None, 0).expect("a page");
+        assert_eq!(next, None);
+        assert!(nodes.iter().any(|node| node.id == "foreign.make"));
+        nodes
+    };
+    for node in listed(foreign_baseline_library()) {
+        assert!(node.ports_only, "{}", node.id);
+        assert!(
+            !node.inputs.is_empty() || !node.outputs.is_empty(),
+            "{}",
+            node.id
+        );
+    }
+    for node in listed(copy_foreign_fixture("lists")) {
+        assert!(!node.ports_only, "{}", node.id);
+    }
+}
+
 /// What a patch of the constant on `foreign.bad_owner`'s input says, with the plugin at
 /// `library`: the node is given its input as a constant, and its output goes to the host.
 fn patched(library: std::path::PathBuf) -> daedalus_host::PatchError {

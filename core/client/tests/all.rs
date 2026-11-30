@@ -5,5 +5,7 @@
 
 #[path = "client.rs"]
 mod client;
+#[path = "nodes.rs"]
+mod nodes;
 #[path = "oversize_refusal.rs"]
 mod oversize_refusal;

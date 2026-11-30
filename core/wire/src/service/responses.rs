@@ -4,6 +4,7 @@ use super::errors::{Diagnostic, ErrorCode};
 use super::fields::{
     TypedValue, bad, flag, get_list, get_opt_str, get_strs, put_list, put_opt_str, put_strs,
 };
+use super::nodes::NodeInfo;
 use super::requests::{OpKind, PlanForm, RunId, SubId, TelemetryLevel};
 use crate::codec::{Reader, Writer};
 use crate::{Schema, WireError};
@@ -272,14 +273,24 @@ pub struct RunBrief {
     pub state: RunState,
 }
 
-/// What an inspect found.
+/// What an inspect found. A later build may add kinds, so a match needs a wildcard arm.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Inspection {
     Run(RunInfo),
-    Graph { name: String, json: String },
+    Graph {
+        name: String,
+        json: String,
+    },
     Cache(CacheInfo),
     Telemetry(TelemetryInfo),
     Host(HostInfo),
+    /// One page of the nodes the host can run, sorted by id. `next` is the last id on the page
+    /// when more follow it, to send as the next request's `after`, and `None` on the last page.
+    Nodes {
+        nodes: Vec<NodeInfo>,
+        next: Option<String>,
+    },
 }
 
 impl Inspection {
@@ -338,6 +349,10 @@ impl Inspection {
                     })
                 })?;
                 put_strs(out, &info.plugins)?;
+            }
+            Inspection::Nodes { nodes, next } => {
+                out.u8(5);
+                super::nodes::encode_page(out, nodes, next)?;
             }
         }
         Ok(())
@@ -399,6 +414,10 @@ impl Inspection {
                 })?,
                 plugins: get_strs(input)?,
             }),
+            5 => {
+                let (nodes, next) = super::nodes::decode_page(input)?;
+                Inspection::Nodes { nodes, next }
+            }
             tag => return Err(bad("inspection", u32::from(tag))),
         })
     }

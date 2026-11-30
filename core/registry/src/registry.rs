@@ -34,8 +34,9 @@ impl Entry {
             .unwrap_or_else(|| port.ty.clone())
     }
 
-    /// For a declaration that arrived as its ports alone, from a maker built before the rest of
-    /// a declaration crossed, the words a graph that gives it anything else is refused with.
+    /// For a declaration that arrived as its ports alone, the words a graph that gives it anything
+    /// else is refused with. Set for a node whose plugin sent no declaration bytes: a plugin built
+    /// before declarations crossed.
     pub fn ports_only(&self) -> Option<&str> {
         self.ports_only.as_deref()
     }
@@ -313,6 +314,14 @@ impl Registry {
     /// Sorted by id.
     pub fn entries(&self) -> impl Iterator<Item = &Entry> {
         self.entries.values()
+    }
+
+    /// The entries whose id sorts after `after`, sorted by id: where a listing in pages goes on.
+    pub fn entries_after(&self, after: &str) -> impl Iterator<Item = &Entry> {
+        use core::ops::Bound;
+        self.entries
+            .range::<str, _>((Bound::Excluded(after), Bound::Unbounded))
+            .map(|(_, entry)| entry)
     }
 
     /// Adds a memory handler. One type has one handler between a pair of spaces.

@@ -272,6 +272,29 @@ feeding an input of another.
   [plugins.md](plugins.md). `load_plugin` and `take_out_plugin` load and take out one while it
   runs ([plugins.md](plugins.md#taking-a-plugin-out)); a host with no plugin loader leaves both
   out of the ops its hello lists.
+- `inspect nodes` (`daedalus-ctl nodes [--plugin NAME] [--prefix TEXT]`,
+  `Client::nodes` in Rust) lists the nodes the daemon can run, sorted by id, each with its
+  summary and description, its provider, the backends it has a body on, the plugin that brought
+  it, and its declared inputs, outputs, configs and metrics. A port carries its name, type key,
+  whether it is optional, its label, unit, description and default. A metric carries its name
+  and unit only: the values a run reports are not served yet. `ports_only` marks a node whose
+  plugin sent no declaration bytes, being built before declarations crossed: its labels, units,
+  defaults, configs and metrics never arrived. `--plugin` keeps the nodes with a body on that
+  plugin's backends, and `--prefix` the ones whose id starts with the text.
+- The listing comes in pages. A request names the id the last page ended at (`after`) and a
+  `limit` (zero leaves it to the host); the answer's `next` is the last id on the page when more
+  follow, and `Client::nodes` asks until it is empty. A page also stops before it would take
+  more bytes than the host's page size (1 MiB, `ServiceHostBuilder::node_page_bytes`) or the
+  client's packet cap, and always holds at least one node: a node too big for any page alone is
+  refused as `frame_too_large`, naming it and its size, never cut short.
+- Each page is read under the lock planning takes, so it is consistent on its own; the pages of
+  one listing are not a snapshot together. A plugin loaded or taken out between two pages shows
+  in the pages after it, and since paging goes on by id, no node is listed twice and none that
+  stays is skipped.
+- `inspect nodes` is inspect target 5, added after the first version. A host built before it
+  can't read the request and answers `invalid_request: unknown inspect target tag 5`, under the
+  request's id, and the session goes on; `Client::nodes` turns that into `unsupported: this host
+  does not list nodes; it predates K11`.
 - Who may load or take out a plugin is who can reach the service: the socket's file permissions,
   or the loopback port. There is no per-session role or check beyond that. Any client that can
   connect can load a plugin, which runs its code in the daemon, and take one out.

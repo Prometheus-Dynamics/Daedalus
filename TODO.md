@@ -183,9 +183,10 @@ Rows ruled 2026-11-21 to 2026-11-23, in working order. Each is its own PR. No br
 - [x] K8 Values held by foreign handles across the plugin boundary: owner word 7 on a `ForeignRecord`, the room in `StepCx`, a plugin built before it refused at planning, a plugin-made handle keeping its library ([foreign-values.md](docs/foreign-values.md#across-a-plugin-boundary)).
 - [x] K9 `patch_const` offered across the plugin boundary, and a plugin config's self-check (needs K7).
 - [x] K10 Take a plugin out, in process and over the service.
-- [ ] K11 Inventory over the service, with ports.
+- [x] K11 Inventory over the service, with ports: `inspect nodes`, paged by id ([host.md](docs/host.md#the-service)).
 
 ## Held and parked
 
 - [ ] Port rule, second PR (debt list "B15 PR B", not row B15 above): unordered rows as a borrowed `Literal` row, the rule checked at a patch, `CHECKERS` in `read_config`. Held: waits for the consumer's constants list. The first PR landed as #345.
-- [ ] Node metrics over the service: the service row, trace values, `overhead_window` over the service. Parked: agreed lines, not built until the coordinator opens them.
+- [ ] Node metrics over the service, Rust half: `StartConfig` gains `node_metrics` and `overhead_window` (capped), `TelemetryInfo` gains metric rows (names, units, sum, count, max; saturating) up to a byte budget with `metrics_omitted`, the Rust client and `daedalus-ctl`. Opened by the coordinator; next after K11.
+- [ ] Node metrics over the service, product half (the user's product branch; not started here): the C client, and every language driver that prints `inspect telemetry` (C, C++, Node, Java, Python) prints the metric list, with a conformance scenario whose node declares and reports a metric and a golden every driver matches.

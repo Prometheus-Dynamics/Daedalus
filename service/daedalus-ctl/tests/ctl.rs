@@ -124,6 +124,10 @@ mod with_daemon {
 
     use super::*;
 
+    // `tests/with_daemon/nodes.rs`: an inline module's path is under its own name.
+    #[path = "nodes.rs"]
+    mod nodes;
+
     fn cargo_build(args: &[&str], manifest: &Path, target: &Path) {
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
         let status = Command::new(cargo)
@@ -763,6 +767,7 @@ mod with_daemon {
             "cancel",
             "stop",
             "inspect",
+            "nodes",
             "trace",
             "cache",
         ]

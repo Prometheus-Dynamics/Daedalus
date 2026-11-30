@@ -33,6 +33,7 @@ mod borrowed;
 mod errors;
 mod events;
 mod fields;
+pub mod nodes;
 mod requests;
 mod responses;
 mod trace;
@@ -43,6 +44,7 @@ pub use borrowed::{ClientMsgRef, OpRef, RequestRef};
 pub use errors::{Diagnostic, ErrorCode, ServiceError, Severity};
 pub use events::{EndReason, EventBody, FaultEvent, TelemetryEvent};
 pub use fields::TypedValue;
+pub use nodes::{ConfigInfo, Lit, MetricInfo, NodeInfo, nodes_answer_len};
 pub use requests::{
     CacheAction, EventKinds, InspectTarget, Op, OpKind, PlanForm, PlanOptions, RunId, StartConfig,
     StopMode, SubId, TelemetryLevel, WatchTarget,

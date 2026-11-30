@@ -11,6 +11,7 @@ use daedalus_wire::service::{
     ServiceError, ServiceHello, Severity, StartConfig, StepSummary, StopMode, TelemetryEvent,
     TelemetryInfo, TelemetryLevel, TelemetryRow, TraceEntry, TypedValue, WatchTarget,
 };
+use daedalus_wire::service::{ConfigInfo, Lit, MetricInfo, NodeInfo, nodes};
 use daedalus_wire::{WireType, WireValue};
 
 pub fn value() -> TypedValue {
@@ -127,7 +128,62 @@ pub fn ops() -> Vec<Op> {
         Op::TakeOutPlugin {
             name: "np".to_owned(),
         },
+        // Added after the first version's samples, so their positions in the corpus stay put.
+        Op::Inspect {
+            target: InspectTarget::Nodes {
+                plugin: Some("node-plugin".to_owned()),
+                prefix: Some("np.".to_owned()),
+                after: Some("np.counted".to_owned()),
+                limit: 2,
+            },
+        },
+        Op::Inspect {
+            target: InspectTarget::Nodes {
+                plugin: None,
+                prefix: None,
+                after: None,
+                limit: 0,
+            },
+        },
     ]
+}
+
+/// A node with something in every field: a default of every kind of constant, a config and a
+/// metric.
+pub fn node() -> NodeInfo {
+    let mut x = nodes::PortInfo::new("x", "u32");
+    x.optional = true;
+    x.label = "X".to_owned();
+    x.unit = "px".to_owned();
+    x.description = "how far along".to_owned();
+    x.default = Some(Lit::Struct(vec![
+        ("unit".to_owned(), Lit::Unit),
+        ("on".to_owned(), Lit::Bool(true)),
+        ("at".to_owned(), Lit::Int(i64::MIN)),
+        ("gain".to_owned(), Lit::Float(-1.5)),
+        ("name".to_owned(), Lit::Str("héllo".to_owned())),
+        ("raw".to_owned(), Lit::Bytes(vec![0, 255])),
+        ("list".to_owned(), Lit::List(vec![Lit::Int(1), Lit::Int(2)])),
+        (
+            "mode".to_owned(),
+            Lit::Enum("fast".to_owned(), Some(Box::new(Lit::Int(3)))),
+        ),
+        ("off".to_owned(), Lit::Enum("off".to_owned(), None)),
+    ]));
+    let mut by = nodes::PortInfo::new("by", "u32");
+    by.default = Some(Lit::Int(1));
+    let mut info = NodeInfo::new("np.dressed");
+    info.summary = "Scales a number.".to_owned();
+    info.description = "Every field of a declaration.".to_owned();
+    info.provider = "daedalus-node-plugin".to_owned();
+    info.version = "1.2.3".to_owned();
+    info.plugin = Some("node-plugin".to_owned());
+    info.backends = vec!["cpu-plugin".to_owned(), "sim".to_owned()];
+    info.inputs = vec![x];
+    info.outputs = vec![nodes::PortInfo::new("y", "list<f32>")];
+    info.config = vec![ConfigInfo::new("shift", "np.Shift", vec![by])];
+    info.metrics = vec![MetricInfo::new("seen", "count")];
+    info
 }
 
 pub fn diagnostic() -> Diagnostic {
@@ -354,6 +410,24 @@ pub fn server_messages() -> Vec<ServerMsg> {
     messages.push(ServerMsg::Response(Response {
         id: 20,
         result: Ok(Reply::PluginOut(taken)),
+    }));
+    let mut bare = NodeInfo::new("np.old");
+    bare.backends = vec!["cpu-plugin".to_owned()];
+    bare.inputs = vec![nodes::PortInfo::new("x", "u32")];
+    bare.ports_only = true;
+    messages.push(ServerMsg::Response(Response {
+        id: 21,
+        result: Ok(Reply::Inspection(Inspection::Nodes {
+            nodes: vec![node(), bare],
+            next: Some("np.old".to_owned()),
+        })),
+    }));
+    messages.push(ServerMsg::Response(Response {
+        id: 22,
+        result: Ok(Reply::Inspection(Inspection::Nodes {
+            nodes: Vec::new(),
+            next: None,
+        })),
     }));
     messages
 }

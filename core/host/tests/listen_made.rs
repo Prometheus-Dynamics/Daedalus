@@ -3,6 +3,7 @@
 //! runs the same as the graph it was made from. Taking a plugin out is here too: see
 //! `listen_take_out`.
 
+mod listen_nodes;
 mod listen_support;
 #[cfg(feature = "planner")]
 mod listen_take_out;

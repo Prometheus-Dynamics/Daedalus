@@ -1,6 +1,6 @@
 //! What a client asks for. An op is one kind byte, then its fields in fixed order.
 
-use super::fields::{TypedValue, bad, flag, get_strs, put_strs};
+use super::fields::{TypedValue, bad, flag, get_opt_str, get_strs, put_opt_str, put_strs};
 use crate::codec::{Reader, Writer};
 use crate::{Schema, WireError};
 
@@ -177,8 +177,13 @@ pub enum StopMode {
     Immediate,
 }
 
-/// What an inspect looks at.
+/// What an inspect looks at. A later build may add targets, so a match needs a wildcard arm.
+///
+/// A host built before a target reads the request as one it can't: it answers
+/// `invalid_request` with the words `unknown inspect target tag N`, under the request's id, and
+/// the session goes on.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum InspectTarget {
     Run(RunId),
     /// A stored graph, by name, in the request's session.
@@ -189,6 +194,25 @@ pub enum InspectTarget {
     Telemetry(RunId),
     /// The host as a whole: its sessions, graphs, runs and plugins.
     Host,
+    /// The nodes the host can run, with their ports, one page at a time, sorted by id. Added
+    /// after the first version, as target 5: a host built before it answers as for any target it
+    /// doesn't have.
+    ///
+    /// Paging is by id: a page starts after the id `after` names (from the start when `None`),
+    /// so each page is consistent on its own, while the whole listing is not a snapshot: a plugin
+    /// loaded or taken out between two pages shows in the pages after it, and never repeats or
+    /// skips a node that stays.
+    Nodes {
+        /// Only the nodes of the loaded plugin of this name: the ones with a body on one of its
+        /// backends. A name the host holds no plugin of lists none.
+        plugin: Option<String>,
+        /// Only the nodes whose id starts with this.
+        prefix: Option<String>,
+        /// The last id of the page before, as its answer's `next` gave it.
+        after: Option<String>,
+        /// Most nodes on the page. Zero is as many as fit the host's page size.
+        limit: u32,
+    },
 }
 
 /// What a cache request does. Looking at the cache is an inspect.
@@ -432,6 +456,9 @@ impl Op {
                 InspectTarget::Cache => "cache".to_owned(),
                 InspectTarget::Telemetry(run) => format!("telemetry:{run}"),
                 InspectTarget::Host => "host".to_owned(),
+                InspectTarget::Nodes { after, .. } => {
+                    format!("nodes:{}", after.as_deref().unwrap_or(""))
+                }
             },
             Op::MakePlan { graph, .. } => graph.clone(),
             Op::PutPlan { name, .. } | Op::TakeOutPlugin { name } => name.clone(),
@@ -519,6 +546,21 @@ impl Op {
                     out.u64(*run);
                 }
                 InspectTarget::Host => out.u8(4),
+                InspectTarget::Nodes {
+                    plugin,
+                    prefix,
+                    after,
+                    limit,
+                } => {
+                    out.u8(5);
+                    out.record(|out| {
+                        put_opt_str(out, plugin)?;
+                        put_opt_str(out, prefix)?;
+                        put_opt_str(out, after)?;
+                        out.u32(*limit);
+                        Ok(())
+                    })?;
+                }
             },
             Op::Cache { action } => out.u8(match action {
                 CacheAction::Clear => 0,
@@ -598,6 +640,14 @@ impl Op {
                     2 => InspectTarget::Cache,
                     3 => InspectTarget::Telemetry(input.u64()?),
                     4 => InspectTarget::Host,
+                    5 => input.record(|input| {
+                        Ok(InspectTarget::Nodes {
+                            plugin: get_opt_str(input)?,
+                            prefix: get_opt_str(input)?,
+                            after: get_opt_str(input)?,
+                            limit: input.u32()?,
+                        })
+                    })?,
                     tag => return Err(bad("inspect target", u32::from(tag))),
                 },
             },

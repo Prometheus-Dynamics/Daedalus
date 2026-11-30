@@ -15,6 +15,8 @@ mod corpus;
 mod service;
 #[path = "service_additive.rs"]
 mod service_additive;
+#[path = "service_nodes.rs"]
+mod service_nodes;
 mod service_support;
 #[path = "wire_form.rs"]
 mod wire_form;
