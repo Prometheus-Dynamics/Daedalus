@@ -190,6 +190,11 @@ Nothing is turned off automatically.
   runner marks the step's next call, and the step swaps the new value in before it runs: the
   next tick reads it, the node keeps its state, and no other node is touched. A reload keeps a patched value, whether the node's step
   is carried across or made again.
+  - A value that breaks its port's rule, or a config field's, is refused in the words a plan
+    gives: `const `node.gain` was refused: node `id` port `gain`: 0 breaks min 1`. A config is
+    patched whole, so a field that breaks its rule is named as `config.level`. The config's own
+    `#[validate]` checks run there too. The old value stays. A step is a hint: `step` never
+    refuses a value.
   - What takes a later value: a `#[node]` body on the CPU backend, for each constant input and
     for its config. A config is one constant, `config`, and is patched whole: a field the value
     leaves out takes its default. A constant on any other backend was fixed when the graph was

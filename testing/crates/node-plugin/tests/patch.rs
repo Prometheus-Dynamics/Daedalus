@@ -185,6 +185,32 @@ fn a_value_that_does_not_fit_is_refused_in_the_nodes_own_words_and_the_old_one_s
 }
 
 #[test]
+fn a_patch_that_breaks_a_plugins_port_rule_is_refused_in_the_words_it_is_linked_with() {
+    let _inside = inside();
+    // `np.scale`'s `by` must be at least 1: the plugin's own step refuses 0, as the linked node does.
+    let mut graph = chain(&[("np.scale", "x", "y")]);
+    graph.nodes[1].consts.insert("by".to_string(), Lit::Int(3));
+    let mut from_file = host(loaded(&plugin_of(), &graph));
+    let mut built_in = host(linked(&graph));
+    let refused = |host: &mut LoadedHost| {
+        host.patch_const("np.scale", "by", Lit::Int(0))
+            .expect_err("0 is below the minimum 1")
+    };
+    let (theirs, ours) = (refused(&mut from_file), refused(&mut built_in));
+    assert_eq!(
+        theirs.to_string(),
+        "const `np.scale.by` was refused: node `np.scale` port `by`: 0 breaks min 1"
+    );
+    assert_eq!(
+        theirs, ours,
+        "the plugin refuses in the words the node does linked"
+    );
+    // The old value stays in both: 2 * 3.
+    assert_eq!(through(&mut from_file, 2), Some(6));
+    assert_eq!(through(&mut built_in, 2), Some(6));
+}
+
+#[test]
 fn a_config_is_patched_whole_as_it_is_linked() {
     let _inside = inside();
     let mut graph = chain(&[("np.shifted", "x", "y")]);

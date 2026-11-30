@@ -272,6 +272,9 @@ The planner folds the fields set one by one into the struct, so a backend reads 
 refuses a field set both ways. A name that is an input port stays the port. A field it leaves out
 keeps its default. A value outside a field's limits, or of the wrong type, fails planning, and a
 constant that names neither a port nor a field is refused with the config's field names listed.
+A value outside a field's limit fails planning in the words above; the config's `#[validate]`
+checks run when the step is made and again at each patch of the config, so a value they refuse
+is refused whichever way it arrives.
 
 ## State
 
@@ -305,9 +308,13 @@ A config field takes the same words in its `#[port(..)]`. Either way they are th
 reads the rule where it reads the port's label and unit, so a node editor and a check read the
 same facts.
 
-- `min`, `max` and `odd` are limits on the value. They are recorded; nothing checks a value
-  against them yet.
-- `step` is a hint for a control. It is never a limit: a value need not be a multiple of it.
+- `min`, `max` and `odd` are limits on the value. A constant that breaks one fails planning,
+  and a patch of one is refused with the old value kept. The words are the same in both, as a
+  patch names the const: ``const `pnp.square.side` was refused: node `pnp.square` port `side`: 0
+  breaks min 0.000001``, and for a config field ``... port `config.level`: 0 breaks min 1``. A config's whole value is checked field by
+  field, and a number that is not a limit (a string, a struct) is not checked against one.
+- `step` is a hint for a control. It is never a limit: a value need not be a multiple of it,
+  and an off-step value is accepted at the plan, at a load and at a patch.
 
 A config says what a field defaults to in two places, `#[port(default = ..)]` and its Rust
 `Default`, and its limits in a third. `Registry::config_faults()` compares them for every config

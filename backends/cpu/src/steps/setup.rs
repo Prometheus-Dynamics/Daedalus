@@ -7,6 +7,8 @@ use alloc::vec::Vec;
 
 use bumpalo::Bump;
 use daedalus_backend::ConstOf;
+use daedalus_registry::self_check::{ConfigFault, breach, float_number, int_number};
+use daedalus_registry::{NodeDecl, PortRule, TransferRecord};
 use daedalus_runner::Held;
 
 use daedalus_types::{FromLiteral, Literal, NodeIndex};
@@ -74,8 +76,43 @@ pub fn literal_bytes_kept() -> usize {
     0
 }
 
+/// The rule a node's port declares, by its name. A transfer's ports declare none.
+pub trait PortRules {
+    fn rule_of(&self, port: &str) -> PortRule;
+}
+
+impl PortRules for NodeDecl {
+    fn rule_of(&self, port: &str) -> PortRule {
+        self.inputs
+            .iter()
+            .find(|one| one.name == port)
+            .map_or(PortRule::NONE, |one| one.rule)
+    }
+}
+
+/// A transfer's ports declare no rule.
+impl PortRules for TransferRecord {
+    fn rule_of(&self, _: &str) -> PortRule {
+        PortRule::NONE
+    }
+}
+
+/// A refusal of a config, in the words a plan and a patch both give: the field and the limit it
+/// breaks, or the config's own check's words.
+pub fn config_refusal(id: &str, fault: ConfigFault) -> String {
+    match fault {
+        ConfigFault::Field { field, breach } => {
+            format!("node `{id}` port `config.{field}`: {breach}")
+        }
+        ConfigFault::Check(why) => format!("node `{id}`: {why}"),
+    }
+}
+
 /// Builds a node's config from the plan with `decode`, and registers `decode` for a value that
 /// comes later: one decoder, so a patched config is refused in the words a planned one is.
+/// `decode` is the whole check: the fields fit their type, each field is within its rule, and
+/// the config's own checks pass. A value that fails any of them is refused, and a patch keeps
+/// the old one.
 pub fn read_config<C: Send + 'static>(
     setup: &Setup<'_>,
     consts: &mut Consts,
@@ -119,6 +156,15 @@ fn fields_of<C>(
             .map(|field| (field.name.as_str(), borrow(&field.value, &arena))),
     );
     Some(decode(fields))
+}
+
+/// A constant's number, as a rule reads it: a whole number or a float. `None` for anything else.
+fn number_of(value: &Lit) -> Option<(f64, bool)> {
+    match value {
+        Lit::Int(value) => Some(int_number(*value)),
+        Lit::Float(value) => Some(float_number(*value)),
+        _ => None,
+    }
 }
 
 /// Decodes a plan value as a [`Literal`] that borrows from `value`, and calls `f` with it. Text,
@@ -246,13 +292,23 @@ pub fn consts_for(setup: &Setup<'_>, fixed: usize) -> Consts {
     consts
 }
 
-/// A constant for a port of kind `kind`, decoded from `value`.
-fn held<T: Send + Sync + 'static>(value: &Lit, port: &str, kind: Kind<T>) -> Result<Held, String> {
+/// A constant for port `port` of node `id`, of kind `kind`, decoded from `value`. A number
+/// that breaks the port's `rule` is refused in the planner's words.
+fn held<T: Send + Sync + 'static>(
+    value: &Lit,
+    id: &str,
+    port: &str,
+    kind: Kind<T>,
+    rule: &PortRule,
+) -> Result<Held, String> {
     let decode = kind
         .decode
         .ok_or_else(|| format!("port `{port}` can't be set from a constant"))?;
     let decoded =
         decode(value).ok_or_else(|| format!("the constant for port `{port}` doesn't fit"))?;
+    if let Some(breached) = number_of(value).and_then(|number| breach(rule, number)) {
+        return Err(format!("node `{id}` port `{port}`: {breached}"));
+    }
     Ok(Held::new(|buf, slot| {
         ports::encode(
             decoded,
@@ -268,23 +324,25 @@ fn held<T: Send + Sync + 'static>(value: &Lit, port: &str, kind: Kind<T>) -> Res
 }
 
 /// Fixes input `at`'s constant, if the graph gave one, and registers how a later value for it
-/// is decoded: the same way, so it is refused in the same words.
+/// is decoded: the same way, so it is refused in the same words. `rule` is the port's own.
 pub fn store_const<T: Send + Sync + 'static>(
     setup: &Setup<'_>,
     port: &str,
     at: usize,
     kind: Kind<T>,
+    rule: PortRule,
     consts: &mut Consts,
 ) -> Result<(), String> {
     let Some(value) = setup.value(port) else {
         return Ok(());
     };
-    consts.held[at] = Some(held(value, port, kind)?);
+    consts.held[at] = Some(held(value, setup.id, port, kind, &rule)?);
     let name = String::from(port);
+    let id = String::from(setup.id);
     consts
         .live
         .read(setup.readers, setup.node, port, move |value| {
-            held(value, &name, kind).map(|held| Arrived::Input(at, held))
+            held(value, &id, &name, kind, &rule).map(|held| Arrived::Input(at, held))
         });
     Ok(())
 }

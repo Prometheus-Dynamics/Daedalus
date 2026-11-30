@@ -4,12 +4,13 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use daedalus_graph::{Lit, LitField, NodeKindDoc};
-use daedalus_registry::TypeRef;
+use daedalus_registry::self_check::{breach, float_number, int_number};
+use daedalus_registry::{PortDecl, PortRule, TypeRef};
 use daedalus_types::{Scalar, TypeExpr, TypeKey};
 
 use super::expand::lit_of;
 use super::port_types::{display, generic_var};
-use super::{Port, Work};
+use super::{Node, Port, Work};
 use crate::pipeline::SolveError;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,6 +45,15 @@ pub enum ConstError {
         port: String,
         /// The edge's source, as `node.port`.
         from: String,
+    },
+    /// A number a port's rule refuses: below its minimum, above its maximum, or not odd. `name`
+    /// is the const as a patch names it (`node.const`), `node` the node's id, `port` the input or
+    /// `config.<field>`, and `breach` the words of the rule.
+    RuleBroken {
+        name: String,
+        node: String,
+        port: String,
+        breach: String,
     },
 }
 
@@ -85,6 +95,15 @@ impl fmt::Display for ConstError {
                 f,
                 "node `{node}` input `{port}` has a const and is also fed by `{from}`: remove \
                  the const or the edge"
+            ),
+            ConstError::RuleBroken {
+                name,
+                node,
+                port,
+                breach,
+            } => write!(
+                f,
+                "const `{name}` was refused: node `{node}` port `{port}`: {breach}"
             ),
         }
     }
@@ -217,6 +236,52 @@ fn mismatch(node: &str, port: &str, ty: &TypeRef, value: &Lit) -> SolveError {
     })
 }
 
+/// A constant's number as a rule reads it, for a whole number or a float.
+fn number_of(value: &Lit) -> Option<(f64, bool)> {
+    match value {
+        Lit::Int(value) => Some(int_number(*value)),
+        Lit::Float(value) => Some(float_number(*value)),
+        _ => None,
+    }
+}
+
+/// The name each node's consts have in a patch, as the host keys the node: its label, or else its
+/// id with a count of the unlabelled nodes before it that share the id (`id#0`, `id#1`, ...).
+fn const_keys(nodes: &[Node]) -> Vec<String> {
+    let mut seen: BTreeMap<&str, u32> = BTreeMap::new();
+    nodes
+        .iter()
+        .map(|node| match &node.doc.label {
+            Some(label) => label.clone(),
+            None => {
+                let count = seen.entry(node.doc.id.as_str()).or_insert(0);
+                let key = format!("{}#{}", node.doc.id, *count);
+                *count += 1;
+                key
+            }
+        })
+        .collect()
+}
+
+/// The first refusal a constant's value gets from `rule`, in the words a patch gives too. A
+/// config's whole value is checked field by field against each field's own rule, with the field
+/// named, so only a number is checked.
+fn rule_broken(
+    name: String,
+    node: &str,
+    port: &str,
+    rule: &PortRule,
+    value: &Lit,
+) -> Option<ConstError> {
+    let breached = breach(rule, number_of(value)?)?;
+    Some(ConstError::RuleBroken {
+        name,
+        node: node.to_string(),
+        port: port.to_string(),
+        breach: breached.to_string(),
+    })
+}
+
 /// Puts a config field's own const into the packed config, so a backend reads one form.
 fn fold(
     consts: &mut BTreeMap<String, Lit>,
@@ -252,6 +317,7 @@ fn fold(
 
 pub fn run(work: &mut Work<'_>) {
     let catalog = work.catalog;
+    let keys = const_keys(&work.graph.nodes);
     let mut errors = Vec::new();
     // Each wired input, and where its edge comes from.
     let mut wired: BTreeMap<(usize, &str), String> = BTreeMap::new();
@@ -270,6 +336,7 @@ pub fn run(work: &mut Work<'_>) {
         .map(|((node, port), from)| ((node, port.to_string()), from))
         .collect();
     for (at, node) in work.graph.nodes.iter_mut().enumerate() {
+        let key = &keys[at];
         if node.doc.kind == NodeKindDoc::HostBridge {
             continue;
         }
@@ -305,10 +372,32 @@ pub fn run(work: &mut Work<'_>) {
             }
             let (ty, optional) = match (port, config) {
                 (Some(port), _) => (port.ty.clone(), port.optional),
-                (None, Some(config)) => (config.ty.clone(), false),
+                (None, Some(config)) => {
+                    for field in config.fields {
+                        let of_field = match value {
+                            Lit::Struct(values) => values.iter().find(|one| one.name == field.name),
+                            _ => None,
+                        };
+                        let port = format!("config.{}", field.name);
+                        let name = format!("{key}.config");
+                        if let Some(error) = of_field.and_then(|one| {
+                            rule_broken(name, &node.doc.id, &port, &field.rule, &one.value)
+                        }) {
+                            errors.push(SolveError::Consts(error));
+                        }
+                    }
+                    (config.ty.clone(), false)
+                }
                 (None, None) => match field() {
                     Some((config, field)) => {
                         if accepts(&field.ty, field.optional, value) {
+                            let port = format!("config.{name}");
+                            let named = format!("{key}.{name}");
+                            if let Some(error) =
+                                rule_broken(named, &node.doc.id, &port, &field.rule, value)
+                            {
+                                errors.push(SolveError::Consts(error));
+                            }
                             fields.push((config, name, value));
                         } else {
                             errors.push(mismatch(&node.doc.id, name, &field.ty, value));
@@ -341,6 +430,20 @@ pub fn run(work: &mut Work<'_>) {
             };
             if !accepts(&ty, optional, value) {
                 errors.push(mismatch(&node.doc.id, name, &ty, value));
+            }
+            if let Some(port) = port {
+                let rule = entry
+                    .decl
+                    .inputs
+                    .iter()
+                    .find(|one| one.name == port.name)
+                    .map(|one: &PortDecl| one.rule);
+                let named = format!("{key}.{name}");
+                if let Some(error) =
+                    rule.and_then(|rule| rule_broken(named, &node.doc.id, name, &rule, value))
+                {
+                    errors.push(SolveError::Consts(error));
+                }
             }
             node.consts.insert(name.clone(), value.clone());
         }

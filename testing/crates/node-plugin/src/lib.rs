@@ -97,8 +97,8 @@ fn first(bytes: &[u8]) -> u32 {
     u32::from(bytes[0]) + bytes.len() as u32
 }
 
-/// A node with an input a graph gives as a constant.
-#[node(id = "np.scale", inputs(x, by), outputs(y))]
+/// A node with an input a graph gives as a constant, which must be at least 1.
+#[node(id = "np.scale", inputs(x, port(name = "by", min = 1)), outputs(y))]
 fn scale(x: u32, by: u32) -> u32 {
     x.wrapping_mul(by)
 }
