@@ -144,10 +144,27 @@ consumer wrote it; nothing on `next` keeps it.
 A constant is decoded without keeping its text, bytes, lists, structs or enum names: the
 `Literal` a decode reads borrows them from the plan value. Three consumer-facing changes follow.
 
-- `Literal` takes a lifetime, `Literal<'a>`. A hand-written `FromLiteral` takes
-  `&Literal<'_>` instead of `&Literal`. The derives already emit the new form, so a
+- `Literal` takes a lifetime, `Literal<'a>`. A hand-written `FromLiteral` whose signature is
+  `fn from_literal(value: &Literal)` compiles unchanged: the elided lifetime is `&Literal<'_>`,
+  and matching `Literal::Str(s)`, `Literal::Struct(fields)` or `Literal::List(items)` and
+  copying out of them works as before. The derives emit the new form, so a
   `#[derive(FromLiteral)]` or `#[derive(NodeConfig)]` needs no source change.
+- `Setup::config_fields()` is gone (it built its `Literal`s by keeping them). Read one field of
+  a node's config with `setup.config_field(name)`, which gives the plan's `&Lit` borrowed, and
+  decode it as any other `Lit`; or decode the whole config with `read_config`.
 - `&'static str` and `&'static [u8]` no longer implement `FromLiteral`, since a decode can't hand
   out a borrow that outlives it. Decode into `String` or `Vec<u8>` instead.
 - `daedalus_cpu::literal_bytes_kept()` always reads 0. It is kept only for HeliOS's diagnostics,
   and is removed once they stop reading it (see TODO.md).
+
+## Owned declarations are built by constructor (a consumer break)
+
+`OwnedDecl`, `OwnedPort` and `OwnedConfig` are `#[non_exhaustive]`, so they grow without breaking a
+consumer again, and a struct literal no longer compiles. Build one with its constructor and set
+what else it needs:
+
+- `OwnedPort { name, ty, optional }` becomes `{ let mut port = OwnedPort::new(name, ty);
+  port.optional = optional; port }`.
+- `OwnedDecl { id, source, inputs, outputs, body, conversion: None }` becomes
+  `OwnedDecl::new(id, source, inputs, outputs, body)`; set `conversion` and the other fields on
+  the value when they are not empty.

@@ -174,3 +174,60 @@ fn the_planner_takes_the_shapes_and_refuses_the_wrong_ones() {
     assert!(planned("items", "t.sum", Lit::Int(1)).is_err());
     assert!(planned("gains", "t.span", gains(&[("low", Lit::Int(1))])).is_err());
 }
+
+/// A setup with `config` as the node's config constant, for [`Setup::config_field`].
+fn with_config<R>(config: &Lit, read: impl FnOnce(&Setup<'_>) -> R) -> R {
+    let consts = [ConstOf {
+        node: NODE,
+        port: "config",
+        value: config,
+    }];
+    read(&Setup {
+        node: NODE,
+        inputs: 0,
+        consts: &consts,
+        keep: &[],
+        wire_inputs: 0,
+        id: "test",
+        lent: &[],
+        readers: None,
+        plugin: false,
+    })
+}
+
+#[test]
+fn a_config_field_is_read_by_name_from_the_plan_value() {
+    let config = whole_gains();
+    with_config(&config, |setup| {
+        assert_eq!(setup.config_field("high"), Some(&Lit::Int(10)));
+        assert_eq!(
+            setup.config_field("taps"),
+            Some(&Lit::List(vec![Lit::Float(0.5), Lit::Int(1)]))
+        );
+        assert_eq!(setup.config_field("absent"), None);
+    });
+    with_config(&Lit::Int(3), |setup| {
+        assert_eq!(
+            setup.config_field("high"),
+            None,
+            "a config that is no struct"
+        );
+    });
+    let other = [ConstOf {
+        node: NODE,
+        port: "low",
+        value: &config,
+    }];
+    let setup = Setup {
+        node: NODE,
+        inputs: 1,
+        consts: &other,
+        keep: &[],
+        wire_inputs: 0,
+        id: "test",
+        lent: &[],
+        readers: None,
+        plugin: false,
+    };
+    assert_eq!(setup.config_field("high"), None, "a node with no config");
+}
