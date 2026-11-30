@@ -48,7 +48,7 @@ pub struct Port {
     pub ty: TypeRef,
     pub access: Access,
     pub optional: bool,
-    pub default: Option<Literal>,
+    pub default: Option<Literal<'static>>,
     /// Declared generic: its type came from unification, not the declaration.
     pub generic: bool,
 }

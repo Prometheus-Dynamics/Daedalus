@@ -26,7 +26,7 @@ pub struct NodeDef {
     pub label: Option<&'static str>,
     /// Names a backend to force this node onto it.
     pub backend: Option<&'static str>,
-    pub consts: &'static [(&'static str, Literal)],
+    pub consts: &'static [(&'static str, Literal<'static>)],
     pub fire: Option<&'static str>,
     pub reusable: Option<bool>,
     pub rate: Option<Rate>,
@@ -34,7 +34,7 @@ pub struct NodeDef {
     pub ui_id: Option<&'static str>,
     /// Port name to type key, for ports whose type the graph chooses.
     pub port_types: &'static [(&'static str, &'static str)],
-    pub metadata: &'static [(&'static str, Literal)],
+    pub metadata: &'static [(&'static str, Literal<'static>)],
 }
 
 impl NodeDef {
@@ -104,9 +104,9 @@ pub struct GroupDef {
     pub connects: &'static [(StagePort, StagePort)],
     pub inputs: &'static [(&'static str, &'static [StagePort])],
     pub outputs: &'static [(&'static str, StagePort)],
-    pub consts: &'static [(StagePort, Literal)],
+    pub consts: &'static [(StagePort, Literal<'static>)],
     /// Metadata a stage's node carries: stage name, key and value.
-    pub metadata: &'static [(&'static str, &'static str, Literal)],
+    pub metadata: &'static [(&'static str, &'static str, Literal<'static>)],
     /// The policy of the connects into a stage input, by that input. A connect not listed is
     /// `Fifo`; an entry no connect leads into is refused at expansion, so a misspelt one can't
     /// leave its edge `Fifo` unseen.

@@ -676,6 +676,7 @@ dependencies = [
 name = "daedalus-cpu"
 version = "3.0.1-dev"
 dependencies = [
+ "bumpalo",
  "daedalus-abi",
  "daedalus-backend",
  "daedalus-cpu-author",

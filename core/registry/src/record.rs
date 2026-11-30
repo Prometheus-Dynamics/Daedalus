@@ -46,10 +46,10 @@ pub enum TypeRef {
 /// never a limit: a value need not be a multiple of it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PortRule {
-    pub min: Option<Literal>,
-    pub max: Option<Literal>,
+    pub min: Option<Literal<'static>>,
+    pub max: Option<Literal<'static>>,
     /// How far one step of a control moves the value.
-    pub step: Option<Literal>,
+    pub step: Option<Literal<'static>>,
     /// The value must be odd.
     pub odd: bool,
     pub policy: &'static str,
@@ -80,7 +80,7 @@ pub struct PortDecl {
     pub optional: bool,
     /// An `Option` output.
     pub conditional: bool,
-    pub default: Option<Literal>,
+    pub default: Option<Literal<'static>>,
     pub label: &'static str,
     pub unit: &'static str,
     pub group: &'static str,

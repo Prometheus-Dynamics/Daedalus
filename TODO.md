@@ -187,6 +187,7 @@ Rows ruled 2026-11-21 to 2026-11-23, in working order. Each is its own PR. No br
 
 ## Held and parked
 
+- [ ] Remove `daedalus_cpu::literal_bytes_kept()` (always 0 since the borrowed `Literal`): held until HeliOS lib-ai (`backend/src/libs/lib-ai`) stops reading it; HeliOS is the user's tree, so the removal waits on the user's word.
 - [ ] Port rule, second PR (debt list "B15 PR B", not row B15 above): unordered rows as a borrowed `Literal` row, the rule checked at a patch, `CHECKERS` in `read_config`. Held: waits for the consumer's constants list. The first PR landed as #345.
 - [x] Node metrics over the service, Rust half: `StartConfig` gains `node_metrics` and `overhead_window` (capped), `TelemetryInfo` gains metric rows (names, units, sum, count, max; saturating) up to a byte budget with `metrics_omitted`, the Rust client and `daedalus-ctl`. Opened by the coordinator; next after K11.
 - [ ] Node metrics over the service, product half (the user's product branch; not started here): the C client, and every language driver that prints `inspect telemetry` (C, C++, Node, Java, Python) prints the metric list, with a conformance scenario whose node declares and reports a metric and a golden every driver matches.

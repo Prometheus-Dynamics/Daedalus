@@ -105,7 +105,7 @@ impl Decl {
         self
     }
 
-    pub fn defaulted(mut self, name: &str, ty: TypeRef, value: Literal) -> Decl {
+    pub fn defaulted(mut self, name: &str, ty: TypeRef, value: Literal<'static>) -> Decl {
         self.inputs.push(PortDecl {
             default: Some(value),
             ..PortDecl::new(leak_str(name), ty)

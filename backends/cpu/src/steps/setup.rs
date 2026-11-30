@@ -5,7 +5,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use core::mem::size_of;
+use bumpalo::Bump;
 use daedalus_backend::ConstOf;
 use daedalus_runner::Held;
 
@@ -50,25 +50,13 @@ impl Setup<'_> {
             .find(|one| one.node == self.node && one.port == port)
             .map(|one| one.value)
     }
-
-    /// The config's fields as literals, from its `config` struct. The planner folds a field set
-    /// by a const of its own into that struct, so this is the one form a plan gives.
-    pub fn config_fields(&self) -> Vec<(String, Literal)> {
-        self.value("config").and_then(fields_of).unwrap_or_default()
-    }
 }
 
-/// A config struct's fields as literals. `None` when the value is no struct.
-fn fields_of(value: &Lit) -> Option<Vec<(String, Literal)>> {
-    let Lit::Struct(all) = value else {
-        return None;
-    };
-    let fields = all.iter();
-    Some(
-        fields
-            .map(|field| (field.name.clone(), literal(&field.value)))
-            .collect(),
-    )
+/// The bytes decoding constants keeps for the life of this process. Always 0: a decode borrows
+/// from the plan value and frees its arena when it returns, so it keeps nothing. Kept only so a
+/// consumer that reads it still builds.
+pub fn literal_bytes_kept() -> usize {
+    0
 }
 
 /// Builds a node's config from the plan with `decode`, and registers `decode` for a value that
@@ -76,97 +64,88 @@ fn fields_of(value: &Lit) -> Option<Vec<(String, Literal)>> {
 pub fn read_config<C: Send + 'static>(
     setup: &Setup<'_>,
     consts: &mut Consts,
-    decode: impl Fn(&[(String, Literal)]) -> Result<C, String> + Send + Sync + 'static,
+    decode: impl Fn(&[(&str, Literal<'_>)]) -> Result<C, String> + Send + Sync + 'static,
 ) -> Result<C, String> {
-    let config = decode(&setup.config_fields())?;
+    let config = match setup.value("config") {
+        Some(value) => fields_of(value, &decode).unwrap_or_else(|| decode(&[]))?,
+        None => decode(&[])?,
+    };
     consts
         .live
         .read(setup.readers, setup.node, "config", move |value| {
-            let fields =
-                fields_of(value).ok_or_else(|| String::from("the config doesn't fit its type"))?;
-            let config: Box<dyn core::any::Any + Send> = Box::new(decode(&fields)?);
+            let config = fields_of(value, &decode)
+                .ok_or_else(|| String::from("the config doesn't fit its type"))??;
+            let config: Box<dyn core::any::Any + Send> = Box::new(config);
             Ok(Arrived::Config(config))
         });
     Ok(config)
 }
 
-/// Finds a field in [`Setup::config_fields`]' result.
-pub fn field<'a>(fields: &'a [(String, Literal)], name: &str) -> Option<&'a Literal> {
+/// Finds a field in a config's fields, as [`read_config`] passes them.
+pub fn field<'a, 'b>(fields: &'a [(&'b str, Literal<'b>)], name: &str) -> Option<&'a Literal<'b>> {
     fields
         .iter()
-        .find(|(field, _)| field == name)
+        .find(|(field, _)| *field == name)
         .map(|(_, value)| value)
 }
 
-/// How many bytes [`literal`] has kept for the life of the process.
-#[cfg(target_has_atomic = "ptr")]
-static KEPT: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
-
-#[inline]
-fn kept(bytes: usize) {
-    #[cfg(target_has_atomic = "ptr")]
-    KEPT.fetch_add(bytes, core::sync::atomic::Ordering::Relaxed);
-    #[cfg(not(target_has_atomic = "ptr"))]
-    let _ = bytes;
+/// Runs `decode` on a config struct's fields, each borrowed from `value` for the call. `None`
+/// when `value` is no struct.
+fn fields_of<C>(
+    value: &Lit,
+    decode: &impl Fn(&[(&str, Literal<'_>)]) -> Result<C, String>,
+) -> Option<Result<C, String>> {
+    let Lit::Struct(all) = value else {
+        return None;
+    };
+    let arena = Bump::new();
+    let fields = arena.alloc_slice_fill_iter(
+        all.iter()
+            .map(|field| (field.name.as_str(), borrow(&field.value, &arena))),
+    );
+    Some(decode(fields))
 }
 
-/// The bytes decoding constants has kept for the life of this process so far. It only grows. Numbers and bools add nothing; each decode of a text, a list,
-/// a struct or an enum adds its size, and a constant is decoded once when its step is built and
-/// once for each patch that changes it.
-pub fn literal_bytes_kept() -> usize {
-    #[cfg(target_has_atomic = "ptr")]
-    return KEPT.load(core::sync::atomic::Ordering::Relaxed);
-    #[cfg(not(target_has_atomic = "ptr"))]
-    0
+/// Decodes a plan value as a [`Literal`] that borrows from `value`, and calls `f` with it. Text,
+/// bytes and names are borrowed; a list's or a struct's slices live in an arena that is freed
+/// when this returns, so a decode keeps nothing: its output owns its own data.
+fn with_literal<R>(value: &Lit, f: impl FnOnce(&Literal<'_>) -> R) -> R {
+    let arena = Bump::new();
+    let literal = borrow(value, &arena);
+    f(&literal)
 }
 
-/// A plan value as the `'static` form a config reads. Text, lists, structs and enum names are
-/// kept for the life of the process, once per decode: [`literal_bytes_kept`] counts them.
-fn literal(value: &Lit) -> Literal {
+/// A plan value as a [`Literal`] borrowed from `value`, with any slices in `arena`.
+fn borrow<'a>(value: &'a Lit, arena: &'a Bump) -> Literal<'a> {
     match value {
         Lit::Unit => Literal::Unit,
-        Lit::Enum { name, payload } => {
-            kept(name.len() + payload.iter().len() * size_of::<Literal>());
-            let name: &'static str = Box::leak(name.clone().into_boxed_str());
-            let payload: Option<&'static Literal> = payload
-                .as_deref()
-                .map(|value| &*Box::leak(Box::new(literal(value))));
-            Literal::Enum(name, payload)
-        }
         Lit::Bool(value) => Literal::Bool(*value),
         Lit::Int(value) => Literal::Int(*value),
         Lit::Float(value) => Literal::Float(*value),
-        Lit::Str(value) => {
-            kept(value.len());
-            Literal::Str(Box::leak(value.clone().into_boxed_str()))
-        }
-        Lit::Bytes(value) => {
-            kept(value.len());
-            Literal::Bytes(Box::leak(value.clone().into_boxed_slice()))
-        }
+        Lit::Str(value) => Literal::Str(value.as_str()),
+        Lit::Bytes(value) => Literal::Bytes(value.as_slice()),
         Lit::List(values) => {
-            kept(values.len() * size_of::<Literal>());
-            let all: Vec<Literal> = values.iter().map(literal).collect();
-            Literal::List(Box::leak(all.into_boxed_slice()))
+            Literal::List(arena.alloc_slice_fill_iter(values.iter().map(|one| borrow(one, arena))))
         }
-        Lit::Struct(fields) => {
-            let names: usize = fields.iter().map(|field| field.name.len()).sum();
-            kept(names + fields.len() * size_of::<(&'static str, Literal)>());
-            let all: Vec<(&'static str, Literal)> = fields
-                .iter()
-                .map(|field| {
-                    let name: &'static str = Box::leak(field.name.clone().into_boxed_str());
-                    (name, literal(&field.value))
-                })
-                .collect();
-            Literal::Struct(Box::leak(all.into_boxed_slice()))
-        }
+        Lit::Struct(fields) => Literal::Struct(
+            arena.alloc_slice_fill_iter(
+                fields
+                    .iter()
+                    .map(|field| (field.name.as_str(), borrow(&field.value, arena))),
+            ),
+        ),
+        Lit::Enum { name, payload } => Literal::Enum(
+            name.as_str(),
+            payload
+                .as_deref()
+                .map(|value| &*arena.alloc(borrow(value, arena))),
+        ),
     }
 }
 
 impl<T: FromLiteral + 'static> LitOf<T> {
     pub const DECODE: Option<fn(&Lit) -> Option<T>> =
-        Some(|value| T::from_literal(&literal(value)).ok());
+        Some(|value| with_literal(value, |literal| T::from_literal(literal).ok()));
 }
 
 /// One constant per fixed input that has one, and where a later value for one arrives. Empty
@@ -293,4 +272,34 @@ pub fn store_const<T: Send + Sync + 'static>(
             held(value, &name, kind).map(|held| Arrived::Input(at, held))
         });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::mem::size_of;
+
+    /// A list of `n` integers, as a plan gives a large list constant.
+    fn list(n: usize) -> Lit {
+        Lit::List((0..n).map(|at| Lit::Int(at as i64)).collect())
+    }
+
+    /// A decode's arena is the same size on every patch of one constant, so it is bounded by
+    /// the value and not by the number of patches. [`with_literal`] frees its arena when it
+    /// returns, so nothing a decode allocates outlives the decode; the arena's allocated bytes
+    /// are what can be read here.
+    #[test]
+    fn the_decode_arena_is_the_same_size_on_every_patch() {
+        let value = list(10_000);
+        let arena = Bump::new();
+        let _ = borrow(&value, &arena);
+        let first = arena.allocated_bytes();
+        assert!(first >= 10_000 * size_of::<Literal<'_>>());
+        for _ in 0..1_000 {
+            let arena = Bump::new();
+            let decoded = borrow(&value, &arena);
+            assert_eq!(arena.allocated_bytes(), first);
+            assert!(matches!(decoded, Literal::List(items) if items.len() == 10_000));
+        }
+    }
 }
