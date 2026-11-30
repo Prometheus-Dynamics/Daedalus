@@ -71,13 +71,33 @@ pub struct OwnedRule {
     pub policy: String,
 }
 
-/// [`ConfigDecl`], owned. A promoted config has nothing to check of its own: its checks are the
-/// code of the place it was declared in, which did not arrive with it.
+/// [`ConfigDecl`], owned. A promoted config has no check of its own to run: its checks are the
+/// code of the place it was declared in, which did not arrive with it. What that code found
+/// when it ran there arrives as `faults`, and [`Registry::config_faults`] reports them as it
+/// reports a linked config's. Built with [`OwnedConfig::new`] and its fields set after, so a
+/// field added later breaks no one.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct OwnedConfig {
     pub name: String,
     pub ty: TypeRef,
     pub fields: Vec<OwnedPort>,
+    /// The faults the config's own check found where it was declared, each as the field (empty
+    /// for the config as a whole) and what is wrong. Empty when it found none, and when the maker
+    /// ran no check: one built before a check's faults crossed sends none.
+    pub faults: Vec<(String, String)>,
+}
+
+impl OwnedConfig {
+    /// A config of its name, type and fields, with no faults.
+    pub fn new(name: impl Into<String>, ty: TypeRef, fields: Vec<OwnedPort>) -> OwnedConfig {
+        OwnedConfig {
+            name: name.into(),
+            ty,
+            fields,
+            faults: Vec::new(),
+        }
+    }
 }
 
 /// [`FanInDecl`], owned.
@@ -365,6 +385,15 @@ impl Registry {
     pub fn register_owned(&mut self, decl: OwnedDecl) -> Result<(), RegError> {
         let key = format!("{decl:?}");
         let ports_only = decl.ports_only.clone();
+        let faults: Vec<(String, String, String)> = decl
+            .config
+            .iter()
+            .flat_map(|config| {
+                let name = &config.name;
+                let faults = config.faults.iter();
+                faults.map(|(field, what)| (name.clone(), field.clone(), what.clone()))
+            })
+            .collect();
         let record = {
             let mut known = promoted().lock().unwrap_or_else(PoisonError::into_inner);
             match known.get(&key) {
@@ -379,6 +408,9 @@ impl Registry {
         self.register(record)?;
         if let Some(words) = ports_only {
             self.mark_ports_only(record, words);
+        }
+        if !faults.is_empty() {
+            self.mark_config_faults(record, faults);
         }
         Ok(())
     }

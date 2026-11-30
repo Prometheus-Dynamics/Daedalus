@@ -83,8 +83,20 @@ What such a node gets, and what it does not yet:
   constant of the region's nodes with the view it compiles, in the form a stored plan keeps it,
   and the node's step decodes it as a linked step does. A config reaches it as it reaches a
   linked node: the planner folds the graph's config and each field set by its own name into
-  the node's `config` constant, with the declared defaults for the rest. A constant changed while the graph runs (`patch_const`) is not offered to the plugin yet, and
-  is refused as one no step reads.
+  the node's `config` constant, with the declared defaults for the rest.
+- A constant changed while the graph runs (`LoadedHost::patch_const`) reaches the node as it
+  reaches the node linked. The node's step registers how each of its constants and its config
+  is decoded, as a linked step does, and the plugin's compile hands the host a `PatchC`
+  (`daedalus_abi`) in the view's `patch` room. The host offers the value through it in the form
+  a stored plan keeps it; the step decodes it there and then, so a value that doesn't fit is
+  refused in the node's own words and the old one stays; and the next tick sees it, with the
+  node's state kept. A config is patched whole. The offer may come from any host thread while
+  the step runs, and lands whole on a later tick. A panic decoding it is caught in the plugin
+  and refuses the value in words (`the plugin panicked taking the value: ...`); nothing unwinds
+  across. The host releases the `PatchC` once, and an offer after the step is gone finds no
+  reader. A plugin built before this has no `patch` in its view's shape, and a patch of its
+  node's constant is refused: `` `<plugin>` was built before constants could be patched
+  across; build it again ``.
 - A plugin that cannot build a node's step says why, and the words reach the host's refusal:
   `backend node-plugin refused: np.sum takes a fan-in, which a plugin's node cannot yet`.
 - The entry carries each node's whole declaration: its id, summary and description, when it
@@ -97,7 +109,11 @@ What such a node gets, and what it does not yet:
   is skipped, a tag absent is that field's empty value, and the host refuses malformed bytes
   in words naming the node and the field. Where it is declared and who provides it are the
   plugin's: its name, with no version. A config's own check (`#[validate]`) is code and does
-  not cross. A plugin built before declarations crossed gives its nodes' ports alone, and a
+  not cross, but its result does: the entry runs each config's `self_check` as it is written,
+  and each fault crosses with the config, so `Registry::config_faults` reports a plugin's node
+  in the words it uses for the node linked. A plugin built before faults crossed sends none:
+  its configs read as having no fault, which means no check ran, not that one passed. A plugin
+  built before declarations crossed gives its nodes' ports alone, and a
   graph that gives such a node a config is refused: `` `<plugin>` was built before node
   declarations crossed; build it again ``.
 - No fan-in. No merging with other nodes, of the host or of the plugin: each node is a step.

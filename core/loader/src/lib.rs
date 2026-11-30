@@ -19,6 +19,8 @@ mod foreign;
 mod generation;
 mod open;
 mod owned;
+mod patch;
+mod pinned;
 mod pod;
 mod records;
 mod retry;

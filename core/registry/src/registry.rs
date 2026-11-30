@@ -20,6 +20,9 @@ pub struct Entry {
     resolved: BTreeMap<&'static str, TypeRef>,
     /// Why the declaration is its ports alone, for one that arrived so.
     ports_only: Option<String>,
+    /// What a config's own check found where the declaration was made, for one that arrived at
+    /// run time: the config, the field and what is wrong.
+    config_faults: Vec<(String, String, String)>,
 }
 
 impl Entry {
@@ -154,6 +157,7 @@ impl Registry {
                     bodies: vec![body],
                     resolved: updates.into_iter().collect(),
                     ports_only: None,
+                    config_faults: Vec::new(),
                 },
             );
             return Ok(());
@@ -205,6 +209,20 @@ impl Registry {
         }
     }
 
+    /// Keeps on the entry of `record`, when its declaration is that record's, the faults its
+    /// configs' own checks found where it was declared.
+    pub(crate) fn mark_config_faults(
+        &mut self,
+        record: &'static NodeRecord,
+        faults: Vec<(String, String, String)>,
+    ) {
+        if let Some(entry) = self.entries.get_mut(record.decl.id)
+            && core::ptr::eq(entry.decl, record.decl)
+        {
+            entry.config_faults = faults;
+        }
+    }
+
     pub fn entry(&self, id: &str) -> Option<&Entry> {
         self.entries.get(id)
     }
@@ -214,20 +232,29 @@ impl Registry {
     /// declared default is the value `Default` gives it. Returns one line for each fault, naming
     /// the node, the config and the field. Empty when every config is consistent: a consumer
     /// asserts that in one test.
+    ///
+    /// A declaration that arrived at run time, from a plugin, has no check here to run: the
+    /// faults its maker's check found where it was built arrived with it, and are reported in
+    /// the same words. A maker built before those crossed sent none, so its configs read as
+    /// having none: no check ran, which is not that one passed.
     pub fn config_faults(&self) -> Vec<String> {
         let mut faults = Vec::new();
         for entry in self.entries() {
+            let mut fault = |config: &str, field: &str, what: &dyn core::fmt::Display| {
+                let place = match field {
+                    "" => String::new(),
+                    field => format!(" field `{field}`"),
+                };
+                faults.push(format!(
+                    "node `{}` config `{config}`{place}: {what}",
+                    entry.decl.id
+                ));
+            };
             for config in entry.decl.config {
-                (config.self_check)(&mut |field, what| {
-                    let place = match field {
-                        "" => String::new(),
-                        field => format!(" field `{field}`"),
-                    };
-                    faults.push(format!(
-                        "node `{}` config `{}`{place}: {what}",
-                        entry.decl.id, config.name
-                    ));
-                });
+                (config.self_check)(&mut |field, what| fault(config.name, field, &what));
+            }
+            for (config, field, what) in &entry.config_faults {
+                fault(config, field, what);
             }
         }
         faults

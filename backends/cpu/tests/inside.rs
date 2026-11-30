@@ -122,7 +122,7 @@ fn maker(record: &NodeRecord) -> Step {
         inner_outputs: &[0],
         ..Place::default()
     };
-    boundary_step(record, 0, &place)
+    boundary_step(record, 0, &place, &Default::default())
         .expect("the maker builds")
         .0
 }
@@ -133,7 +133,7 @@ fn reader(record: &NodeRecord) -> Step {
         inner_inputs: &[0],
         ..Place::default()
     };
-    boundary_step(record, 1, &place)
+    boundary_step(record, 1, &place, &Default::default())
         .expect("the reader builds")
         .0
 }

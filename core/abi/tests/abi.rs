@@ -111,6 +111,7 @@ const PINNED: &[(&str, u64)] = &[
     ("ForeignRecord", 11385974478615425164),
     ("ForeignEntry", 884246115859002995),
     ("DecodeC", 7256227578468563872),
+    ("PatchC", 13155624005890863951),
 ];
 
 #[cfg(target_pointer_width = "64")]

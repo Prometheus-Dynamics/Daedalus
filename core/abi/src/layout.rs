@@ -10,8 +10,6 @@
 use core::mem::{align_of, offset_of, size_of};
 
 #[cfg(not(daedalus_abi_baseline))]
-use crate::DecodeC;
-#[cfg(not(daedalus_abi_baseline))]
 use crate::foreign::ForeignEntry;
 use crate::foreign::{ForeignHandle, ForeignInterfaceInfo, ForeignOwner};
 use crate::foreign_cell::ForeignRecord;
@@ -21,6 +19,8 @@ use crate::{
     HandedRecord, Handle, InnerEdgeC, MetricCell, NodeC, PluginEntry, PortC, RegionView, Slot,
     Slots, Status, Step, StepCx, StepEnd, Text, UnitOut,
 };
+#[cfg(not(daedalus_abi_baseline))]
+use crate::{DecodeC, PatchC};
 
 /// FNV-1a over the words, each as little-endian bytes.
 pub const fn layout_hash(words: &[u64]) -> u64 {
@@ -115,7 +115,7 @@ pub const SHAPES: &[ShapeInfo] = shapes! {
     17 growable NodeC { id, source, backend, text, inputs, input_count, outputs, output_count }
     18 frozen BoundaryPort { node, port, reserved, type_index, slot }
     #[cfg(not(daedalus_abi_baseline))]
-    19 growable RegionView { nodes, node_count, inputs, input_count, outputs, output_count | consts, const_count, reason, reason_cap, reason_len, edges, edge_count, decodes, decode_cap, decode_words, decode_words_cap, decode_len }
+    19 growable RegionView { nodes, node_count, inputs, input_count, outputs, output_count | consts, const_count, reason, reason_cap, reason_len, edges, edge_count, decodes, decode_cap, decode_words, decode_words_cap, decode_len, patch }
     #[cfg(daedalus_abi_baseline)]
     19 growable RegionView { nodes, node_count, inputs, input_count, outputs, output_count }
     20 frozen UnitOut { step, node, reserved }
@@ -137,6 +137,8 @@ pub const SHAPES: &[ShapeInfo] = shapes! {
     32 frozen ForeignEntry { info, vtable }
     #[cfg(not(daedalus_abi_baseline))]
     33 frozen DecodeC { node, port, ty, reason }
+    #[cfg(not(daedalus_abi_baseline))]
+    34 frozen PatchC { data, offer, reads, release }
 };
 
 const COUNT: usize = SHAPES.len();

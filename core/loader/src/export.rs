@@ -51,6 +51,8 @@ pub struct Ask<'a> {
     pub inner_outputs: &'a [u16],
     /// The decodes the step says it makes, for the host's `explain_plan`.
     decoded: &'a core::cell::RefCell<Vec<(u32, u16, String, String)>>,
+    /// What the compile's steps read later values for their constants through.
+    patches: &'a core::cell::RefCell<Vec<std::sync::Arc<dyn daedalus_backend::Repatch>>>,
 }
 
 impl Ask<'_> {
@@ -60,6 +62,15 @@ impl Ask<'_> {
         self.decoded
             .borrow_mut()
             .push((self.position, port, ty.to_string(), reason.to_string()));
+    }
+
+    /// Says how a later value reaches the constants this step reads, so a host's `patch_const`
+    /// reaches it while the graph runs: one of this compile's, by the node's place in the region
+    /// and the port. A step that says nothing has its constants fixed as it is built, and a patch
+    /// of one is refused by name. Offers may come from any thread while the step runs, and a
+    /// panic taking one is caught and refuses the value in words.
+    pub fn patch(&self, patch: std::sync::Arc<dyn daedalus_backend::Repatch>) {
+        self.patches.borrow_mut().push(patch);
     }
 }
 
@@ -665,6 +676,7 @@ unsafe extern "C" fn compile_at<P: PluginSpec, const I: usize>(
         let (consts, edges) = unsafe { (view.consts(), view.edges()) };
         let mut steps = Vec::with_capacity(taken.len());
         let decoded = core::cell::RefCell::new(Vec::new());
+        let patches = core::cell::RefCell::new(Vec::new());
         for (position, node) in taken {
             let step = match node {
                 Body::Run(node) => Step::boxed(NodeStep {
@@ -696,6 +708,7 @@ unsafe extern "C" fn compile_at<P: PluginSpec, const I: usize>(
                         inner_inputs: &inner_inputs,
                         inner_outputs: &inner_outputs,
                         decoded: &decoded,
+                        patches: &patches,
                     };
                     match (made.make)(made.data, &ask) {
                         Ok(step) => step,
@@ -739,6 +752,9 @@ unsafe extern "C" fn compile_at<P: PluginSpec, const I: usize>(
         // SAFETY: the view's room for decodes is the host's, valid for the call, and the texts
         // live until this function returns.
         unsafe { view.report_decodes(&said) };
+        // Last, once nothing can refuse: a `PatchC` handed over is the host's to release.
+        // SAFETY: the view's room for it is the host's, valid for the call.
+        unsafe { crate::patch::hand_over(view, patches.into_inner()) };
         Status::OK
     })
 }

@@ -34,10 +34,15 @@ pub struct Place<'a> {
 /// it is. Refused, in words, for a body that is not a CPU function, a node with a fan-in, a port
 /// on the boundary whose type has no crossing form, and a constant that does not fit its port.
 /// With the step, the inputs it decodes as it reads them.
+///
+/// The step registers in `readers` how each of its constants and its config is decoded, as a
+/// linked node's does, so a later value offered through them (`Readers::into_patch`) reaches it
+/// while the graph runs.
 pub fn boundary_step(
     record: &NodeRecord,
     node: u32,
     place: &Place<'_>,
+    readers: &Readers,
 ) -> Result<(Step, Vec<daedalus_backend::Decode>), String> {
     let id = record.decl.id;
     let Some(cpu) = record.body.code.downcast_ref::<CpuBody>() else {
@@ -103,6 +108,5 @@ pub fn boundary_step(
         lent: &[],
         offered: &[],
     };
-    step_of(index, &body, &cx, &wiring, &Readers::default())
-        .map_err(|refusal| refusal.reason.to_string())
+    step_of(index, &body, &cx, &wiring, readers).map_err(|refusal| refusal.reason.to_string())
 }
