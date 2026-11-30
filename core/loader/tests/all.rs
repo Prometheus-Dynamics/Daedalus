@@ -7,6 +7,8 @@
 mod alloc;
 #[path = "codec.rs"]
 mod codec;
+#[path = "decl.rs"]
+mod decl;
 #[path = "foreign.rs"]
 mod foreign;
 #[path = "forward.rs"]

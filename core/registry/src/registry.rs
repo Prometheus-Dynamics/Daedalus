@@ -18,6 +18,8 @@ pub struct Entry {
     pub bodies: Vec<&'static BodyRecord>,
     /// Input and output port types, once known. A `TypeRef::Body` port fills in on first join.
     resolved: BTreeMap<&'static str, TypeRef>,
+    /// Why the declaration is its ports alone, for one that arrived so.
+    ports_only: Option<String>,
 }
 
 impl Entry {
@@ -27,6 +29,12 @@ impl Entry {
             .get(port.name)
             .cloned()
             .unwrap_or_else(|| port.ty.clone())
+    }
+
+    /// For a declaration that arrived as its ports alone, from a maker built before the rest of
+    /// a declaration crossed, the words a graph that gives it anything else is refused with.
+    pub fn ports_only(&self) -> Option<&str> {
+        self.ports_only.as_deref()
     }
 
     pub fn body(&self, backend: &str) -> Option<&'static BodyRecord> {
@@ -145,6 +153,7 @@ impl Registry {
                     decl,
                     bodies: vec![body],
                     resolved: updates.into_iter().collect(),
+                    ports_only: None,
                 },
             );
             return Ok(());
@@ -183,6 +192,16 @@ impl Registry {
             Ok(())
         } else {
             Err(errors)
+        }
+    }
+
+    /// Marks the entry of `record`, when its declaration is that record's, as one that arrived
+    /// as its ports alone, with the words a graph that gives it more is refused with.
+    pub(crate) fn mark_ports_only(&mut self, record: &'static NodeRecord, words: String) {
+        if let Some(entry) = self.entries.get_mut(record.decl.id)
+            && core::ptr::eq(entry.decl, record.decl)
+        {
+            entry.ports_only = Some(words);
         }
     }
 

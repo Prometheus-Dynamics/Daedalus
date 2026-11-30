@@ -98,7 +98,7 @@ impl Loader {
         TABLES_HELD.fetch_add(1, Ordering::Relaxed);
         // SAFETY: the entry's nodes and backends are read while the library is held by
         // `generation`, which the loop below keeps alive through every backend it hands out.
-        let read = unsafe { read_entry(&opened.entry, &opened.shapes, &path, &generation) };
+        let read = unsafe { read_entry(&opened.entry, &opened.shapes, &path, &name, &generation) };
         // SAFETY: as above, for the entry's codecs.
         let codec_read = unsafe { read_codecs(&opened.entry, &opened.shapes, &path, &generation) };
         // The host has copied what it needs, so the plugin takes its tables back now, whether or
@@ -149,6 +149,7 @@ unsafe fn read_entry(
     entry: &daedalus_abi::PluginEntry,
     shapes: &[daedalus_abi::ShapeDesc],
     path: &Path,
+    plugin: &str,
     generation: &Arc<Generation>,
 ) -> Result<(Vec<OwnedDecl>, Vec<Backend>), LoadError> {
     // SAFETY: the entry declares `node_count` nodes at `nodes`, valid while the library is held,
@@ -157,7 +158,7 @@ unsafe fn read_entry(
     let mut nodes = Vec::with_capacity(declared.len());
     for node in &declared {
         // SAFETY: each node comes from the entry this function was given.
-        nodes.push(unsafe { read_node(node, path)? });
+        nodes.push(unsafe { read_node(node, path, plugin)? });
     }
     // SAFETY: as above, for the `backend_count` tables at `backends`.
     let tables = unsafe {

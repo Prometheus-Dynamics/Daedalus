@@ -64,14 +64,31 @@ fn ports(node: &str, side: &str, decls: &[PortDecl]) -> Result<&'static [PortDef
     Ok(kept(ports).as_slice())
 }
 
-/// Whether every port of every record has a type with a key of its own, which an entry can
-/// name. [`export_nodes!`] checks it as the plugin builds, so a node an entry can't declare is a
+/// Whether every port of every record, every field of its config and its fan-in, has a type
+/// with a key of its own, which an entry can name. [`export_nodes!`] checks it as the plugin builds, so a node an entry can't declare is a
 /// build error, not a plugin a host refuses.
 pub const fn every_port_keyed(records: &[&NodeRecord]) -> bool {
     let mut at = 0;
     while at < records.len() {
-        if !keyed(records[at].decl.inputs) || !keyed(records[at].decl.outputs) {
+        let decl = records[at].decl;
+        if !keyed(decl.inputs) || !keyed(decl.outputs) {
             return false;
+        }
+        let mut config = 0;
+        while config < decl.config.len() {
+            if !matches!(decl.config[config].ty, TypeRef::Key(_))
+                || !keyed(decl.config[config].fields)
+            {
+                return false;
+            }
+            config += 1;
+        }
+        let mut fanin = 0;
+        while fanin < decl.fanin.len() {
+            if !matches!(decl.fanin[fanin].ty, TypeRef::Key(_)) {
+                return false;
+            }
+            fanin += 1;
         }
         at += 1;
     }
@@ -126,6 +143,10 @@ pub fn definition(
 ) -> Result<&'static PluginDef, String> {
     let mut made = Vec::with_capacity(records.len());
     for record in records {
+        // The entry writes each declaration as the host asks for it; one that can't be written
+        // is refused here, in words, before the plugin is ever described.
+        daedalus_loader::decl::write_decl(record.decl)
+            .map_err(|why| format!("node `{}` can't be exported: {why}", record.decl.id))?;
         made.push(MadeNode {
             id: record.decl.id,
             source: name,
@@ -134,6 +155,7 @@ pub fn definition(
             outputs: ports(record.decl.id, "output", record.decl.outputs)?,
             make,
             data: kept(*record),
+            decl: Some(record.decl),
         });
     }
     let backends: &'static [&'static str] = kept([name]);

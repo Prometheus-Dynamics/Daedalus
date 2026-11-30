@@ -263,26 +263,17 @@ pub fn registry() -> Registry {
     for (id, ty) in nodes.into_iter().chain(echoes) {
         let id = id.as_str();
         registry
-            .register_owned(OwnedDecl {
-                id: id.to_string(),
-                source: "listen test".to_string(),
-                inputs: vec![OwnedPort {
-                    name: "in".to_string(),
-                    ty: ty(),
-                    optional: false,
-                }],
-                outputs: vec![OwnedPort {
-                    name: "out".to_string(),
-                    ty: ty(),
-                    optional: false,
-                }],
-                body: OwnedBody {
+            .register_owned(OwnedDecl::new(
+                id.to_string(),
+                "listen test",
+                vec![OwnedPort::new("in", ty())],
+                vec![OwnedPort::new("out", ty())],
+                OwnedBody {
                     backend: "t".to_string(),
                     text: id.to_string(),
                     code: None,
                 },
-                conversion: None,
-            })
+            ))
             .unwrap();
     }
     registry

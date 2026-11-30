@@ -10,8 +10,10 @@ mod adapter;
 mod bytes_move;
 mod codec;
 mod convert;
+pub mod decl;
 mod entry;
 pub mod export;
+mod export_macros;
 #[cfg(not(daedalus_abi_baseline))]
 mod foreign;
 mod generation;

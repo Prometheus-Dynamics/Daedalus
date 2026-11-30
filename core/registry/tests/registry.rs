@@ -283,25 +283,18 @@ fn an_offer_lists_only_nodes_with_a_body_for_the_backend() {
 #[test]
 fn an_owned_declaration_joins_like_a_record() {
     let mut registry = registered(&[&CPU]);
-    let worker = |backend: &str, port: &str| OwnedDecl {
-        id: "demo.blur".into(),
-        source: "worker.py:1".into(),
-        inputs: vec![OwnedPort {
-            name: "in".into(),
-            ty: U8,
-            optional: false,
-        }],
-        outputs: vec![OwnedPort {
-            name: port.into(),
-            ty: U8,
-            optional: false,
-        }],
-        body: OwnedBody {
-            backend: backend.into(),
-            text: String::new(),
-            code: None,
-        },
-        conversion: None,
+    let worker = |backend: &str, port: &str| {
+        OwnedDecl::new(
+            "demo.blur",
+            "worker.py:1",
+            vec![OwnedPort::new("in", U8)],
+            vec![OwnedPort::new(port, U8)],
+            OwnedBody {
+                backend: backend.into(),
+                text: String::new(),
+                code: None,
+            },
+        )
     };
     registry.register_owned(worker("process", "out")).unwrap();
     assert_eq!(registry.entry("demo.blur").unwrap().bodies.len(), 2);

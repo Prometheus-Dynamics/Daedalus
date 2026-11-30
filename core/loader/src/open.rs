@@ -34,6 +34,13 @@ pub enum LoadError {
     },
     /// A string in the entry is not UTF-8, or a port type key is not valid.
     BadText { path: PathBuf, what: &'static str },
+    /// A node's declaration in the entry can't be read: it is malformed, or too long, or too
+    /// deep. The node is named, and the field.
+    BadDecl {
+        path: PathBuf,
+        node: String,
+        why: crate::decl::DeclError,
+    },
     /// A node could not join the registry.
     Register {
         path: PathBuf,
@@ -88,6 +95,11 @@ impl fmt::Display for LoadError {
             LoadError::BadText { path, what } => {
                 write!(f, "{}: {what} is not valid text", path.display())
             }
+            LoadError::BadDecl { path, node, why } => write!(
+                f,
+                "{}: the declaration of node `{node}` can't be read: {why}",
+                path.display()
+            ),
             LoadError::Register { path, error } => write!(f, "{}: {error}", path.display()),
             LoadError::Stopped { path } => write!(f, "{}: loading was stopped", path.display()),
             LoadError::Compile { backend, status } => {
@@ -233,6 +245,7 @@ pub(crate) unsafe fn open_library(
 ///
 /// # Safety
 /// The entry's `refusal`, when set, must be `len` bytes in a library that is still loaded.
+#[cfg_attr(daedalus_abi_baseline, allow(unused_variables))]
 unsafe fn refusal(entry: &PluginEntry) -> String {
     #[cfg(not(daedalus_abi_baseline))]
     if !entry.refusal.ptr.is_null() && entry.refusal.len > 0 {

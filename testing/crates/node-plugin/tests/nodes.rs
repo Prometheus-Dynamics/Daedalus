@@ -1,7 +1,7 @@
 //! A crate of `#[node]` functions loaded as a plugin gives what the same crate gives linked in:
-//! the same outputs, state kept across a reload, a node's own metrics, the constants and config
-//! a graph gives a node, a value with no crossing form between two of its nodes, and a refusal in
-//! the plugin's own words.
+//! every part of each node's declaration, the same outputs, state kept across a reload, a node's
+//! own metrics, the constants and config a graph gives a node, a value with no crossing form
+//! between two of its nodes, and a refusal in the plugin's own words.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -153,22 +153,31 @@ fn a_reload_keeps_the_state_of_a_plugins_node() {
 }
 
 #[test]
-fn a_plugins_node_runs_though_its_metrics_do_not_cross_yet() {
+fn a_plugins_node_reports_its_metrics_as_it_does_linked() {
     let _inside = inside();
     let plugin = plugin_of();
     let graph = chain(&[("np.counted", "x", "y")]);
-    let options = LoadOptions {
+    let options = || LoadOptions {
         node_metrics: true,
         ..LoadOptions::default()
     };
-    let mut host = LoadedHost::load(loaded(&plugin, &graph), options).expect("the plan loads");
+    let mut from_file =
+        LoadedHost::load(loaded(&plugin, &graph), options()).expect("the plan loads");
+    let mut built_in = LoadedHost::load(linked(&graph), options()).expect("the plan loads");
     for x in [4u32, 6] {
-        assert_eq!(through(&mut host, x), Some(x));
+        assert_eq!(through(&mut from_file, x), Some(x));
+        assert_eq!(through(&mut built_in, x), Some(x));
     }
-    // The plugin's entry does not carry a node's metrics yet, so the host has none to list
-    // and gives the body no cells: the body's reports go nowhere, and the node still runs.
-    assert!(host.metrics().is_empty());
-    assert!(host.metric_rows().is_empty());
+    // The entry carries the node's metrics, so the host lists them and gives the body its
+    // cells, and the body's reports land as they do linked.
+    assert_eq!(from_file.metrics(), built_in.metrics());
+    let rows = from_file.metric_rows();
+    assert_eq!(rows, built_in.metric_rows());
+    let seen: Vec<(&str, u64, u64, u64)> = rows
+        .iter()
+        .map(|row| (row.name.as_str(), row.sum, row.count, row.max))
+        .collect();
+    assert_eq!(seen, [("seen", 10, 2, 6)]);
 }
 
 #[test]
@@ -252,26 +261,114 @@ fn plugin_of() -> Arc<Plugin> {
 }
 
 #[test]
-fn a_plugins_config_is_refused_by_the_planner_until_the_entry_carries_its_fields() {
+fn a_config_reaches_a_plugins_node_as_it_reaches_it_linked() {
     let _inside = inside();
     let field = |name: &str, value| LitField {
         name: name.to_string(),
         value: Lit::Int(value),
     };
-    let mut graph = chain(&[("np.shifted", "x", "y")]);
-    let config = Lit::Struct(vec![field("add", 4), field("then_double", 1)]);
-    graph.nodes[1].consts.insert("config".to_string(), config);
-    // Linked, the config is read.
-    assert_eq!(through(&mut host(linked(&graph)), 1), Some(10));
-    // From the file, the entry names the node's ports and not its config's fields, so the
-    // planner has nothing to fit the config to.
     let plugin = plugin_of();
-    let mut registry = Registry::new();
-    plugin.join(&mut registry).expect("the plugin's nodes join");
-    let backend = PluginBackend::new(Arc::clone(&plugin), 0);
-    let error = plan(&graph, &registry, &[&backend], &Config::default())
-        .expect_err("a config the entry does not describe is refused");
-    assert!(format!("{error:?}").contains("NoPortOrField"), "{error:?}");
+    // The config whole, one field of it by its own name, and none: the declared defaults.
+    let mut whole = chain(&[("np.shifted", "x", "y")]);
+    let config = Lit::Struct(vec![field("add", 4), field("then_double", 1)]);
+    whole.nodes[1].consts.insert("config".to_string(), config);
+    let mut one = chain(&[("np.shifted", "x", "y")]);
+    one.nodes[1]
+        .consts
+        .insert("then_double".to_string(), Lit::Int(1));
+    let none = chain(&[("np.shifted", "x", "y")]);
+    for (graph, at_one) in [(&whole, 10), (&one, 4), (&none, 2)] {
+        let mut from_file = host(loaded(&plugin, graph));
+        let mut built_in = host(linked(graph));
+        assert_eq!(through(&mut from_file, 1), Some(at_one));
+        for x in [0u32, 7, 1000] {
+            assert_eq!(
+                through(&mut from_file, x),
+                through(&mut built_in, x),
+                "x = {x}"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_declaration_arrives_from_the_plugin_as_it_is_linked() {
+    let _inside = inside();
+    let plugin = plugin_of();
+    let mut from_file = Registry::new();
+    plugin
+        .join(&mut from_file)
+        .expect("the plugin's nodes join");
+    let mut built_in = Registry::new();
+    built_in.register_all(&NODES).expect("the nodes register");
+    for record in NODES {
+        let id = record.decl.id;
+        let linked = built_in.entry(id).expect("linked").decl;
+        let entry = from_file.entry(id).expect("from the plugin");
+        let loaded = entry.decl;
+        assert_eq!(entry.ports_only(), None, "{id}");
+        assert_eq!(loaded.id, linked.id);
+        assert_eq!(loaded.summary, linked.summary, "{id}");
+        assert_eq!(loaded.description, linked.description, "{id}");
+        assert_eq!(loaded.inputs, linked.inputs, "{id}");
+        assert_eq!(loaded.outputs, linked.outputs, "{id}");
+        assert_eq!(loaded.config, linked.config, "{id}");
+        assert_eq!(loaded.fanin, linked.fanin, "{id}");
+        assert_eq!(loaded.fire, linked.fire, "{id}");
+        assert_eq!(loaded.reusable, linked.reusable, "{id}");
+        assert_eq!(loaded.shareable, linked.shareable, "{id}");
+        assert_eq!(loaded.conversion, linked.conversion, "{id}");
+        assert_eq!(loaded.group, None, "{id}");
+        assert_eq!(linked.group, None, "{id}");
+        assert_eq!(loaded.metrics, linked.metrics, "{id}");
+        // Where it is and who provides it are the plugin's: its name, with no version.
+        assert_eq!(loaded.at.0, "node-plugin", "{id}");
+        assert_eq!(
+            (loaded.provider.name, loaded.provider.version),
+            ("node-plugin", ""),
+            "{id}"
+        );
+    }
+    // Every part a declaration has is set on some node, so the pin covers each.
+    let decls: Vec<_> = NODES.iter().map(|record| record.decl).collect();
+    let ports = || {
+        decls
+            .iter()
+            .flat_map(|decl| decl.inputs.iter().chain(decl.outputs))
+            .chain(
+                decls
+                    .iter()
+                    .flat_map(|decl| decl.config.iter().flat_map(|c| c.fields)),
+            )
+    };
+    assert!(decls.iter().any(|decl| !decl.summary.is_empty()));
+    assert!(decls.iter().any(|decl| !decl.description.is_empty()));
+    assert!(
+        decls
+            .iter()
+            .any(|decl| decl.fire == daedalus_registry::Fire::Any)
+    );
+    assert!(decls.iter().any(|decl| decl.reusable && decl.shareable));
+    assert!(decls.iter().any(|decl| !decl.fanin.is_empty()));
+    assert!(decls.iter().any(|decl| !decl.metrics.is_empty()));
+    assert!(decls.iter().any(|decl| !decl.config.is_empty()));
+    assert!(ports().any(|port| !port.label.is_empty()));
+    assert!(ports().any(|port| !port.unit.is_empty()));
+    assert!(ports().any(|port| !port.group.is_empty()));
+    assert!(ports().any(|port| port.advanced));
+    assert!(ports().any(|port| !port.description.is_empty()));
+    assert!(ports().any(|port| port.default.is_some()));
+    assert!(ports().any(|port| {
+        let rule = &port.rule;
+        rule.min.is_some()
+            && rule.max.is_some()
+            && rule.step.is_some()
+            && rule.odd
+            && !rule.policy.is_empty()
+    }));
+    assert!(ports().any(|port| !port.source.is_empty()));
+    assert!(ports().any(|port| port.access != daedalus_value::Access::Read));
+    assert!(ports().any(|port| port.conditional));
 }
 
 #[test]

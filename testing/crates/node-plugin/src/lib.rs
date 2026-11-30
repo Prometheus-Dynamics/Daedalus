@@ -107,7 +107,17 @@ fn scale(x: u32, by: u32) -> u32 {
 #[derive(Clone, Default, Type, NodeConfig)]
 #[type_key("np.shift")]
 pub struct Shift {
-    #[port(default = 1)]
+    #[port(
+        default = 1,
+        min = 0,
+        max = 1000,
+        step = 1,
+        label = "Add",
+        unit = "steps",
+        group = "move",
+        description = "How far to move",
+        source = "shift.add"
+    )]
     pub add: u32,
     #[port(default = 0)]
     pub then_double: u32,
@@ -260,8 +270,41 @@ fn ramp(n: u32, mut out: OutView<'_, u8>) -> Result<(), Refused> {
     out.extend((0..n).map(|at| at as u8))
 }
 
+/// A node in every part a declaration has, so the pin that a plugin's declaration arrives whole
+/// covers each: its words, when it fires, a port's label, unit, group, description, default and
+/// rule, one taken by value and one marked advanced, and an output that may give nothing.
+#[node(
+    id = "np.dressed",
+    summary = "Scales a number, or gives nothing",
+    description = "Every part of a declaration, for the pin that each crosses whole.",
+    inputs(
+        port(
+            name = "x",
+            label = "X",
+            unit = "px",
+            group = "in",
+            description = "The number",
+            default = 3,
+            min = 1,
+            max = 99,
+            step = 2,
+            odd,
+            policy = "clamp"
+        ),
+        port(name = "gain", default = 1.5, advanced),
+        pair
+    ),
+    outputs(port(name = "y", description = "Nothing for a zero gain")),
+    fire = "any",
+    reusable,
+    shareable
+)]
+fn dressed(x: u32, gain: f64, pair: Pair) -> Option<u32> {
+    (gain != 0.0).then(|| ((f64::from(x) * gain) as u32).wrapping_add(pair.low))
+}
+
 /// Every node of this crate: what a host that links it registers.
-pub const NODES: [&NodeRecord; 22] = [
+pub const NODES: [&NodeRecord; 23] = [
     &TRIPLE_NODE,
     &TOTAL_NODE,
     &COUNTED_NODE,
@@ -284,6 +327,7 @@ pub const NODES: [&NodeRecord; 22] = [
     &HEAP_NODE,
     &RAMP_NODE,
     &PAIRS_NODE,
+    &DRESSED_NODE,
 ];
 
 daedalus_cpu_plugin::export_nodes!("node-plugin", NODES);

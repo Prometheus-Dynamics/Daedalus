@@ -216,7 +216,8 @@ impl From<&ConstError> for Diagnostic {
             | ConstError::ConfigFieldTwice { node, field: port } => {
                 Diagnostic::error(Code::ConstMismatch, error).at(node, port)
             }
-            ConstError::NoPortOrField { node, name, .. } => {
+            ConstError::NoPortOrField { node, name, .. }
+            | ConstError::PortsOnly { node, name, .. } => {
                 Diagnostic::error(Code::PortMissing, error).at(node, name)
             }
         }

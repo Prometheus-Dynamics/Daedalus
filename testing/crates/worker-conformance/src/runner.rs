@@ -26,24 +26,24 @@ pub struct Failure {
 pub fn registry() -> Registry {
     let mut registry = Registry::new();
     for decl in declarations().into_iter().chain(behaviour_declarations()) {
-        let port = |name: &str, ty: &WireType| OwnedPort {
-            name: name.to_owned(),
-            ty: TypeRef::Expr(type_expr(ty).expect("a fixture type is valid")),
-            optional: false,
+        let port = |name: &str, ty: &WireType| {
+            OwnedPort::new(
+                name.to_owned(),
+                TypeRef::Expr(type_expr(ty).expect("a fixture type is valid")),
+            )
         };
         registry
-            .register_owned(OwnedDecl {
-                id: decl.id.clone(),
-                source: "worker-conformance".into(),
-                inputs: decl.inputs.iter().map(|p| port(&p.name, &p.ty)).collect(),
-                outputs: decl.outputs.iter().map(|p| port(&p.name, &p.ty)).collect(),
-                body: OwnedBody {
+            .register_owned(OwnedDecl::new(
+                decl.id.clone(),
+                "worker-conformance",
+                decl.inputs.iter().map(|p| port(&p.name, &p.ty)).collect(),
+                decl.outputs.iter().map(|p| port(&p.name, &p.ty)).collect(),
+                OwnedBody {
                     backend: "process".into(),
                     text: decl.id.clone(),
                     code: None,
                 },
-                conversion: None,
-            })
+            ))
             .expect("the canonical declarations register");
     }
     registry

@@ -75,6 +75,14 @@ pub struct NodeC {
     pub input_count: usize,
     pub outputs: *const PortC,
     pub output_count: usize,
+    /// The node's whole declaration, `decl_len` bytes at `decl` in the tagged form
+    /// `daedalus_loader` writes and reads: its words, its ports' labels, units, defaults and
+    /// rules, its config, fan-in and metrics. Null and zero from a plugin built before
+    /// declarations crossed, whose node is its ports alone.
+    #[cfg(not(daedalus_abi_baseline))]
+    pub decl: *const u8,
+    #[cfg(not(daedalus_abi_baseline))]
+    pub decl_len: usize,
 }
 
 /// One port of a region as a backend sees it. `node` is the node's index in the region.
@@ -536,13 +544,15 @@ pub const SHAPES_SYMBOL: &[u8] = b"daedalus_plugin_shapes\0";
 /// it and not [`SHAPES_SYMBOL`] has to be built again, once.
 pub const OLD_ENTRY_SYMBOL: &[u8] = b"daedalus_plugin_entry\0";
 
-// SAFETY: each is a growable shape whose fields are text, pointers, counts and functions that
-// every build has: none has been added since, so there is nothing to be zero yet. A field added
-// later has to be one that is valid, and means absent, as zeroes.
+// SAFETY: a growable shape whose fields every build has are text, pointers, counts and
+// functions. The one added since, `decl` and `decl_len`, is valid as zeroes, and means no
+// declaration: a node of its ports alone.
 unsafe impl crate::Grown for NodeC {
     const ID: u32 = 17;
 }
-// SAFETY: as above.
+// SAFETY: each is a growable shape whose fields are text, pointers, counts and functions that
+// every build has: none has been added since, so there is nothing to be zero yet. A field added
+// later has to be one that is valid, and means absent, as zeroes.
 unsafe impl crate::Grown for BackendTable {
     const ID: u32 = 21;
 }

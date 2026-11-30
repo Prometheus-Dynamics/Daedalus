@@ -80,6 +80,10 @@ pub struct MadeNode {
     pub make: MakeFn,
     /// What `make` is given: whatever it builds the step from.
     pub data: &'static (dyn core::any::Any + Send + Sync),
+    /// The node's whole declaration, which the entry carries to the host: its words, its ports'
+    /// labels, defaults and rules, its config, fan-in and metrics. Its ports must be the ones
+    /// `inputs` and `outputs` name, in order. `None` for a node that is its ports alone.
+    pub decl: Option<&'static daedalus_registry::NodeDecl>,
 }
 
 /// Everything a plugin declares.
@@ -190,11 +194,34 @@ pub unsafe fn entry<P: PluginSpec>(out: *mut PluginEntry, room: usize) -> Status
     if def.backends.len() > MAX_BACKENDS || def.codecs.len() > MAX_CODECS {
         return Status::from_errno(22);
     }
+    // Every declaration is written before anything is handed over, so a node whose declaration
+    // can't be written leaves nothing to free.
+    let mut decls = Vec::with_capacity(def.nodes.len() + def.made.len());
+    decls.extend(def.nodes.iter().map(|_| crate::decl::ports_only_decl()));
+    for made in def.made {
+        match made.decl.map(crate::decl::write_decl) {
+            None => decls.push(crate::decl::ports_only_decl()),
+            Some(Ok(bytes)) => decls.push(bytes),
+            Some(Err(why)) => {
+                let why = kept_refusal(format!("node `{}` can't be exported: {why}", made.id));
+                // SAFETY: `out` is writable for a whole entry, as checked above.
+                unsafe { out.write(refused(why)) };
+                return Status::NOT_SUPPORTED;
+            }
+        }
+    }
+    let (plain, made) = decls.split_at(def.nodes.len());
     let nodes: Vec<NodeC> = def
         .nodes
         .iter()
-        .map(node_c)
-        .chain(def.made.iter().map(made_c))
+        .zip(plain)
+        .map(|(node, decl)| node_c(node, decl.clone()))
+        .chain(
+            def.made
+                .iter()
+                .zip(made)
+                .map(|(node, decl)| made_c(node, decl.clone())),
+        )
         .collect();
     let tables: Vec<BackendTable> = def
         .backends
@@ -249,9 +276,18 @@ pub unsafe fn entry<P: PluginSpec>(out: *mut PluginEntry, room: usize) -> Status
     Status::OK
 }
 
-fn node_c(node: &NodeDef) -> NodeC {
+/// Words of a refusal, kept for the host to read after the call: the first refusal's, once.
+fn kept_refusal(words: String) -> &'static str {
+    static WORDS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    WORDS.get_or_init(|| words).as_str()
+}
+
+#[cfg_attr(daedalus_abi_baseline, allow(unused_variables))]
+fn node_c(node: &NodeDef, decl: Vec<u8>) -> NodeC {
     let inputs = hand_over(node.inputs.iter().map(port_c).collect::<Vec<_>>());
     let outputs = hand_over(node.outputs.iter().map(port_c).collect::<Vec<_>>());
+    #[cfg(not(daedalus_abi_baseline))]
+    let decl = hand_over(decl);
     NodeC {
         id: Text::of(node.id),
         source: Text::of(node.source),
@@ -261,12 +297,19 @@ fn node_c(node: &NodeDef) -> NodeC {
         input_count: inputs.1,
         outputs: outputs.0,
         output_count: outputs.1,
+        #[cfg(not(daedalus_abi_baseline))]
+        decl: decl.0,
+        #[cfg(not(daedalus_abi_baseline))]
+        decl_len: decl.1,
     }
 }
 
-fn made_c(node: &MadeNode) -> NodeC {
+#[cfg_attr(daedalus_abi_baseline, allow(unused_variables))]
+fn made_c(node: &MadeNode, decl: Vec<u8>) -> NodeC {
     let inputs = hand_over(node.inputs.iter().map(port_c).collect::<Vec<_>>());
     let outputs = hand_over(node.outputs.iter().map(port_c).collect::<Vec<_>>());
+    #[cfg(not(daedalus_abi_baseline))]
+    let decl = hand_over(decl);
     NodeC {
         id: Text::of(node.id),
         source: Text::of(node.source),
@@ -276,6 +319,10 @@ fn made_c(node: &MadeNode) -> NodeC {
         input_count: inputs.1,
         outputs: outputs.0,
         output_count: outputs.1,
+        #[cfg(not(daedalus_abi_baseline))]
+        decl: decl.0,
+        #[cfg(not(daedalus_abi_baseline))]
+        decl_len: decl.1,
     }
 }
 
@@ -331,6 +378,12 @@ pub unsafe extern "C" fn release_entry(entry: *const PluginEntry) {
             unsafe { free_ports(node.inputs, node.input_count) };
             // SAFETY: as above.
             unsafe { free_ports(node.outputs, node.output_count) };
+            #[cfg(not(daedalus_abi_baseline))]
+            // SAFETY: the declaration's bytes came from `hand_over` in `node_c` or `made_c`,
+            // once each.
+            unsafe {
+                free_ports(node.decl, node.decl_len)
+            };
         }
     }
     if !entry.backends.is_null() {
@@ -347,9 +400,11 @@ pub unsafe extern "C" fn release_entry(entry: *const PluginEntry) {
     }
 }
 
+/// Frees a list the entry handed over: a node's ports, or its declaration's bytes.
+///
 /// # Safety
 /// `ports` and `count` must describe a list that [`hand_over`] produced, freed only here.
-unsafe fn free_ports(ports: *const PortC, count: usize) {
+unsafe fn free_ports<T>(ports: *const T, count: usize) {
     if ports.is_null() {
         return;
     }
@@ -698,65 +753,4 @@ unsafe fn const_value<'a>(one: &ConstC) -> &'a [u8] {
     }
     // SAFETY: the caller promises `len` valid bytes at `value` for `'a`.
     unsafe { core::slice::from_raw_parts(one.value, one.len) }
-}
-
-/// Declares a plugin: writes `daedalus_plugin_shapes` and `daedalus_plugin_describe`, which the
-/// loader calls in that order.
-///
-/// ```ignore
-/// static NODES: [daedalus_loader::export::NodeDef; 1] = [/* ... */];
-/// daedalus_loader::export_plugin!(daedalus_loader::export::PluginDef {
-///     name: "example",
-///     backends: &["example.cpu"],
-///     nodes: &NODES,
-/// });
-/// ```
-#[macro_export]
-macro_rules! export_plugin {
-    ($def:expr) => {
-        struct __DaedalusPluginSpec;
-
-        impl $crate::export::PluginSpec for __DaedalusPluginSpec {
-            fn def() -> ::core::result::Result<&'static $crate::export::PluginDef, &'static str> {
-                static DEF: $crate::export::PluginDef = $def;
-                ::core::result::Result::Ok(&DEF)
-            }
-        }
-
-        $crate::export_plugin_spec!(__DaedalusPluginSpec);
-    };
-}
-
-/// Writes the two symbols the loader calls, for a type that says what the plugin declares
-/// ([`PluginSpec`](crate::export::PluginSpec)). [`export_plugin!`] is this with the definition
-/// written out; a crate that builds its definition when it is first asked uses this.
-#[macro_export]
-macro_rules! export_plugin_spec {
-    ($spec:ty) => {
-        /// Describes this build's shapes to the loader, which checks them before anything
-        /// else.
-        ///
-        /// # Safety
-        /// Called by the loader with an `AbiDesc` it owns.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn daedalus_plugin_shapes(
-            out: *mut $crate::abi::AbiDesc,
-        ) -> $crate::abi::Status {
-            // SAFETY: the loader passes an `AbiDesc` it owns, as `shapes` requires.
-            unsafe { $crate::export::shapes(out) }
-        }
-
-        /// The entry point the loader calls, once it has found this build's shapes to fit.
-        ///
-        /// # Safety
-        /// Called by the loader with `room` bytes of a `PluginEntry` it owns.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn daedalus_plugin_describe(
-            out: *mut $crate::abi::PluginEntry,
-            room: usize,
-        ) -> $crate::abi::Status {
-            // SAFETY: the loader passes a `PluginEntry` it owns, as `entry` requires.
-            unsafe { $crate::export::entry::<$spec>(out, room) }
-        }
-    };
 }

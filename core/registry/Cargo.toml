@@ -8,7 +8,12 @@ repository.workspace = true
 
 [features]
 default = ["std"]
-std = ["dep:daedalus-backend", "daedalus-types/alloc", "daedalus-value/std"]
+std = [
+    "dep:daedalus-backend",
+    "daedalus-graph/alloc",
+    "daedalus-types/alloc",
+    "daedalus-value/std",
+]
 
 [package.metadata.daedalus]
 heap_free = true
