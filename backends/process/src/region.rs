@@ -585,6 +585,7 @@ impl Backend for ProcessBackend {
             absorbed: Vec::new(),
             may_pend: false,
             decodes: Vec::new(),
+            ..Default::default()
         };
         let step: Step = Step::boxed(WorkerStep::new(
             shared,

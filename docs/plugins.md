@@ -59,7 +59,9 @@ What such a node gets, and what it does not yet:
   anything else as its wire form. So a type on such a port needs `#[derive(WireForm)]`, and a
   node with one of a type that has none is refused in words: ``output `kept` of np.keep is read
   by a node outside this plugin: the edge crosses the plugin's boundary, but Kept has no
-  crossing form``.
+  crossing form``. The planner adds who reads it, which the plugin can't know: `; read by
+  t.weigh.kept`. Any backend's refusal that names an output as ``output `<port>` of <node>``
+  gets the readers of that output outside its region appended this way.
 - An edge between two nodes of the same plugin, whose value nothing outside the plugin reads,
   carries the Rust value as it is: both ends are the plugin's own code. The host hands the
   plugin these edges with the view it compiles. The value goes in a box of the plugin's own,

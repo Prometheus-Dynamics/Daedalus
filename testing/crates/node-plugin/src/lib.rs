@@ -80,6 +80,12 @@ fn join(pair: &Pair) -> u32 {
     pair.low + pair.high
 }
 
+/// Two pairs, each decoded from its crossing form as it is read.
+#[node(id = "np.pairs", inputs(a, b), outputs(y))]
+fn pairs(a: &Pair, b: &Pair) -> u32 {
+    a.low + b.high
+}
+
 /// A megabyte made from a number, and read back: bytes pass by handle.
 #[node(id = "np.fill", inputs(x), outputs(bytes))]
 fn fill(x: u32) -> Vec<u8> {
@@ -255,7 +261,7 @@ fn ramp(n: u32, mut out: OutView<'_, u8>) -> Result<(), Refused> {
 }
 
 /// Every node of this crate: what a host that links it registers.
-pub const NODES: [&NodeRecord; 21] = [
+pub const NODES: [&NodeRecord; 22] = [
     &TRIPLE_NODE,
     &TOTAL_NODE,
     &COUNTED_NODE,
@@ -277,6 +283,7 @@ pub const NODES: [&NodeRecord; 21] = [
     &PROBE_MAKE_NODE,
     &HEAP_NODE,
     &RAMP_NODE,
+    &PAIRS_NODE,
 ];
 
 daedalus_cpu_plugin::export_nodes!("node-plugin", NODES);

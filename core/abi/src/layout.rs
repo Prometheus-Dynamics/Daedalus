@@ -10,6 +10,8 @@
 use core::mem::{align_of, offset_of, size_of};
 
 #[cfg(not(daedalus_abi_baseline))]
+use crate::DecodeC;
+#[cfg(not(daedalus_abi_baseline))]
 use crate::foreign::ForeignEntry;
 use crate::foreign::{ForeignHandle, ForeignInterfaceInfo, ForeignOwner};
 use crate::foreign_cell::ForeignRecord;
@@ -110,7 +112,7 @@ pub const SHAPES: &[ShapeInfo] = shapes! {
     17 growable NodeC { id, source, backend, text, inputs, input_count, outputs, output_count }
     18 frozen BoundaryPort { node, port, reserved, type_index, slot }
     #[cfg(not(daedalus_abi_baseline))]
-    19 growable RegionView { nodes, node_count, inputs, input_count, outputs, output_count | consts, const_count, reason, reason_cap, reason_len, edges, edge_count }
+    19 growable RegionView { nodes, node_count, inputs, input_count, outputs, output_count | consts, const_count, reason, reason_cap, reason_len, edges, edge_count, decodes, decode_cap, decode_words, decode_words_cap, decode_len }
     #[cfg(daedalus_abi_baseline)]
     19 growable RegionView { nodes, node_count, inputs, input_count, outputs, output_count }
     20 frozen UnitOut { step, node, reserved }
@@ -127,6 +129,8 @@ pub const SHAPES: &[ShapeInfo] = shapes! {
     31 frozen ForeignRecord { refs, handle, keep, keep_drop, recycle, home }
     #[cfg(not(daedalus_abi_baseline))]
     32 frozen ForeignEntry { info, vtable }
+    #[cfg(not(daedalus_abi_baseline))]
+    33 frozen DecodeC { node, port, ty, reason }
 };
 
 const COUNT: usize = SHAPES.len();

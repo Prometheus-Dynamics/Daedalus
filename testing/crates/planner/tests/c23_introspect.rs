@@ -98,6 +98,7 @@ impl Backend for Test {
             absorbed: Vec::new(),
             may_pend: false,
             decodes: Vec::new(),
+            ..Default::default()
         };
         let step = Step::boxed(Gain {
             consts: self.consts.clone(),

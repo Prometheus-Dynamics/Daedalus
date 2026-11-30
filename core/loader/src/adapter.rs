@@ -89,6 +89,8 @@ pub struct PluginBackend {
     /// The types whose values cross to and from the plugin as foreign handles.
     #[cfg(not(daedalus_abi_baseline))]
     foreign: Vec<daedalus_types::TypeKey>,
+    /// Room for the decodes a compile reports, when not one for each of the region's inputs.
+    decode_room: Option<usize>,
 }
 
 impl PluginBackend {
@@ -99,7 +101,17 @@ impl PluginBackend {
             index,
             #[cfg(not(daedalus_abi_baseline))]
             foreign: Vec::new(),
+            decode_room: None,
         }
+    }
+
+    /// Lends room for `room` decodes when the plugin compiles, in place of one for each of the
+    /// region's inputs, which is every one there can be. Those past the room are counted, and
+    /// `explain_plan` says how many it does not show.
+    #[must_use]
+    pub fn with_decode_room(mut self, room: usize) -> PluginBackend {
+        self.decode_room = Some(room);
+        self
     }
 
     /// Lists `key` as a type whose values are held by foreign handles
@@ -290,6 +302,7 @@ fn conversion_unit(codec: &Codec, direction: Direction, node: NodeIndex) -> Step
             absorbed: Vec::new(),
             may_pend: false,
             decodes: Vec::new(),
+            ..Default::default()
         },
         patch: None,
     }
@@ -388,7 +401,7 @@ impl PluginBackend {
             ));
         }
         let mut units = backend
-            .compile(&view)
+            .compile_with_room(&view, self.decode_room.unwrap_or(view.inputs.len()))
             .map_err(|error| Refusal::new(Vec::new(), &error.to_string()))?;
         // The loader numbers nodes by their place among those it was given. The planner wants
         // its own.
@@ -399,6 +412,9 @@ impl PluginBackend {
             }
             for port in unit.info.reads.iter_mut().chain(&mut unit.info.writes) {
                 port.node = graph_node(port.node);
+            }
+            for decode in &mut unit.info.decodes {
+                decode.input.node = graph_node(decode.input.node);
             }
         }
         Ok(units)

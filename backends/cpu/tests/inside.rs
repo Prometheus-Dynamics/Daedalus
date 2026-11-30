@@ -122,7 +122,9 @@ fn maker(record: &NodeRecord) -> Step {
         inner_outputs: &[0],
         ..Place::default()
     };
-    boundary_step(record, 0, &place).expect("the maker builds")
+    boundary_step(record, 0, &place)
+        .expect("the maker builds")
+        .0
 }
 
 /// A reader's step, its one input on an edge inside the plugin.
@@ -131,7 +133,9 @@ fn reader(record: &NodeRecord) -> Step {
         inner_inputs: &[0],
         ..Place::default()
     };
-    boundary_step(record, 1, &place).expect("the reader builds")
+    boundary_step(record, 1, &place)
+        .expect("the reader builds")
+        .0
 }
 
 /// Runs the maker for `n`, settles its hand-over as a host does, and gives the cell a reader

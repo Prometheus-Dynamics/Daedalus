@@ -11,7 +11,7 @@ use daedalus_abi::{
     OWNER_HANDED, OwnedStep, PluginEntry, RegionView, SharedBytes, Slot, SlotState, Slots, Status,
     Step, StepCx, StepEnd, Text, UnitOut,
 };
-use daedalus_backend::{PortRef, StepUnit, UnitInfo};
+use daedalus_backend::{Decode, PortRef, StepUnit, UnitInfo};
 use daedalus_integrity::{Checked, Integrity};
 use daedalus_registry::{OwnedDecl, Registry};
 use daedalus_types::{NodeIndex, PortIndex};
@@ -174,8 +174,14 @@ unsafe fn read_entry(
     let foreign = crate::foreign::knows_foreign(shapes);
     #[cfg(daedalus_abi_baseline)]
     let foreign = false;
+    #[cfg(not(daedalus_abi_baseline))]
+    let decodes = knows_field(shapes, "RegionView", "decode_len");
+    #[cfg(daedalus_abi_baseline)]
+    let decodes = false;
     for table in &tables {
-        backends.push(Backend::from_table(table, path, generation, foreign)?);
+        backends.push(Backend::from_table(
+            table, path, generation, foreign, decodes,
+        )?);
     }
     Ok((nodes, backends))
 }
@@ -302,10 +308,27 @@ pub struct Backend {
     holder: Arc<Holder>,
     /// Whether the plugin knows foreign cells (`StepCx::foreign_more` is in its shape).
     foreign: bool,
+    /// Whether the plugin says what its steps decode (`RegionView::decode_len` is in its shape).
+    decodes: bool,
+}
+
+/// Whether the plugin's build has `field` in its shape `shape`: a field added since some builds
+/// were made, which a build from before has not.
+#[cfg(not(daedalus_abi_baseline))]
+fn knows_field(shapes: &[daedalus_abi::ShapeDesc], shape: &str, field: &str) -> bool {
+    let Some(ours) = daedalus_abi::SHAPES.iter().find(|one| one.name == shape) else {
+        return false;
+    };
+    let Some(needed) = ours.fields.iter().position(|one| one.name == field) else {
+        return false;
+    };
+    daedalus_abi::find(shapes, ours.id).is_some_and(|theirs| theirs.fields as usize > needed)
 }
 
 /// How many bytes of a refusal's words a backend is given room for.
 const REASON_ROOM: usize = 256;
+/// Bytes of room for each decode's two texts, a type name and why: a text past it is cut.
+const DECODE_WORDS: usize = 512;
 
 /// How many hand-over records a backend's pool holds. A hand-over past that copies its bytes.
 const POOL_RECORDS: usize = 16;
@@ -316,6 +339,7 @@ impl Backend {
         path: &Path,
         generation: &Arc<Generation>,
         foreign: bool,
+        decodes: bool,
     ) -> Result<Backend, LoadError> {
         // SAFETY: the table's text belongs to the library `generation` holds.
         let id = unsafe { table.id.as_str() }.to_owned();
@@ -332,6 +356,7 @@ impl Backend {
             generation: generation.clone(),
             holder: Holder::new(generation.clone(), POOL_RECORDS),
             foreign,
+            decodes,
         })
     }
 
@@ -347,7 +372,7 @@ impl Backend {
 
     /// One flag per region node: whether this backend takes it.
     pub fn can_take(&self, region: &RegionIn<'_>) -> Result<Vec<bool>, LoadError> {
-        self.with_view(region, |view| {
+        self.with_view(region, None, |view| {
             let mut needed = 0usize;
             // SAFETY: `view` and its arrays live for this call, and `needed` is writable. A null
             // output asks only for the size.
@@ -367,9 +392,29 @@ impl Backend {
     }
 
     /// Compiles the region's nodes into steps. Each step keeps this generation alive until it is
-    /// released.
+    /// released. Room is lent for a decode on each of the region's inputs, which is every one
+    /// there can be.
     pub fn compile(&self, region: &RegionIn<'_>) -> Result<Vec<StepUnit>, LoadError> {
-        self.with_view(region, |view| {
+        self.compile_with_room(region, region.inputs.len())
+    }
+
+    /// As [`compile`](Backend::compile), with room for `room` decodes: those past it are counted,
+    /// and left out.
+    pub fn compile_with_room(
+        &self,
+        region: &RegionIn<'_>,
+        room: usize,
+    ) -> Result<Vec<StepUnit>, LoadError> {
+        let mut said = vec![daedalus_abi::DecodeC::EMPTY; room];
+        let mut words = vec![0u8; room * DECODE_WORDS];
+        let mut count = 0usize;
+        // The plugin writes the texts into `words`; they are copied out before it is dropped.
+        let mut decodes: Vec<(u32, Decode)> = Vec::new();
+        let mut total = 0usize;
+        let lent = self
+            .decodes
+            .then_some((&mut said[..], &mut words[..], &mut count));
+        let mut units = self.with_view(region, lent, |view| {
             let mut needed = 0usize;
             // SAFETY: as in `can_take`: a null output asks only for the size.
             let status = unsafe { (self.compile)(view, ptr::null_mut(), 0, &mut needed) };
@@ -396,11 +441,31 @@ impl Backend {
                 }
                 return Err(status);
             }
+            // SAFETY: the view's room is the one lent above, written by the plugin as it says,
+            // and its texts are in `words`, which outlives the call.
+            let (shown, all) = unsafe { view.reported_decodes() };
+            // SAFETY: as above.
+            decodes = unsafe { copied(shown) };
+            total = all;
             Ok(units
                 .into_iter()
                 .map(|unit| self.unit(unit, region))
-                .collect())
-        })
+                .collect::<Vec<_>>())
+        })?;
+        for unit in &mut units {
+            unit.info.decodes_unreported = !self.decodes;
+            let node = unit.info.covers.first().copied();
+            unit.info.decodes = decodes
+                .iter()
+                .filter(|(at, _)| Some(NodeIndex(*at)) == node)
+                .map(|(_, decode)| decode.clone())
+                .collect();
+        }
+        if let Some(first) = units.first_mut() {
+            first.info.decodes_unshown =
+                u32::try_from(total.saturating_sub(room)).unwrap_or(u32::MAX);
+        }
+        Ok(units)
     }
 
     fn unit(&self, unit: UnitOut, region: &RegionIn<'_>) -> StepUnit {
@@ -446,7 +511,7 @@ impl Backend {
                 // A plugin's step may return `Pending`, and the plugin ABI doesn't say which do,
                 // so every plugin unit can.
                 may_pend: true,
-                decodes: Vec::new(),
+                ..UnitInfo::default()
             },
             patch: None,
         }
@@ -458,6 +523,7 @@ impl Backend {
     fn with_view<R>(
         &self,
         region: &RegionIn<'_>,
+        decodes: Option<(&mut [daedalus_abi::DecodeC], &mut [u8], &mut usize)>,
         body: impl FnOnce(&RegionView) -> Result<R, Status>,
     ) -> Result<R, LoadError> {
         let nodes: Vec<Text> = region
@@ -489,6 +555,10 @@ impl Backend {
             .with_consts(&consts)
             .with_edges(region.inner)
             .with_reason(&mut reason, &mut written);
+        let view = match decodes {
+            Some((room, words, len)) => view.with_decodes(room, words, len),
+            None => view,
+        };
         let status = match body(&view) {
             Ok(result) => return Ok(result),
             Err(status) => status,
@@ -505,6 +575,35 @@ impl Backend {
             reason: String::from_utf8_lossy(said).into_owned(),
         })
     }
+}
+
+/// The decodes a plugin wrote, with their texts copied: each with the region node it is for.
+///
+/// # Safety
+/// Each entry's texts must be valid for the call.
+unsafe fn copied(said: &[daedalus_abi::DecodeC]) -> Vec<(u32, Decode)> {
+    let text = |one: &Text| {
+        if one.len == 0 || one.ptr.is_null() {
+            return String::new();
+        }
+        // SAFETY: as the caller promises, the text's `len` bytes are valid for the call. They
+        // are read as words, a plugin's, so bytes that aren't UTF-8 are replaced, not trusted.
+        String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(one.ptr, one.len) })
+            .into_owned()
+    };
+    said.iter()
+        .map(|one| {
+            let decode = Decode {
+                input: PortRef {
+                    node: NodeIndex(one.node),
+                    port: PortIndex(u16::try_from(one.port).unwrap_or(u16::MAX)),
+                },
+                ty: std::borrow::Cow::Owned(text(&one.ty)),
+                reason: std::borrow::Cow::Owned(text(&one.reason)),
+            };
+            (one.node, decode)
+        })
+        .collect()
 }
 
 /// A step the loader holds: forwards to the plugin's step and keeps its generation open.

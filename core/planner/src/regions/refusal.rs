@@ -43,6 +43,34 @@ fn refused_nodes(
     Ok(nodes)
 }
 
+/// `reason` with the reader of each output it names (`output `<port>` of <node>`) that a node
+/// outside the region reads, appended as `read by <node>.<port>`: a backend knows its own nodes,
+/// not who reads them, so a refused edge across the region's border is named from both ends.
+/// A node is named by its label, or by its id when it has none.
+fn with_readers(graph: &crate::solve::Graph, region: &Formed, reason: &str) -> String {
+    let name = |node: u32| {
+        let doc = &graph.nodes[node as usize].doc;
+        doc.label.clone().unwrap_or_else(|| doc.id.clone())
+    };
+    let readers: Vec<String> = graph
+        .edges
+        .iter()
+        .filter(|edge| {
+            region.nodes.contains(&edge.from.node)
+                && !region.nodes.contains(&edge.to.node)
+                && reason.contains(&format!(
+                    "output `{}` of {}",
+                    edge.from.port, graph.nodes[edge.from.node as usize].doc.id
+                ))
+        })
+        .map(|edge| format!("{}.{}", name(edge.to.node), edge.to.port))
+        .collect();
+    match readers.is_empty() {
+        true => reason.to_string(),
+        false => format!("{reason}; read by {}", readers.join(", ")),
+    }
+}
+
 fn discard_all(done: Vec<(RegionRecipe, Compiled)>) {
     done.into_iter().for_each(|(_, compiled)| discard(compiled));
 }
@@ -141,16 +169,17 @@ pub fn build(input: &Input<'_>) -> Result<Regions, RegionError> {
         for (region, refusal) in &refusals {
             let one = &formed[*region];
             let name = backends[rank(one.backend)].id();
+            let reason = with_readers(graph, one, &refusal.reason);
             for node in refused_nodes(refusal, one, *region as u32, name)? {
                 let solved = &graph.nodes[node as usize];
                 if solved.doc.backend.is_some() {
                     return Err(RegionError::ForcedRefused {
                         node: solved.doc.id.clone(),
                         backend: name.to_string(),
-                        reason: refusal.reason.clone(),
+                        reason: reason.clone(),
                     });
                 }
-                removed.insert((node, one.backend.0), refusal.reason.clone());
+                removed.insert((node, one.backend.0), reason.clone());
             }
         }
     }

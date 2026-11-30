@@ -76,6 +76,11 @@ pub struct UnitExplain {
     pub region: u32,
     pub unit: u32,
     pub covers: Vec<u32>,
+    /// What `decodes` can't show for this unit: `none reported`, when its backend can't say
+    /// (a plugin built before it could), or `N more not shown`, past the room it was given.
+    /// Left out when the list is whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decodes_note: Option<String>,
 }
 
 /// An input a step converts as it reads it: from the form the value arrived in to the type its
@@ -299,12 +304,20 @@ fn decodes(graph: &Graph, compiled: &Compiled, out: &mut Vec<DecodeExplain>) {
     }
 }
 
-fn covers(compiled: &Compiled) -> Vec<Vec<u32>> {
-    let of = |covers: &[NodeIndex]| covers.iter().map(|n| n.0).collect();
+/// Each unit's nodes, and what its list of decodes can't show.
+fn covers(compiled: &Compiled) -> Vec<(Vec<u32>, Option<String>)> {
+    let of = |info: &daedalus_backend::UnitInfo| {
+        let note = match (info.decodes_unreported, info.decodes_unshown) {
+            (true, _) => Some("none reported".to_string()),
+            (false, 0) => None,
+            (false, more) => Some(format!("{more} more not shown")),
+        };
+        (info.covers.iter().map(|n| n.0).collect(), note)
+    };
     match compiled {
-        Compiled::Steps(units) => units.iter().map(|unit| of(&unit.info.covers)).collect(),
+        Compiled::Steps(units) => units.iter().map(|unit| of(&unit.info)).collect(),
         Compiled::Blob { units, .. } | Compiled::Source { units, .. } => {
-            units.iter().map(|unit| of(&unit.covers)).collect()
+            units.iter().map(of).collect()
         }
     }
 }
@@ -405,11 +418,12 @@ pub fn explain_plan(planned: &Planned) -> Explain {
                 .collect(),
         });
         decodes(graph, &region.compiled, &mut converted);
-        for (unit, covers) in covers(&region.compiled).into_iter().enumerate() {
+        for (unit, (covers, decodes_note)) in covers(&region.compiled).into_iter().enumerate() {
             units.push(UnitExplain {
                 region: at as u32,
                 unit: unit as u32,
                 covers,
+                decodes_note,
             });
         }
     }
