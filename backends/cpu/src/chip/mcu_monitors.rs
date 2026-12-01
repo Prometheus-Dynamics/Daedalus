@@ -520,6 +520,16 @@ pub use super::mcu_reliability_receipt::{
     ReliabilityMonitor, ReliabilityMonitorEntry, ReliabilityReceipt, ReliabilityVerdict,
     write_reliability_receipt_json,
 };
+pub use super::mcu_resolution_scaling_monitor::{
+    DEFAULT_CPU_BOUND_PERMILLE, DEFAULT_DISPLAY_BUS_BOUND_PERMILLE, DEFAULT_PSRAM_BYTES_THRESHOLD,
+    DEFAULT_PSRAM_SCALING_RATIO_X100, DEFAULT_RES_SCALING_TIERS, DEFAULT_RES_SCALING_WINDOW,
+    DEFAULT_XIP_BOUND_PERMILLE, DRS1_MAGIC, DRS1_VERSION, DRS1_WIRE_LEN, Drs1Error,
+    McuResolutionScalingMonitor, ResScalingDistStats, ResolutionBottleneck,
+    ResolutionScalingConfig, ResolutionScalingError, ResolutionScalingSnapshot,
+    ResolutionScalingSummary, ResolutionTierSample, ResolutionTierSnapshot,
+    compute_scaling_ratio_x100, compute_us_per_kpix, decode_drs1, encode_drs1,
+    write_resolution_scaling_json,
+};
 pub use super::mcu_runtime_audit_receipt::{
     DEFAULT_RUNTIME_DEGRADED_PENALTY, DEFAULT_RUNTIME_FAULTED_PENALTY, McuRuntimeAuditReceipt,
     RUNTIME_AUDIT_MONITOR_COUNT, RuntimeAuditConfig, RuntimeAuditInputs, RuntimeAuditMonitor,

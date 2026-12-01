@@ -99,6 +99,8 @@ mod mcu_power_thermal_governor;
 mod mcu_quad_stability;
 mod mcu_relay_link_monitor;
 mod mcu_reliability_receipt;
+mod mcu_resolution_scaling_codec;
+mod mcu_resolution_scaling_monitor;
 mod mcu_runtime_audit_receipt;
 mod mcu_runtime_supervisor;
 mod mcu_sensor_clock_monitor;

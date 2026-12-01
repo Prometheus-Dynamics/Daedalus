@@ -313,6 +313,9 @@ mod chip_mcu_relay_link_monitor;
 #[path = "chip_mcu_reliability_receipt.rs"]
 mod chip_mcu_reliability_receipt;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_resolution_scaling_monitor.rs"]
+mod chip_mcu_resolution_scaling_monitor;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_runtime_audit_receipt.rs"]
 mod chip_mcu_runtime_audit_receipt;
 #[cfg(feature = "chip")]
