@@ -91,7 +91,7 @@ The blink graph in its three modes, in bytes:
 | --- | --- | --- | --- | --- |
 | Compiled (`daedalus-chip-blink`) | 2128 | 2664 | 112 | 12 KiB, 584 B, pinned exactly |
 | Tunable, 4 parameters (`-tunable`) | 4368 | 5596 | 128 | 6 KiB, 512 B |
-| Stored plans, a 7-node library and two plans (`-loaded`) | 16108 | 17640 | 576 | 17.5 KiB, 584 B |
+| Stored plans, a 7-node library and two plans (`-loaded`) | 16112 | 17640 | 576 | 17.5 KiB, 584 B |
 
 The runner's RAM is zeroed memory, so it takes no flash.
 

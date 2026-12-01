@@ -56,53 +56,68 @@ impl Writer {
         Ok(())
     }
 
+    #[inline]
     pub fn u8(&mut self, value: u8) {
         self.buf.push(value);
     }
 
+    #[inline]
     pub fn bool(&mut self, value: bool) {
         self.u8(u8::from(value));
     }
 
+    #[inline]
     pub fn u16(&mut self, value: u16) {
         self.buf.extend_from_slice(&value.to_le_bytes());
     }
 
+    #[inline]
     pub fn u32(&mut self, value: u32) {
         self.buf.extend_from_slice(&value.to_le_bytes());
     }
 
+    #[inline]
     pub fn u64(&mut self, value: u64) {
         self.buf.extend_from_slice(&value.to_le_bytes());
     }
 
+    #[inline]
     pub fn i8(&mut self, value: i8) {
         self.u8(value as u8);
     }
 
+    #[inline]
     pub fn i16(&mut self, value: i16) {
         self.u16(value as u16);
     }
 
+    #[inline]
     pub fn i32(&mut self, value: i32) {
         self.u32(value as u32);
     }
 
+    #[inline]
     pub fn i64(&mut self, value: i64) {
         self.u64(value as u64);
     }
 
+    #[inline]
     pub fn f32(&mut self, value: f32) {
         self.u32(value.to_bits());
     }
 
+    #[inline]
     pub fn f64(&mut self, value: f64) {
         self.u64(value.to_bits());
     }
 
     /// A count or length, as a u32.
+    #[inline]
     pub fn len(&mut self, len: usize) -> Result<(), WireError> {
-        let len32 = u32::try_from(len).map_err(|_| WireError::TooLong(len))?;
+        let Ok(len32) = u32::try_from(len) else {
+            core::hint::cold_path();
+            return Err(WireError::TooLong(len));
+        };
         self.u32(len32);
         Ok(())
     }
@@ -129,12 +144,14 @@ impl<'a> Reader<'a> {
         Reader { buf, pos: 0 }
     }
 
+    #[inline]
     pub fn remaining(&self) -> usize {
         self.buf.len().saturating_sub(self.pos)
     }
 
     /// Whether anything is left. A field added to the end of a record is read only when this is
     /// true: a side built before the field didn't send it.
+    #[inline]
     pub fn more(&self) -> bool {
         self.remaining() > 0
     }
@@ -152,92 +169,119 @@ impl<'a> Reader<'a> {
 
     /// The next `count` bytes. A count past the end is a [`WireError::Truncated`]: the read
     /// position moves only when the bytes are there.
+    #[inline]
     pub fn take(&mut self, count: usize) -> Result<&'a [u8], WireError> {
         self.take_as(count, "bytes")
     }
 
     /// [`Reader::take`], naming the field in the error when the bytes run short.
+    #[inline]
     fn take_as(&mut self, count: usize, what: &'static str) -> Result<&'a [u8], WireError> {
         let rest = self.buf.get(self.pos..).unwrap_or_default();
-        let out = rest.get(..count).ok_or(WireError::Truncated {
-            what,
-            at: self.pos,
-            needed: count,
-            remaining: rest.len(),
-        })?;
+        let Some(out) = rest.get(..count) else {
+            core::hint::cold_path();
+            return Err(WireError::Truncated {
+                what,
+                at: self.pos,
+                needed: count,
+                remaining: rest.len(),
+            });
+        };
         // `count` is at most what is left, so the position stays within the input.
         self.pos += count;
         Ok(out)
     }
 
+    #[inline]
     fn array<const N: usize>(&mut self, what: &'static str) -> Result<[u8; N], WireError> {
-        let at = self.pos;
-        let raw = self.take_as(N, what)?;
-        <[u8; N]>::try_from(raw).map_err(|_| WireError::Truncated {
-            what,
-            at,
-            needed: N,
-            remaining: raw.len(),
-        })
+        let rest = self.buf.get(self.pos..).unwrap_or_default();
+        let Some((head, _)) = rest.split_first_chunk::<N>() else {
+            core::hint::cold_path();
+            return Err(WireError::Truncated {
+                what,
+                at: self.pos,
+                needed: N,
+                remaining: rest.len(),
+            });
+        };
+        // `N` is at most what is left, so the position stays within the input.
+        self.pos += N;
+        Ok(*head)
     }
 
+    #[inline]
     pub fn u8(&mut self) -> Result<u8, WireError> {
         let [byte] = self.array::<1>("u8")?;
         Ok(byte)
     }
 
+    #[inline]
     pub fn bool(&mut self) -> Result<bool, WireError> {
         match self.u8()? {
             0 => Ok(false),
             1 => Ok(true),
-            tag => Err(WireError::BadTag {
-                what: "bool",
-                tag: u32::from(tag),
-            }),
+            tag => {
+                core::hint::cold_path();
+                Err(WireError::BadTag {
+                    what: "bool",
+                    tag: u32::from(tag),
+                })
+            }
         }
     }
 
+    #[inline]
     pub fn u16(&mut self) -> Result<u16, WireError> {
         Ok(u16::from_le_bytes(self.array("u16")?))
     }
 
+    #[inline]
     pub fn u32(&mut self) -> Result<u32, WireError> {
         Ok(u32::from_le_bytes(self.array("u32")?))
     }
 
+    #[inline]
     pub fn u64(&mut self) -> Result<u64, WireError> {
         Ok(u64::from_le_bytes(self.array("u64")?))
     }
 
+    #[inline]
     pub fn i8(&mut self) -> Result<i8, WireError> {
         Ok(self.u8()? as i8)
     }
 
+    #[inline]
     pub fn i16(&mut self) -> Result<i16, WireError> {
         Ok(self.u16()? as i16)
     }
 
+    #[inline]
     pub fn i32(&mut self) -> Result<i32, WireError> {
         Ok(self.u32()? as i32)
     }
 
+    #[inline]
     pub fn i64(&mut self) -> Result<i64, WireError> {
         Ok(self.u64()? as i64)
     }
 
+    #[inline]
     pub fn f32(&mut self) -> Result<f32, WireError> {
         Ok(f32::from_bits(self.u32()?))
     }
 
+    #[inline]
     pub fn f64(&mut self) -> Result<f64, WireError> {
         Ok(f64::from_bits(self.u64()?))
     }
 
     /// A length prefix, checked against the bytes left: a count of items that each take at least
     /// one byte cannot be larger than that.
+    #[inline]
     pub fn count(&mut self) -> Result<usize, WireError> {
         let count = self.u32()?;
         if count as usize > self.remaining() {
+            core::hint::cold_path();
             return Err(WireError::CountTooLarge {
                 count,
                 remaining: self.remaining(),

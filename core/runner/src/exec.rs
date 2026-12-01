@@ -209,16 +209,19 @@ pub(crate) fn step_once<'t, E: Env<'t>>(
     report: &mut TickReport,
 ) -> Result<(), RunError> {
     if !env.active(index) {
+        core::hint::cold_path();
         env.counters().deferrals += 1;
         return Ok(());
     }
     let meta = env.meta(index);
     let health = *env.health(index);
     if health.disabled() {
+        core::hint::cold_path();
         drop_inputs(env, meta);
         return Ok(());
     }
     if health.backing_off() {
+        core::hint::cold_path();
         let now = env.parts().1.now_ns;
         if now < health.until_ns() {
             // Still in backoff: stay dirty, so the step is tried again on a later tick.
@@ -236,6 +239,7 @@ pub(crate) fn step_once<'t, E: Env<'t>>(
         return Ok(());
     }
     if env.any_blocking() && output_blocked(env, meta) {
+        core::hint::cold_path();
         env.counters().backpressure_deferrals += 1;
         env.carry(index);
         return Ok(());
@@ -285,6 +289,7 @@ pub(crate) fn step_once<'t, E: Env<'t>>(
             _ => false,
         };
         if matches!(end, StepEnd::Fault) && retry {
+            core::hint::cold_path();
             discard_outputs(env, meta);
             attempt += 1;
             report.retries += 1;
@@ -307,6 +312,7 @@ pub(crate) fn step_once<'t, E: Env<'t>>(
             }
             commit_inputs(env, meta);
             if let Err(error) = publish(env, index, meta, false) {
+                core::hint::cold_path();
                 if meta.reuse {
                     forget(env, index, meta);
                 }
@@ -330,11 +336,13 @@ pub(crate) fn step_once<'t, E: Env<'t>>(
             let kept = publish(env, index, meta, true)?;
             let step = index as u32;
             if !env.register_pending(Pending { step, fence, kept }) {
+                core::hint::cold_path();
                 return Err(RunError::PendingFull { step });
             }
             env.counters().pending += 1;
         }
         StepEnd::Fault => {
+            core::hint::cold_path();
             // Containment: the tick is dropped. Its inputs are consumed, its outputs are
             // released, and no consumer is woken.
             report.faults += 1;

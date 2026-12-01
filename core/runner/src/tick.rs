@@ -46,9 +46,10 @@ impl Runner<'_> {
     fn run_tick(&mut self, report: &mut TickReport) -> Result<(), RunError> {
         let words = words_for(self.steps.len());
         let mut any = 0;
-        for word in 0..words {
-            self.dirty[word] |= self.always[word];
-            any |= self.dirty[word];
+        for (dirty, &always) in self.dirty.iter_mut().zip(self.always.iter()).take(words) {
+            let merged = *dirty | always;
+            *dirty = merged;
+            any |= merged;
         }
         report.word_reads = words as u32;
         if any == 0 && self.pending_len == 0 {
@@ -66,9 +67,10 @@ impl Runner<'_> {
                 }
                 let bit = bits.trailing_zeros();
                 if self.cx.cancelled() {
+                    core::hint::cold_path();
                     return Err(self.stop_cancelled(word * 32 + bit as usize));
                 }
-                self.dirty[word] = bits & !(1 << bit);
+                self.dirty[word] = bits & bits.wrapping_sub(1);
                 report.word_reads += 1;
                 step_once(self, word * 32 + bit as usize, report)?;
             }
