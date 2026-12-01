@@ -145,6 +145,7 @@ fn no_guide_names_a_dev_path_as_the_way_to_build_something() {
 /// subject is that branch, the records of measurements against it, and the indexes that list
 /// them.
 const POINTERS_ALLOWED: &[&str] = &[
+    ".agents/",
     "AGENTS.md",
     "TODO.md",
     "README.md",

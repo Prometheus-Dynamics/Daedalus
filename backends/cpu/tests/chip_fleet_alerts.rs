@@ -103,19 +103,19 @@ fn fleet_alert_evaluator_classifies_healthy_warn_crit_over_live_and_log_in_ascii
         sensor_temp_c_x10: SystemMetrics::TEMP_NA,
     };
 
-    for (dev, ts, ds, sys) in [
+    for (device, ts, ds, sys) in [
         ("board-healthy", 4_500u64, healthy_ds, healthy_sys),
         ("board-warn", 3_500u64, warn_ds, warn_sys),
         ("board-crit", 1_000u64, crit_ds, crit_sys),
     ] {
-        fleet.ingest(dev, ts, ChipWireFrame::DeviceStats(ds));
-        fleet.ingest(dev, ts, ChipWireFrame::SystemMetrics(sys));
+        fleet.ingest(device, ts, ChipWireFrame::DeviceStats(ds));
+        fleet.ingest(device, ts, ChipWireFrame::SystemMetrics(sys));
         let mut dbuf = [0u8; DeviceStats::WIRE_LEN];
         let dn = ds.encode(&mut dbuf).unwrap();
-        log.record(ts, dev, &dbuf[..dn]).unwrap();
+        log.record(ts, device, &dbuf[..dn]).unwrap();
         let mut sbuf = [0u8; SystemMetrics::WIRE_LEN];
         let sn = sys.encode(&mut sbuf).unwrap();
-        log.record(ts, dev, &sbuf[..sn]).unwrap();
+        log.record(ts, device, &sbuf[..sn]).unwrap();
     }
 
     let report = eval.evaluate_fleet(&fleet, 5_000);

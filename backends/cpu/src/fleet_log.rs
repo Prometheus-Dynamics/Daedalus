@@ -313,7 +313,7 @@ pub fn summarize(entries: &[FleetLogEntry]) -> Result<FleetLogSummary, FleetLogE
             None => entry.now_ms,
         });
 
-        let dev = summary
+        let device = summary
             .devices
             .entry(entry.device_id.clone())
             .or_insert_with(|| DeviceLogSummary {
@@ -330,41 +330,41 @@ pub fn summarize(entries: &[FleetLogEntry]) -> Result<FleetLogSummary, FleetLogE
                 total_drops: 0,
                 total_faults: 0,
             });
-        dev.frame_count = dev.frame_count.saturating_add(1);
-        dev.first_ms = dev.first_ms.min(entry.now_ms);
-        dev.last_ms = dev.last_ms.max(entry.now_ms);
-        dev.duration_ms = dev.last_ms.saturating_sub(dev.first_ms);
-        *dev.tags_seen.entry(tag).or_insert(0) += 1;
+        device.frame_count = device.frame_count.saturating_add(1);
+        device.first_ms = device.first_ms.min(entry.now_ms);
+        device.last_ms = device.last_ms.max(entry.now_ms);
+        device.duration_ms = device.last_ms.saturating_sub(device.first_ms);
+        *device.tags_seen.entry(tag).or_insert(0) += 1;
 
         match frame {
             ChipWireFrame::DeviceStats(s) => {
                 if let Some(t) = s.temp_c_x10() {
-                    update_peak_i16(&mut dev.peak_chip_temp_c_x10, t);
+                    update_peak_i16(&mut device.peak_chip_temp_c_x10, t);
                     update_peak_i16(&mut summary.peak_chip_temp_c_x10, t);
                 }
                 let delta = reboot_aware_delta(&mut prev_drops, &entry.device_id, s.drop_count);
-                dev.total_drops = dev.total_drops.saturating_add(delta);
+                device.total_drops = device.total_drops.saturating_add(delta);
                 summary.total_drops = summary.total_drops.saturating_add(delta);
             }
             ChipWireFrame::SystemMetrics(sys) => {
                 if let Some(t) = sys.chip_temp_c_x10() {
-                    update_peak_i16(&mut dev.peak_chip_temp_c_x10, t);
+                    update_peak_i16(&mut device.peak_chip_temp_c_x10, t);
                     update_peak_i16(&mut summary.peak_chip_temp_c_x10, t);
                 }
                 if let Some(t) = sys.sensor_temp_c_x10() {
-                    update_peak_i16(&mut dev.peak_sensor_temp_c_x10, t);
+                    update_peak_i16(&mut device.peak_sensor_temp_c_x10, t);
                 }
             }
             ChipWireFrame::PowerMetrics(pwr) => {
                 let peak = pwr.power_mw.max(pwr.peak_power_mw);
-                update_peak_u32(&mut dev.peak_power_mw, peak);
+                update_peak_u32(&mut device.peak_power_mw, peak);
                 update_peak_u32(&mut summary.peak_power_mw, peak);
-                update_peak_u32(&mut dev.max_energy_uwh, pwr.energy_uwh);
+                update_peak_u32(&mut device.max_energy_uwh, pwr.energy_uwh);
             }
             ChipWireFrame::FaultLog(rep) => {
                 let delta =
                     reboot_aware_delta(&mut prev_faults, &entry.device_id, rep.total_recorded);
-                dev.total_faults = dev.total_faults.saturating_add(delta);
+                device.total_faults = device.total_faults.saturating_add(delta);
                 summary.total_faults = summary.total_faults.saturating_add(delta);
             }
             ChipWireFrame::StageMetrics(_)

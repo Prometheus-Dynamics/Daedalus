@@ -539,7 +539,7 @@ fn decode_chip_frame_multiplexes_all_five_wire_tags() {
     ));
 
     // Tag 0x05: DeviceStats
-    let dev = DeviceStats {
+    let device_stats = DeviceStats {
         fps_x10: 600,
         avg_us: 16_000,
         p50_us: 16_384,
@@ -556,14 +556,14 @@ fn decode_chip_frame_multiplexes_all_five_wire_tags() {
         active_cores: 2,
     };
     let mut d_buf = [0u8; DeviceStats::WIRE_LEN];
-    let d_len = dev.encode(&mut d_buf).unwrap();
+    let d_len = device_stats.encode(&mut d_buf).unwrap();
     assert_eq!(
         decode_chip_frame(&d_buf[..d_len]).unwrap(),
-        ChipWireFrame::DeviceStats(dev)
+        ChipWireFrame::DeviceStats(device_stats)
     );
     assert_eq!(
         decode_chip_frame_named(&NAMES, &d_buf[..d_len]).unwrap(),
-        NamedChipWireFrame::DeviceStats(dev)
+        NamedChipWireFrame::DeviceStats(device_stats)
     );
 
     // Empty and unknown-tag frames fail cleanly.

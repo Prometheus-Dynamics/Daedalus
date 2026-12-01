@@ -99,7 +99,7 @@ pub struct DecodeExplain {
 
 /// An edge that queues more than one value into a node that waits for its other inputs. While
 /// the node waits, the edge fills: each queued value is held, and a value that holds something
-/// scarce (a camera frame from a small pool) pins it until it is read.
+/// scarce (a pooled handle from a small ring) pins it until it is read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueuedExplain {
     pub node: u32,

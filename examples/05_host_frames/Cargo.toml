@@ -1,6 +1,6 @@
 [package]
 name = "daedalus-example-host-frames"
-description = "A PC-side LoadedHost graph ingesting typed R8 and RGB565 frame buffers via feed_typed -> step -> take_copy."
+description = "A host LoadedHost graph ingesting typed strided byte buffers via feed_typed -> step -> take_copy."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

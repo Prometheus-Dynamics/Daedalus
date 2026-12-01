@@ -15,7 +15,7 @@ use daedalus_cpu::param_host::{
     slice_time_range, summarize, summarize_reader,
 };
 
-fn rec_stats(log: &mut FleetLogWriter<Vec<u8>>, ts: u64, dev: &str, temp: i16, drops: u32) {
+fn rec_stats(log: &mut FleetLogWriter<Vec<u8>>, ts: u64, device: &str, temp: i16, drops: u32) {
     let ds = DeviceStats {
         fps_x10: 600,
         avg_us: 16_000,
@@ -29,10 +29,10 @@ fn rec_stats(log: &mut FleetLogWriter<Vec<u8>>, ts: u64, dev: &str, temp: i16, d
     };
     let mut buf = [0u8; DeviceStats::WIRE_LEN];
     let n = ds.encode(&mut buf).unwrap();
-    log.record(ts, dev, &buf[..n]).unwrap();
+    log.record(ts, device, &buf[..n]).unwrap();
 }
 
-fn rec_sys(log: &mut FleetLogWriter<Vec<u8>>, ts: u64, dev: &str, chip_t: i16, sensor_t: i16) {
+fn rec_sys(log: &mut FleetLogWriter<Vec<u8>>, ts: u64, device: &str, chip_t: i16, sensor_t: i16) {
     let sys = SystemMetrics {
         core_count: 2,
         core_permille: [650, 400, 0, 0],
@@ -45,13 +45,13 @@ fn rec_sys(log: &mut FleetLogWriter<Vec<u8>>, ts: u64, dev: &str, chip_t: i16, s
     };
     let mut buf = [0u8; SystemMetrics::WIRE_LEN];
     let n = sys.encode(&mut buf).unwrap();
-    log.record(ts, dev, &buf[..n]).unwrap();
+    log.record(ts, device, &buf[..n]).unwrap();
 }
 
 fn rec_power(
     log: &mut FleetLogWriter<Vec<u8>>,
     ts: u64,
-    dev: &str,
+    device: &str,
     mw: u32,
     peak_mw: u32,
     uwh: u32,
@@ -66,7 +66,7 @@ fn rec_power(
     };
     let mut buf = [0u8; PowerMetrics::WIRE_LEN];
     let n = pwr.encode(&mut buf).unwrap();
-    log.record(ts, dev, &buf[..n]).unwrap();
+    log.record(ts, device, &buf[..n]).unwrap();
 }
 
 #[test]

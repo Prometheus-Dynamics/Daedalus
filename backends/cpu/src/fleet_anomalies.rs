@@ -323,13 +323,13 @@ pub(crate) fn detect_anomalies_with_config(
             error,
         })?;
         let tr = trackers.entry(entry.device_id.clone()).or_default();
-        let dev = &entry.device_id;
+        let device = &entry.device_id;
         let ts = entry.now_ms;
 
         match frame {
             ChipWireFrame::DeviceStats(ds) => {
                 if let Some(t) = ds.temp_c_x10() {
-                    check_thermal_crit(tr, dev, ts, t, config, &mut events);
+                    check_thermal_crit(tr, device, ts, t, config, &mut events);
                 }
 
                 // Uptime regression reboot detection when BootMetrics wasn't already seen at ts.
@@ -339,7 +339,7 @@ pub(crate) fn detect_anomalies_with_config(
                 {
                     tr.last_reboot_ms = Some(ts);
                     events.push(ev(
-                        dev,
+                        device,
                         ts,
                         AnomalyKind::RebootEvent,
                         AnomalySeverity::Warn,
@@ -365,7 +365,7 @@ pub(crate) fn detect_anomalies_with_config(
                                 let sev =
                                     sev_if(drop_pm >= u32::from(config.fps_drop_permille) * 2);
                                 events.push(ev(
-                                    dev,
+                                    device,
                                     ts,
                                     AnomalyKind::FpsDrop,
                                     sev,
@@ -398,7 +398,7 @@ pub(crate) fn detect_anomalies_with_config(
                     ds.p99_us,
                     "P99",
                     AnomalyKind::P99LatencySpike,
-                    dev,
+                    device,
                     ts,
                     config.latency_spike_permille,
                     &mut events,
@@ -408,7 +408,7 @@ pub(crate) fn detect_anomalies_with_config(
                     ds.max_us,
                     "MAX",
                     AnomalyKind::MaxLatencySpike,
-                    dev,
+                    device,
                     ts,
                     config.latency_spike_permille,
                     &mut events,
@@ -423,7 +423,7 @@ pub(crate) fn detect_anomalies_with_config(
                     tr.last_thermal_event_ms = Some(ts);
                     let sev = sev_if(temp >= config.thermal_crit_c_x10);
                     events.push(ev(
-                        dev,
+                        device,
                         ts,
                         AnomalyKind::ThermalThrottle,
                         sev,
@@ -439,7 +439,7 @@ pub(crate) fn detect_anomalies_with_config(
             }
             ChipWireFrame::SystemMetrics(sys) => {
                 if let Some(t) = sys.chip_temp_c_x10() {
-                    check_thermal_crit(tr, dev, ts, t, config, &mut events);
+                    check_thermal_crit(tr, device, ts, t, config, &mut events);
                 }
                 if sys.sram_used_kb > 0 || sys.sram_total_kb > 0 {
                     tr.sram_samples.push((ts, sys.sram_used_kb));
@@ -451,7 +451,7 @@ pub(crate) fn detect_anomalies_with_config(
                     cam.csi_drops,
                     "CSI capture drop",
                     AnomalyKind::CsiDropBurst,
-                    dev,
+                    device,
                     ts,
                     config.drop_burst_threshold,
                     &mut events,
@@ -461,7 +461,7 @@ pub(crate) fn detect_anomalies_with_config(
                     cam.display_underruns,
                     "display underrun",
                     AnomalyKind::DisplayUnderrunBurst,
-                    dev,
+                    device,
                     ts,
                     config.drop_burst_threshold,
                     &mut events,
@@ -480,7 +480,7 @@ pub(crate) fn detect_anomalies_with_config(
                     || ((first_boot || new_boot) && boot.reset_reason == ResetReason::Watchdog)
                 {
                     events.push(ev(
-                        dev,
+                        device,
                         ts,
                         AnomalyKind::WatchdogEvent,
                         AnomalySeverity::Crit,
@@ -496,7 +496,7 @@ pub(crate) fn detect_anomalies_with_config(
                     || ((first_boot || new_boot) && boot.reset_reason == ResetReason::Panic)
                 {
                     events.push(ev(
-                        dev,
+                        device,
                         ts,
                         AnomalyKind::CrashEvent,
                         AnomalySeverity::Crit,
@@ -515,7 +515,7 @@ pub(crate) fn detect_anomalies_with_config(
                     let sev = sev_if(boot.reset_reason.is_abnormal() || boot.is_rollback());
                     let rb = if boot.is_rollback() { " ROLLBACK" } else { "" };
                     events.push(ev(
-                        dev,
+                        device,
                         ts,
                         AnomalyKind::RebootEvent,
                         sev,
@@ -539,11 +539,11 @@ pub(crate) fn detect_anomalies_with_config(
     }
 
     // End-of-stream pure-integer OLS SRAM leak slope detection per board.
-    for (dev, tr) in &trackers {
+    for (device, tr) in &trackers {
         if let Some((ts, slope, net)) = detect_sram_leak_slope(&tr.sram_samples, config) {
             let sev = sev_if(slope >= config.sram_leak_kb_per_min.saturating_mul(4));
             events.push(ev(
-                dev,
+                device,
                 ts,
                 AnomalyKind::SramLeak,
                 sev,
@@ -583,7 +583,7 @@ fn check_latency_spike(
     val_us: u32,
     label: &str,
     kind: AnomalyKind,
-    dev: &str,
+    device: &str,
     ts: u64,
     spike_thresh_pm: u16,
     events: &mut Vec<AnomalyEvent>,
@@ -600,7 +600,7 @@ fn check_latency_spike(
         if spike_pm >= u32::from(spike_thresh_pm) {
             let sev = sev_if(spike_pm >= u32::from(spike_thresh_pm) * 2);
             events.push(ev(
-                dev,
+                device,
                 ts,
                 kind,
                 sev,
@@ -625,7 +625,7 @@ fn check_drop_burst(
     total: u32,
     label: &str,
     kind: AnomalyKind,
-    dev: &str,
+    device: &str,
     ts: u64,
     threshold: u32,
     events: &mut Vec<AnomalyEvent>,
@@ -635,7 +635,7 @@ fn check_drop_burst(
         if delta >= threshold {
             let sev = sev_if(delta >= threshold.saturating_mul(3));
             events.push(ev(
-                dev,
+                device,
                 ts,
                 kind,
                 sev,
@@ -650,7 +650,7 @@ fn check_drop_burst(
 
 fn check_thermal_crit(
     tr: &mut BoardTracker,
-    dev: &str,
+    device: &str,
     ts: u64,
     temp_c_x10: i16,
     config: &AnomalyConfig,
@@ -663,7 +663,7 @@ fn check_thermal_crit(
             tr.last_thermal_event_ms = Some(ts);
             let crit = config.thermal_crit_c_x10;
             events.push(ev(
-                dev,
+                device,
                 ts,
                 AnomalyKind::ThermalThrottle,
                 AnomalySeverity::Crit,
