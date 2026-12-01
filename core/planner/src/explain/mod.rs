@@ -1,6 +1,9 @@
 //! Why a plan came out the way it did.
 
+mod concerns;
 pub mod json;
+
+pub use concerns::{ConcernEdge, ConcernExplain, ConcernNode, ConcernRule};
 
 use daedalus_backend::{Compiled, PortRef};
 use daedalus_graph::{EdgeDoc, EdgePolicyDoc};
@@ -138,6 +141,10 @@ pub struct Explain {
     /// The nodes the planner added, each once with its readers. Left out when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub added: Vec<AddedExplain>,
+    /// A value that leaves a memory space and comes back to it, and a value a worker or plugin
+    /// boundary copies in by a decode. Left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub concerns: Vec<ConcernExplain>,
 }
 
 fn reason(reason: &Reason) -> PlaceReason {
@@ -375,7 +382,7 @@ pub fn explain_plan(planned: &Planned) -> Explain {
     let (graph, regions) = (&planned.graph, &planned.regions);
     let name =
         |index: daedalus_types::BackendIndex| planned.backend_ids[usize::from(index.0)].clone();
-    let nodes = graph
+    let nodes: Vec<NodeExplain> = graph
         .nodes
         .iter()
         .enumerate()
@@ -389,7 +396,7 @@ pub fn explain_plan(planned: &Planned) -> Explain {
             reason: reason(&regions.assignment.reasons[index]),
         })
         .collect();
-    let edges = graph
+    let edges: Vec<EdgeExplain> = graph
         .edges
         .iter()
         .filter(|edge| graph.nodes[edge.to.node as usize].inserted == Inserted::No)
@@ -427,6 +434,7 @@ pub fn explain_plan(planned: &Planned) -> Explain {
             });
         }
     }
+    let concerns = concerns::find(planned, &nodes, &edges, &converted);
     Explain {
         nodes,
         edges,
@@ -435,5 +443,6 @@ pub fn explain_plan(planned: &Planned) -> Explain {
         decodes: converted,
         queued: queued(graph),
         added: added(graph),
+        concerns,
     }
 }

@@ -6,6 +6,9 @@
 #   source scripts/dev/env.sh
 #   scripts/dev/consumer-probe.sh [STAGED_TREE]      # default: this checkout
 #
+# The consumers it builds are listed in $DAEDALUS_WORK/consumers.txt (default
+# /mnt/nvme-wd/daedalus/consumers.txt), one a line; the format is below.
+#
 # Each consumer is read at its live `next`, fetched from GitHub into a scratch clone under
 # $DAEDALUS_WORK/cache/probe. The clone borrows objects from the consumer's own repository
 # (`--shared`), which is only read: nothing is fetched into it or written there. A ref that
@@ -30,7 +33,7 @@ die() { echo "consumer-probe: $*" >&2; exit 2; }
 
 work="${DAEDALUS_WORK:?source scripts/dev/env.sh first}"
 list="$work/consumers.txt"
-[ -s "$list" ] || die "no consumers listed in $list"
+[ -s "$list" ] || die "no consumers listed in $list (one a line: NAME REPO_DIR OWNER/REPO CRATE CARGO_HOME)"
 mapfile -t CONSUMERS < <(grep -v '^[[:space:]]*\(#\|$\)' "$list")
 [ "${#CONSUMERS[@]}" -gt 0 ] || die "no consumers listed in $list"
 staged="$(cd "${1:-$(git rev-parse --show-toplevel)}" && pwd)"
