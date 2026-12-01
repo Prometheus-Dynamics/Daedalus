@@ -187,3 +187,29 @@ what else it needs:
 - `OwnedDecl { id, source, inputs, outputs, body, conversion: None }` becomes
   `OwnedDecl::new(id, source, inputs, outputs, body)`; set `conversion` and the other fields on
   the value when they are not empty.
+
+## A key-only port takes its Rust type's copy rule (a consumer break)
+
+A `#[node]` port that names its type by key, `port(name = x, type_key = "acme:ticket")`, used to
+carry no copy rule. Registering the node now records the rule of the port's Rust type, when that
+type is `Typed`, under the type's own `KEY`. A consumer whose `&Ticket` port names the key alone
+now refuses the copies `Ticket` refuses, with no node from the type's owner in the registry. The
+plugin export declares those refusals too. A key that has no rule anywhere is still allowed.
+
+- A graph that copied such a type now fails at plan with `CopyRefused`. Keep the value where it is
+  read, or register a transfer of cost handoff or import (see foreign-values.md, "A type that
+  refuses a copy").
+- A port's `type_key` must name its Rust type's key when that type is `Typed`. If it names
+  another key, registration fails with `RegError::PortKeyMismatch(Box<KeyMismatch>)`, and the
+  plugin export fails with the same words:
+
+  ```text
+  node `t.read` at src/lib.rs:12: `ticket` names `acme:other` but its Rust type is `acme:ticket`; drop the `type_key`, or give the type that key
+  ```
+
+  On a `Typed` parameter the `type_key` is redundant: drop it. It remains for a type that is not
+  `Typed`.
+- A hand-written `PortDecl` or `FanInDecl` literal gains `typed: None`. The `#[node]` macro
+  fills it.
+- A `match` on `RegError` outside the registry gains the `PortKeyMismatch` arm, or keeps its `_`
+  arm, since `RegError` is `#[non_exhaustive]`.
