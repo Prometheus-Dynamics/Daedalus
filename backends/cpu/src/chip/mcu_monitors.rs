@@ -366,6 +366,14 @@ pub use super::mcu_memory_pool_profiler::{
     PoolHealthVerdict, pool_frag_permille, sanitize_memory_pool_tag,
     write_memory_pool_profiler_json,
 };
+pub use super::mcu_memory_tier_budget_monitor::{
+    DEFAULT_EXPECTED_HOT_IRAM_TEXT_BYTES, DEFAULT_EXT_RAM_TOTAL_BYTES,
+    DEFAULT_INTERNAL_SRAM_TOTAL_BYTES, DEFAULT_MAX_EXT_RAM_USED_BYTES,
+    DEFAULT_MAX_HOT_BUFFER_EXT_SPILLS, DEFAULT_MAX_INTERNAL_SRAM_USED_BYTES,
+    DEFAULT_MAX_STEADY_HEAP_DELTA_BYTES, DEFAULT_MEMORY_TIER_WINDOW, McuMemoryTierBudgetMonitor,
+    MemoryTierBudgetConfig, MemoryTierBudgetSnapshot, MemoryTierDistStats, MemoryTierSample,
+    MemoryTierVerdict, write_memory_tier_budget_json,
+};
 pub use super::mcu_mipi_csi_phy_monitor::{
     DEFAULT_CSI_EXPECTED_LANE_MBPS, DEFAULT_CSI_LANE_COUNT, DEFAULT_CSI_MAX_CRC_ERRORS,
     DEFAULT_CSI_MAX_ECC_PER_WINDOW, DEFAULT_CSI_MAX_FIFO_UNDERRUNS,
