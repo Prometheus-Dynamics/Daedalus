@@ -18,7 +18,7 @@ use crate::solve::convert::key_of;
 use crate::solve::{Graph, Port};
 
 /// The backend whose transfers carry values to and from a worker in another process.
-const WORKER_BACKEND: &str = "process";
+pub(crate) const WORKER_BACKEND: &str = "process";
 
 /// Paths longer than this aren't considered.
 const MAX_HOPS: usize = 6;
@@ -80,6 +80,16 @@ pub struct HostOutput {
     pub node: u32,
     pub port: String,
     pub reader: Reader,
+}
+
+/// Whether a transfer path carries its value to or from a worker in another process: one of its
+/// moves is the `process` backend's, the moves a worker's wire makes. `names` are the backends'
+/// ids, as `routing` indexes them.
+pub(crate) fn crosses_worker(routing: &Routing, names: &[String], path: &[usize]) -> bool {
+    path.iter().any(|&at| match routing.table[at].owner {
+        MoveOwner::Backend { backend, .. } => names[usize::from(backend)] == WORKER_BACKEND,
+        MoveOwner::Record(_) => false,
+    })
 }
 
 /// Every decision about memory, made before compile so a backend can absorb a move.
@@ -514,12 +524,7 @@ impl Router<'_> {
         let [producer, output] = self.producer_of(source);
         let from_space = self.routing.spaces[home].as_str();
         let to_space = self.routing.spaces[self.routing.table[path[path.len() - 1]].to].as_str();
-        let worker = path.iter().any(|&at| match self.routing.table[at].owner {
-            MoveOwner::Backend { backend, .. } => {
-                self.names[usize::from(backend)] == WORKER_BACKEND
-            }
-            MoveOwner::Record(_) => false,
-        });
+        let worker = crosses_worker(&self.routing, &self.names, path);
         let (copy, detail, instead) = if worker {
             (
                 CopyKind::Worker,

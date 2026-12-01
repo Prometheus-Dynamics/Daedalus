@@ -447,7 +447,10 @@ fn plan_reload_patch_and_the_cache() {
             },
         )
         .unwrap();
-    assert!(inspected.explain.unwrap().contains("regions"));
+    let explain = inspected.explain.unwrap();
+    assert!(explain.contains("regions"));
+    // The host's feed and take of `g` are copied over the service's wire: two concerns.
+    assert_eq!(explain.matches("\"boundary_copy\"").count(), 2, "{explain}");
     client.cache_clear().unwrap();
     assert_eq!(client.cache_inspect().unwrap().entries, 0);
     assert!(!client.plan("g", PlanOptions::default()).unwrap().cached);

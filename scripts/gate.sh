@@ -38,11 +38,13 @@ beside=(no-planner no-workers budgets)
 cross=(boundaries nostd wasm)
 scripts=(format capability gpu-async-blocking gpu-driver-lock tools)
 trailing=(scripts/check-file-sizes.sh scripts/check-workspace-deps.sh testing/boundary/run.sh)
+# Steps only CI runs (the Budgets workflow): in no lane, named here so the check below accepts them.
+ci_only=(wire-panics)
 
 # A step in scripts/ci.d that no lane names is a mistake: it would never run.
 for file in scripts/ci.d/*.sh; do
   name="$(basename "$file" .sh)"
-  if [[ " ${host[*]} ${docs[*]} ${chips[*]} ${ship[*]} ${beside[*]} ${cross[*]} ${scripts[*]} " != *" $name "* ]]; then
+  if [[ " ${host[*]} ${docs[*]} ${chips[*]} ${ship[*]} ${beside[*]} ${cross[*]} ${scripts[*]} ${ci_only[*]} " != *" $name "* ]]; then
     echo "gate: scripts/ci.d/$name.sh is in no lane of scripts/gate.sh" >&2
     exit 2
   fi

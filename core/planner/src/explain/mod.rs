@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::api::Planned;
 use crate::assign::{Placed, Reason};
 use crate::solve::{Graph, Inserted};
+use crate::stitch::transfers::Reader;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -156,31 +157,41 @@ fn reason(reason: &Reason) -> PlaceReason {
     }
 }
 
-fn input_ref(graph: &Graph, edge: &EdgeDoc) -> Option<PortRef> {
-    let node = graph.nodes.get(edge.to.node as usize)?;
-    let port = node
+/// The reader of the value on the edge into `node`'s input `port`, as the planner routes a node's
+/// inputs.
+fn input_reader<'a>(planned: &'a Planned, node: u32, port: &str) -> Option<&'a Reader> {
+    let graph = &planned.graph;
+    let index = graph
+        .nodes
+        .get(node as usize)?
         .inputs
         .iter()
-        .position(|port| port.name == edge.to.port)?;
-    Some(PortRef {
-        node: NodeIndex(edge.to.node),
-        port: PortIndex(u16::try_from(port).ok()?),
+        .position(|input| input.name == port)?;
+    let at = PortRef {
+        node: NodeIndex(node),
+        port: PortIndex(u16::try_from(index).ok()?),
+    };
+    planned.regions.routing.readers.get(&at)
+}
+
+/// The reader of the value on the edge into `node`'s `port`: a node's input, or a host bridge's
+/// input, which is what the host takes.
+pub(super) fn reader_of<'a>(planned: &'a Planned, node: u32, port: &str) -> Option<&'a Reader> {
+    input_reader(planned, node, port).or_else(|| {
+        planned
+            .regions
+            .routing
+            .host_outputs
+            .iter()
+            .find(|out| out.node == node && out.port == port)
+            .map(|out| &out.reader)
     })
 }
 
 /// Where the value on `edge` is written and where its consumer reads it, as space names.
 fn spaces_of(planned: &Planned, edge: &EdgeDoc) -> Option<(String, String)> {
     let routing = &planned.regions.routing;
-    let reader = input_ref(&planned.graph, edge)
-        .and_then(|at| routing.readers.get(&at))
-        // A host bridge's input is what the host takes.
-        .or_else(|| {
-            routing
-                .host_outputs
-                .iter()
-                .find(|out| out.node == edge.to.node && out.port == edge.to.port)
-                .map(|out| &out.reader)
-        })?;
+    let reader = reader_of(planned, edge.to.node, &edge.to.port)?;
     let written = routing.values.get(reader.value as usize)?.home;
     Some((
         routing.spaces.get(written)?.clone(),
@@ -190,8 +201,7 @@ fn spaces_of(planned: &Planned, edge: &EdgeDoc) -> Option<(String, String)> {
 
 fn transfers_of(planned: &Planned, edge: &EdgeDoc, out: &mut Vec<String>) {
     let routing = &planned.regions.routing;
-    let Some(reader) = input_ref(&planned.graph, edge).and_then(|at| routing.readers.get(&at))
-    else {
+    let Some(reader) = input_reader(planned, edge.to.node, &edge.to.port) else {
         return;
     };
     out.extend(
@@ -378,6 +388,9 @@ fn queued(graph: &Graph) -> Vec<QueuedExplain> {
 }
 
 /// The record of how a finished plan was reached.
+///
+/// This is the record an in-process host or a planner caller gets. A service's plan record is
+/// [`explain_served_plan`], which adds the copies its wire makes.
 pub fn explain_plan(planned: &Planned) -> Explain {
     let (graph, regions) = (&planned.graph, &planned.regions);
     let name =
@@ -445,4 +458,17 @@ pub fn explain_plan(planned: &Planned) -> Explain {
         added: added(graph),
         concerns,
     }
+}
+
+/// The record of a plan a service serves: [`explain_plan`], with the concerns of the service's
+/// wire added. A service copies each value a host port is fed or taken over its wire, so each
+/// such edge is a `boundary_copy` concern. The planner can't tell from a plan that a host is
+/// driven over a service, so only this record, which the daemon makes for a graph it serves, has
+/// them.
+pub fn explain_served_plan(planned: &Planned) -> Explain {
+    let mut explain = explain_plan(planned);
+    explain
+        .concerns
+        .extend(concerns::served(planned, &explain.nodes, &explain.edges));
+    explain
 }

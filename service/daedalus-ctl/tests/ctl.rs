@@ -366,7 +366,12 @@ mod with_daemon {
             "--priority",
             "fixture.cpu",
         ]);
-        assert!(inspected.contains("explain:\n  edges:"), "{inspected}");
+        // The service's own wire copies the host's feed and take, which the record names first.
+        assert!(
+            inspected.contains("explain:\n  concerns:\n    - boundary_copy"),
+            "{inspected}"
+        );
+        assert!(inspected.contains("  edges:"), "{inspected}");
 
         assert_eq!(
             daemon.ok(&["start", "g", "--telemetry", "detailed", "--fifo", "8"]),
@@ -623,7 +628,7 @@ mod with_daemon {
         let inspected = shape(&["plan", "g", "--inspect"], &plan_keys);
         assert_eq!(
             keys(&inspected["explain"]),
-            ["edges", "nodes", "regions", "units"]
+            ["concerns", "edges", "nodes", "regions", "units"]
         );
         assert_eq!(
             shape(&["start", "g", "--telemetry", "detailed"], &["run"])["run"],

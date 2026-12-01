@@ -9,7 +9,7 @@ use daedalus_backend::{
     StepUnit, Transfer, TransferCost, UnitInfo,
 };
 use daedalus_graph::{EdgeDoc, GraphBody, NodeDoc, NodeKindDoc};
-use daedalus_planner::explain::{ConcernRule, Explain, explain_plan, json};
+use daedalus_planner::explain::{ConcernRule, Explain, explain_plan, explain_served_plan, json};
 use daedalus_planner::{Config, plan};
 use daedalus_planner_tests::{decl, edge, node, u32_ty};
 use daedalus_registry::Registry;
@@ -195,7 +195,32 @@ fn registry() -> Registry {
         .body("g")
         .body("t")
         .add(&mut registry);
+    // A node only a worker in another process runs, and one it or this process can run.
+    decl("process.take")
+        .input("in", u32_ty())
+        .output("out", u32_ty())
+        .body("process")
+        .add(&mut registry);
+    decl("both.worker")
+        .input("in", u32_ty())
+        .output("out", u32_ty())
+        .body("process")
+        .body("t")
+        .add(&mut registry);
     registry
+}
+
+/// A worker in another process, `process`: its own space, `p.dev`, that values reach by its moves
+/// from this process's space, as a worker's wire does. With `wire`, its inputs are decodes too.
+fn process_worker(wire: bool) -> Fake {
+    Fake {
+        id: "process",
+        space: "p.dev",
+        kind: SpaceKind::Device,
+        moves: true,
+        wire,
+        share: false,
+    }
 }
 
 /// The host's `frame` in, and its `y` out.
@@ -218,6 +243,15 @@ fn explained_with(
     worker: &Fake,
     config: &Config,
 ) -> Explain {
+    explain_plan(&planned_with(nodes, edges, worker, config))
+}
+
+fn planned_with(
+    nodes: Vec<NodeDoc>,
+    edges: Vec<EdgeDoc>,
+    worker: &Fake,
+    config: &Config,
+) -> daedalus_planner::Planned {
     let graph = GraphBody {
         nodes,
         edges,
@@ -225,7 +259,7 @@ fn explained_with(
     };
     let gpu = gpu();
     let backends: [&dyn Backend; 3] = [&Test, &gpu, worker];
-    explain_plan(&plan(&graph, &registry(), &backends, config).unwrap())
+    plan(&graph, &registry(), &backends, config).unwrap()
 }
 
 /// host -> t.up -> g.mid -> t.down -> host: the value goes to the device and comes back.
@@ -378,4 +412,185 @@ fn concerns_survive_the_json_form() {
     let text = json::to_json(&explain).unwrap();
     assert!(text.contains("\"round_trip\""), "{text}");
     assert_eq!(json::from_json(&text).unwrap(), explain);
+}
+
+#[test]
+fn a_value_carried_to_a_worker_in_another_process_is_a_boundary_copy() {
+    // host -> process.take -> host: the value goes into a worker and comes back out of it. The
+    // worker reads no decode here, so the carriage is the only concern each way.
+    let explain = explained_with(
+        vec![host(), node("process.take")],
+        vec![edge(0, "frame", 1, "in"), edge(1, "out", 0, "y")],
+        &process_worker(false),
+        &Config::default(),
+    );
+    assert_eq!(explain.nodes[1].backend.as_deref(), Some("process"));
+    let copies: Vec<_> = explain
+        .concerns
+        .iter()
+        .filter(|c| c.rule == ConcernRule::BoundaryCopy)
+        .collect();
+    assert_eq!(copies.len(), 2, "{:?}", explain.concerns);
+    let into = copies
+        .iter()
+        .find(|c| c.nodes[0].node == 1)
+        .unwrap_or_else(|| panic!("{:?}", explain.concerns));
+    assert_eq!(into.nodes[0].id, "process.take");
+    assert_eq!(into.type_key.as_deref(), Some("u32"));
+    assert_eq!(into.edges.len(), 1);
+    assert_eq!(
+        (into.edges[0].from_node, into.edges[0].to_node),
+        (0, 1),
+        "the edge into the worker"
+    );
+    assert_eq!(
+        into.why,
+        "`process.take`.in is fed `u32` from this process, in a worker in another process: carried as its wire form"
+    );
+    assert_eq!(
+        into.avoidable, None,
+        "process.take has no candidate in this process"
+    );
+    let out = copies
+        .iter()
+        .find(|c| c.nodes[0].node == 0)
+        .unwrap_or_else(|| panic!("{:?}", explain.concerns));
+    assert_eq!(out.type_key.as_deref(), Some("u32"));
+    assert_eq!(
+        out.why,
+        "`host`.y reads `u32` from a worker in another process: carried as its wire form"
+    );
+}
+
+#[test]
+fn the_same_graph_in_this_process_reports_no_carriage() {
+    // host -> t.up -> host, with the worker there but unused: nothing is carried anywhere.
+    let explain = explained_with(
+        vec![host(), node("t.up")],
+        vec![edge(0, "frame", 1, "in"), edge(1, "out", 0, "y")],
+        &process_worker(false),
+        &Config::default(),
+    );
+    assert_eq!(explain.nodes[1].backend.as_deref(), Some("t"));
+    assert!(explain.concerns.is_empty(), "{:?}", explain.concerns);
+}
+
+#[test]
+fn a_worker_carriage_is_avoidable_when_an_in_process_candidate_exists() {
+    // `process.take` runs only in the worker, and `both.worker` after it runs in the worker too,
+    // since its input is already there, though this process could run it: the carriage out of it
+    // to the host is one this process could have avoided.
+    let mut forced = node("both.worker");
+    forced.backend = None;
+    let explain = explained_with(
+        vec![host(), node("process.take"), forced],
+        vec![
+            edge(0, "frame", 1, "in"),
+            edge(1, "out", 2, "in"),
+            edge(2, "out", 0, "y"),
+        ],
+        &process_worker(false),
+        &Config::default(),
+    );
+    assert_eq!(explain.nodes[2].backend.as_deref(), Some("process"));
+    let out = explain
+        .concerns
+        .iter()
+        .find(|c| c.rule == ConcernRule::BoundaryCopy && c.nodes[0].node == 0)
+        .unwrap_or_else(|| panic!("{:?}", explain.concerns));
+    assert_eq!(out.avoidable, Some(true));
+}
+
+#[test]
+fn a_decoded_worker_input_is_one_copy_not_two() {
+    // The worker's unit decodes what it reads, and the carriage into it is that same copy: the
+    // decode names the input, and the carriage does not repeat it. The output taken back out of
+    // the worker is a carriage of its own.
+    let explain = explained_with(
+        vec![host(), node("process.take")],
+        vec![edge(0, "frame", 1, "in"), edge(1, "out", 0, "y")],
+        &process_worker(true),
+        &Config::default(),
+    );
+    let into: Vec<_> = explain
+        .concerns
+        .iter()
+        .filter(|c| c.rule == ConcernRule::BoundaryCopy && c.nodes[0].node == 1)
+        .collect();
+    assert_eq!(into.len(), 1, "{:?}", explain.concerns);
+    assert!(
+        into[0].why.contains("decodes its input `in`"),
+        "{}",
+        into[0].why
+    );
+    assert_eq!(explain.concerns.len(), 2, "{:?}", explain.concerns);
+}
+
+#[test]
+fn a_service_plan_names_each_host_port_value_as_a_copy_over_its_wire() {
+    // host -> t.up -> host, planned for a service: the value is fed into the graph and taken out
+    // of it over the service's wire, and each copy is a concern. The plan's own record has none.
+    let (nodes, edges) = (
+        vec![host(), node("t.up")],
+        vec![edge(0, "frame", 1, "in"), edge(1, "out", 0, "y")],
+    );
+    let planned = planned_with(nodes, edges, &worker(), &Config::default());
+    assert!(explain_plan(&planned).concerns.is_empty());
+    let served = explain_served_plan(&planned);
+    let copies: Vec<_> = served
+        .concerns
+        .iter()
+        .filter(|c| c.rule == ConcernRule::BoundaryCopy)
+        .collect();
+    assert_eq!(copies.len(), 2, "{:?}", served.concerns);
+    let feed = copies
+        .iter()
+        .find(|c| c.nodes[0].node == 1)
+        .unwrap_or_else(|| panic!("{:?}", served.concerns));
+    assert_eq!(feed.type_key.as_deref(), Some("u32"));
+    assert_eq!(feed.edges.len(), 1);
+    assert_eq!(feed.avoidable, None);
+    assert_eq!(
+        feed.why,
+        "`t.up`.in is fed `u32` over the service's wire, which copies it"
+    );
+    let take = copies
+        .iter()
+        .find(|c| c.nodes[0].node == 0)
+        .unwrap_or_else(|| panic!("{:?}", served.concerns));
+    assert_eq!(take.type_key.as_deref(), Some("u32"));
+    assert_eq!(
+        take.why,
+        "the host takes `u32` from `t.up`.out over the service's wire, which copies it"
+    );
+}
+
+#[test]
+fn a_refused_value_fed_into_a_worker_with_no_move_is_refused_as_its_carriage() {
+    // The host's value is homed in the worker's space with no move, so no transfer shows the
+    // carriage; the plan is refused all the same, as the concern above names it.
+    let graph = GraphBody {
+        nodes: vec![host(), node("process.take")],
+        edges: vec![edge(0, "frame", 1, "in"), edge(1, "out", 0, "y")],
+        groups: Vec::new(),
+    };
+    let worker = process_worker(false);
+    let gpu = gpu();
+    let backends: [&dyn Backend; 3] = [&Test, &gpu, &worker];
+    let mut refusing = registry();
+    refusing
+        .refuse_copy(daedalus_types::TypeKey::shared("u32").unwrap())
+        .unwrap();
+    let error = plan(&graph, &refusing, &backends, &Config::default())
+        .expect_err("the carriage of a refused value is refused");
+    let daedalus_planner::PlanError::Copy(copy) = error else {
+        panic!("expected a copy refusal, got {error:?}");
+    };
+    assert_eq!(
+        copy.to_string(),
+        "`u32` refuses a copy: `host`.frame is in this process and `process.take`.in reads it in a \
+         worker in another process; no handle crosses to a worker: keep `process.take` in this \
+         process"
+    );
+    assert!(plan(&graph, &registry(), &backends, &Config::default()).is_ok());
 }

@@ -85,14 +85,28 @@ the move. The same plan still explains, and runs as steps.
     port, is not a round trip. Each concern is the shortest such chain from its first edge, of at
     most six transfers. `spaces` lists the spaces in order, from the space the value leaves back
     to it, and `nodes` the producer, each node in between and the node it returns to.
-  - `boundary_copy`: a value a worker or plugin boundary copies in by a decode (an entry of
-    `decodes`), rather than reading it in place or by handle. `type_key` is the type copied, and
-    `edges` the edge into the copied input, when there is one.
+  - `boundary_copy`: a value a worker or plugin boundary copies. It is one of three kinds, and
+    each copy is listed once:
+    - a value a worker or plugin boundary copies in by a decode (an entry of `decodes`), rather
+      than reading it in place or by handle;
+    - a value carried to or from a worker in another process: a transfer the planner routes
+      through the `process` backend's moves (the moves its wire makes). Its `why` says it is
+      carried as its wire form, and `nodes` names the node that reads the value, which is the
+      host when the host takes it. A decode already listed for the same input is that copy, so
+      it is not listed twice;
+    - a host port's value that a service feeds or takes over its wire. The planner can't tell from
+      a plan that a host is driven over a service, so only the record of a plan the service serves
+      has these: `daedalus-ctl plan GRAPH --inspect` (the daemon's plan) has them for each host
+      port's edge, and an in-process caller's `explain_plan` does not.
+    `type_key` is the type copied, and `edges` the edge into the copied input, when there is one.
   `avoidable` is `true` when the planner's candidates show a way round it. For a round trip, every
   node the value passes through could have run on a backend that has the space the value left (a
-  backend the registry has a body for there, and the planner offered it the node). For a copy,
-  the type has a handle or in-place crossing the planner knows (a transfer with cost `handoff` or
-  `import`). Otherwise it is `null`: the planner can't tell, and the explanation does not guess.
+  backend the registry has a body for there, and the planner offered it the node). For a decode
+  copy, the type has a handle or in-place crossing the planner knows (a transfer with cost
+  `handoff` or `import`). For a carried value, the worker's node has a candidate backend in this
+  process, which the planner could have placed it on. A service's copy is always `null`: the
+  planner can't tell that a wire is avoidable. Otherwise it is `null`: the planner can't tell,
+  and the explanation does not guess.
   `false` is reserved for a planner that can show a crossing is needed; no rule reports it yet.
   `daedalus-ctl plan GRAPH --inspect` prints a `concerns:` section, one line per concern, when
   there are any.
