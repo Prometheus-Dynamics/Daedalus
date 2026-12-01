@@ -1,8 +1,8 @@
 //! The metric trace: what each tick added to each metric a node's body reported, in a bounded
 //! ring. It is host side only, and it is off until a host turns it on.
 
-use std::collections::VecDeque;
-use std::vec::Vec;
+#[cfg(feature = "std")]
+use std::{collections::VecDeque, vec::Vec};
 
 /// What one tick added to one metric: the sum and the count of the values the body reported in
 /// that tick. The maximum is not here: a cell's maximum is cumulative, and cannot be split into
@@ -20,6 +20,7 @@ pub struct MetricEvent {
 }
 
 /// The ring of recent records, with the last reading of each metric to take deltas from.
+#[cfg(feature = "std")]
 #[derive(Debug, Default)]
 pub(crate) struct MetricLog {
     on: bool,
@@ -30,6 +31,7 @@ pub(crate) struct MetricLog {
     dropped: u64,
 }
 
+#[cfg(feature = "std")]
 impl MetricLog {
     /// An off log that keeps at most `limit` records once it is on.
     pub(crate) fn new(limit: usize) -> MetricLog {

@@ -103,6 +103,9 @@ pub struct Planned {
     pub(crate) backend_versions: Vec<u64>,
     /// What each backend declared when the plan was made, for a made plan to check on a host.
     pub(crate) backend_decls: Vec<u64>,
+    /// The readable memory spaces each backend declares, by backend rank, for an explanation's
+    /// concerns to say where a node could have run.
+    pub(crate) backend_spaces: Vec<Vec<String>>,
 }
 
 impl Planned {
@@ -368,6 +371,16 @@ pub fn plan(
         backend_decls: backends
             .iter()
             .map(|b| daedalus_made::declaration(*b))
+            .collect(),
+        backend_spaces: backends
+            .iter()
+            .map(|b| {
+                b.memory()
+                    .into_iter()
+                    .filter(|space| space.readable)
+                    .map(|space| space.id.into_owned())
+                    .collect()
+            })
             .collect(),
     };
     check_form(&planned.regions, &backends, config.form)?;

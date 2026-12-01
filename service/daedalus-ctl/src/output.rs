@@ -45,6 +45,23 @@ fn text_into(out: &mut String, key: &str, value: &Value, depth: usize) {
         }
         return;
     }
+    // A plan's concerns, one line each: the rule, whether the planner could avoid it, and why.
+    if let ("concerns", Value::Array(items)) = (key, value) {
+        out.push_str(&format!("{pad}concerns:\n"));
+        for item in items {
+            let avoidable = match item["avoidable"].as_bool() {
+                Some(true) => "avoidable",
+                Some(false) => "not avoidable",
+                None => "avoidable unknown",
+            };
+            out.push_str(&format!(
+                "{pad}  - {}, {avoidable}: {}\n",
+                scalar_text(&item["rule"]),
+                scalar_text(&item["why"]),
+            ));
+        }
+        return;
+    }
     match value {
         Value::Object(fields) if fields.is_empty() => out.push_str(&format!("{pad}{key}: {{}}\n")),
         Value::Object(fields) => {
@@ -110,6 +127,21 @@ mod tests {
         assert!(text(&left_out).contains("3 metric rows omitted: the reply limit\n"));
         let none = json!({ "run": 1, "metrics": [], "metrics_omitted": 0 });
         assert!(!text(&none).contains("omitted"));
+    }
+
+    #[test]
+    fn a_plans_concerns_print_one_line_each_and_nothing_when_there_are_none() {
+        let concern = json!({
+            "rule": "round_trip",
+            "avoidable": null,
+            "why": "the value goes t.host to g.dev to t.host through planner transfers",
+        });
+        let plan = json!({ "explain": { "edges": [], "concerns": [concern] } });
+        let shown = text(&plan);
+        assert!(shown.contains(
+            "  concerns:\n    - round_trip, avoidable unknown: the value goes t.host to g.dev to t.host through planner transfers\n"
+        ), "{shown}");
+        assert!(!text(&json!({ "explain": { "edges": [] } })).contains("concerns"));
     }
 
     #[test]

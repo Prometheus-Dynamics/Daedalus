@@ -45,6 +45,9 @@ pub struct Assignment {
     pub reasons: Vec<Reason>,
     /// The chosen body. `None` for a host bridge.
     pub bodies: Vec<Option<BodyIndex>>,
+    /// The backend ranks each node could run on, lowest first, as the search saw them. Empty for
+    /// a host bridge.
+    pub candidates: Vec<Vec<u8>>,
     pub crossings: u32,
     pub expansions: u64,
 }
@@ -164,6 +167,7 @@ pub fn assign(input: &Input<'_>) -> Result<Assignment, Vec<AssignError>> {
         placed,
         reasons,
         bodies,
+        candidates: offers.candidates,
         crossings,
         expansions,
     })
