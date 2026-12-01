@@ -222,6 +222,15 @@ summary into the commit. `setup.sh --timer` installs the idle job that keeps the
 built from the sources `scripts/vvl.pin` names, with its paths mapped, so it has the pinned hash
 wherever it is built.
 
+`scripts/dev/consumer-probe.sh [TREE]` builds each consumer's Daedalus crate (the consumers this
+machine lists in `$DAEDALUS_WORK/consumers.txt`) at the consumer's live `next` against a staged tree and
+against `origin/next`, and lists the compile errors the staged tree adds. Run it before landing a
+change a consumer sees. Each consumer is fetched from GitHub into a scratch clone under
+`cache/probe`, which borrows objects from the consumer's own repository without writing to it. Its
+builds use a reflinked copy of the consumer's cargo home. A ref that can't be fetched stops the
+probe (exit 2), and new errors exit 1. An error both trees give is the consumer's own lag behind
+`next` and isn't counted.
+
 The lander's gates run offline in cargo homes of their own, never in `~/.cargo`: there, a step
 waits on the package-cache lock whenever another program on the machine resolves or downloads, and
 makes no progress of its own while it does. Before a gate, `scripts/dev/cargo-home.sh` (run by
