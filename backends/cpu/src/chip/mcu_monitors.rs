@@ -174,6 +174,13 @@ pub use super::mcu_dma_contention::{
     DmaContentionConfig, DmaContentionError, DmaDistStats, McuDmaBusContentionMonitor,
     bytes_to_kib_per_s, sanitize_dma_channel_tag, write_dma_contention_json,
 };
+pub use super::mcu_dsi_display_phy_monitor::{
+    DEFAULT_DSI_EXPECTED_PCLK_KHZ, DEFAULT_DSI_EXPECTED_REFRESH_MHZ, DEFAULT_DSI_LANE_COUNT,
+    DEFAULT_DSI_MAX_COMMIT_US, DEFAULT_DSI_MAX_TEAR_EVENTS, DEFAULT_DSI_MAX_UNDERRUNS,
+    DEFAULT_DSI_PHY_WINDOW, DsiDisplayDistStats, DsiDisplayPhyConfig, DsiDisplayPhySample,
+    DsiDisplayPhySnapshot, DsiDisplayPhyVerdict, McuDsiDisplayPhyMonitor, refresh_mhz_to_period_us,
+    write_dsi_display_phy_json,
+};
 pub use super::mcu_dual_core_barrier_monitor::{
     DEFAULT_DUAL_CORE_BARRIER_WINDOW, DEFAULT_MAX_BARRIER_WAIT_US, DEFAULT_MAX_BARRIERS_PER_FRAME,
     DEFAULT_MAX_CORE_UTIL_PERMILLE, DEFAULT_MAX_IMBALANCE_PERMILLE, DualCoreBalanceVerdict,
