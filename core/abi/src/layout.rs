@@ -20,7 +20,7 @@ use crate::{
     Slots, Status, Step, StepCx, StepEnd, Text, UnitOut,
 };
 #[cfg(not(daedalus_abi_baseline))]
-use crate::{DecodeC, PatchC};
+use crate::{DecodeC, PatchC, TypeRuleC};
 
 /// FNV-1a over the words, each as little-endian bytes.
 pub const fn layout_hash(words: &[u64]) -> u64 {
@@ -124,7 +124,7 @@ pub const SHAPES: &[ShapeInfo] = shapes! {
     23 frozen BytesC { ptr, len, data, release }
     24 frozen HandedRecord { refs, bytes, keep, keep_drop, recycle, home }
     #[cfg(not(daedalus_abi_baseline))]
-    25 growable PluginEntry { name, nodes, node_count, backends, backend_count, codecs, codec_count, produce, release | refusal }
+    25 growable PluginEntry { name, nodes, node_count, backends, backend_count, codecs, codec_count, produce, release | refusal, type_rules, type_rule_count }
     #[cfg(daedalus_abi_baseline)]
     25 growable PluginEntry { name, nodes, node_count, backends, backend_count, codecs, codec_count, produce, release }
     26 frozen ShapeDesc { id, size, extent, fields, needs, hash }
@@ -139,6 +139,8 @@ pub const SHAPES: &[ShapeInfo] = shapes! {
     33 frozen DecodeC { node, port, ty, reason }
     #[cfg(not(daedalus_abi_baseline))]
     34 frozen PatchC { data, offer, reads, release }
+    #[cfg(not(daedalus_abi_baseline))]
+    35 frozen TypeRuleC { key, rule, reserved }
 };
 
 const COUNT: usize = SHAPES.len();

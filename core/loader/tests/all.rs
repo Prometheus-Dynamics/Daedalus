@@ -22,6 +22,8 @@ mod owned;
 #[path = "retry.rs"]
 mod retry;
 mod support;
+#[path = "type_rules.rs"]
+mod type_rules;
 
 // Every file here counts allocations per thread (daedalus_abi::counting), so they share one
 // counting allocator and one process.

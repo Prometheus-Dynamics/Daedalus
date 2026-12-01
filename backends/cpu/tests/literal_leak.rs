@@ -187,13 +187,16 @@ fn mode(scale: Option<i64>) -> Lit {
 /// the blocks it holds after the last. A decode that leaked its bytes would add one a patch.
 /// One test: [`blocks_out`] counts every thread of the process, so two tests running side by side
 /// would count each other's blocks.
-/// The blocks out now are no more than `held`. A leak grows the count by one a patch at least, a
-/// thousand over the rounds; fewer is no leak: the process may free something it held before the
-/// count was taken (CI's harness did, 122 then 118), so the count is a bound, not an equality.
+/// The blocks out now are no more than `held`, give or take [`SLACK`]. The count is of the whole
+/// process, so the test harness moves it by a few blocks either way while the patches run (CI saw
+/// 122 then 118, a gate 118 then 122). A leak grows it by one a patch at least: a hundred over the
+/// shortest run here, a thousand over the others, far past the slack.
+const SLACK: usize = 16;
+
 fn no_more_than(held: usize, what: &str) {
     let now = blocks_out();
     assert!(
-        now <= held,
+        now <= held + SLACK,
         "{what}: {now} blocks out after the patches, {held} before"
     );
 }

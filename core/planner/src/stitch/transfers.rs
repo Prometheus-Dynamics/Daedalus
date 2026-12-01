@@ -11,9 +11,14 @@ use super::StitchError;
 use spaces::BackendSpaces;
 
 mod spaces;
+use crate::copy::refused_key;
+use crate::copy::{CopyKind, refusal};
 use crate::regions::Formed;
 use crate::solve::convert::key_of;
 use crate::solve::{Graph, Port};
+
+/// The backend whose transfers carry values to and from a worker in another process.
+const WORKER_BACKEND: &str = "process";
 
 /// Paths longer than this aren't considered.
 const MAX_HOPS: usize = 6;
@@ -204,16 +209,20 @@ type PathKey = (TransferCost, usize, Vec<String>, Vec<String>);
 type Reach = (Option<TransferCost>, usize);
 
 /// The moves usable for this type: for a given pair of spaces, a typed one hides any-type ones.
-fn usable(table: &[MoveEntry], key: Option<&TypeKey>) -> Vec<usize> {
+/// A value whose type refuses a copy (`copies` false) has no copy move: its cost is `Copy` or
+/// `CopyCached`, and it is left out.
+fn usable(table: &[MoveEntry], key: Option<&TypeKey>, copies: bool) -> Vec<usize> {
     let typed = |entry: &MoveEntry| entry.key.is_some() && entry.key.as_ref() == key;
     (0..table.len())
         .filter(|&at| {
             let entry = &table[at];
-            typed(entry)
-                || (entry.key.is_none()
-                    && !table.iter().any(|other| {
-                        other.from == entry.from && other.to == entry.to && typed(other)
-                    }))
+            let copy = matches!(entry.cost, TransferCost::Copy | TransferCost::CopyCached);
+            (copies || !copy)
+                && (typed(entry)
+                    || (entry.key.is_none()
+                        && !table.iter().any(|other| {
+                            other.from == entry.from && other.to == entry.to && typed(other)
+                        })))
         })
         .collect()
 }
@@ -266,17 +275,18 @@ impl Finder<'_> {
     }
 }
 
-/// The best path from `from` to any of `targets`.
+/// The best path from `from` to any of `targets`, with copy moves only when `copies` allows them.
 fn find_path(
     routing: &Routing,
     key: Option<&TypeKey>,
+    copies: bool,
     from: usize,
     targets: &[usize],
 ) -> Option<(usize, Vec<usize>)> {
     let mut finder = Finder {
         table: &routing.table,
         spaces: &routing.spaces,
-        moves: usable(&routing.table, key),
+        moves: usable(&routing.table, key, copies),
         targets,
         best: None,
     };
@@ -326,11 +336,17 @@ impl Router<'_> {
     /// What it costs a reader that takes its input from one of `targets` to get a value written
     /// in `home`: nothing when it is already there, the dearest move of the best path
     /// otherwise, and `None` when there is no way.
-    fn reach(&self, key: Option<&TypeKey>, home: usize, targets: &[usize]) -> Option<Reach> {
+    fn reach(
+        &self,
+        key: Option<&TypeKey>,
+        copies: bool,
+        home: usize,
+        targets: &[usize],
+    ) -> Option<Reach> {
         if targets.contains(&home) {
             return Some((None, 0));
         }
-        let (_, path) = find_path(&self.routing, key, home, targets)?;
+        let (_, path) = find_path(&self.routing, key, copies, home, targets)?;
         let dearest = path.iter().map(|&at| self.routing.table[at].cost).max();
         Some((dearest, path.len()))
     }
@@ -395,6 +411,7 @@ impl Router<'_> {
         let graph = self.graph;
         let produced = &graph.nodes[node as usize].outputs[port as usize];
         let key = key_of(&produced.ty);
+        let copies = refused_key(self.registry, &produced.ty).is_none();
         // Each reader, as the spaces it can take the value from.
         let mut readers: Vec<Vec<usize>> = Vec::new();
         let leaving = graph
@@ -415,7 +432,7 @@ impl Router<'_> {
         let cost = |home: usize| -> Option<(Option<TransferCost>, usize)> {
             let mut worst = (None, 0);
             for targets in &readers {
-                let one = self.reach(key.as_ref(), home, targets)?;
+                let one = self.reach(key.as_ref(), copies, home, targets)?;
                 worst = (worst.0.max(one.0), worst.1 + one.1);
             }
             Some(worst)
@@ -437,25 +454,99 @@ impl Router<'_> {
                 path: Vec::new(),
             });
         }
-        match find_path(&self.routing, info.key.as_ref(), info.home, targets) {
+        let refused = refused_key(self.registry, &info.ty);
+        match find_path(
+            &self.routing,
+            info.key.as_ref(),
+            refused.is_none(),
+            info.home,
+            targets,
+        ) {
             Some((space, path)) => Ok(Reader { value, space, path }),
-            None => Err(StitchError::NoTransfer {
-                port: port.to_string(),
-                from_port: match &info.source {
-                    Source::Node { node, port } => {
-                        let from = &self.graph.nodes[*node as usize];
-                        format!("{}.{}", from.doc.id, from.outputs[*port as usize].name)
-                    }
-                    Source::Host { node, port, .. } => {
-                        format!("{}.{port}", self.graph.nodes[*node as usize].doc.id)
-                    }
-                },
-                from_space: self.routing.spaces[info.home].clone(),
-                to_space: targets
-                    .first()
-                    .map_or_else(String::new, |&at| self.routing.spaces[at].clone()),
-            }),
+            None => {
+                // Only a copy reaches the reader: the planner says so, rather than no transfer.
+                if let Some(key) = refused
+                    && let Some((_, path)) =
+                        find_path(&self.routing, info.key.as_ref(), true, info.home, targets)
+                {
+                    return Err(self.refused_copy(&key, info.home, &info.source, port, &path));
+                }
+                Err(StitchError::NoTransfer {
+                    port: port.to_string(),
+                    from_port: self.producer_of(&info.source).join("."),
+                    from_space: self.routing.spaces[info.home].clone(),
+                    to_space: targets
+                        .first()
+                        .map_or_else(String::new, |&at| self.routing.spaces[at].clone()),
+                })
+            }
         }
+    }
+
+    /// The node id and output name a value's source is, as two parts.
+    fn producer_of(&self, source: &Source) -> [String; 2] {
+        match source {
+            Source::Node { node, port } => {
+                let from = &self.graph.nodes[*node as usize];
+                [
+                    from.doc.id.to_string(),
+                    from.outputs[*port as usize].name.to_string(),
+                ]
+            }
+            Source::Host { node, port, .. } => [
+                self.graph.nodes[*node as usize].doc.id.to_string(),
+                port.clone(),
+            ],
+        }
+    }
+
+    /// The refusal for a value of a refused type that only a copy reaches: the words name the
+    /// producer and the reader, the spaces they are in, and what would be needed instead.
+    fn refused_copy(
+        &self,
+        key: &TypeKey,
+        home: usize,
+        source: &Source,
+        port: &str,
+        path: &[usize],
+    ) -> StitchError {
+        let (node, name) = port.rsplit_once('.').unwrap_or((port, ""));
+        let [producer, output] = self.producer_of(source);
+        let from_space = self.routing.spaces[home].as_str();
+        let to_space = self.routing.spaces[self.routing.table[path[path.len() - 1]].to].as_str();
+        let worker = path.iter().any(|&at| match self.routing.table[at].owner {
+            MoveOwner::Backend { backend, .. } => {
+                self.names[usize::from(backend)] == WORKER_BACKEND
+            }
+            MoveOwner::Record(_) => false,
+        });
+        let (copy, detail, instead) = if worker {
+            (
+                CopyKind::Worker,
+                format!(
+                    "`{producer}`.{output} is in `{from_space}` and `{node}`.{name} is carried to `{to_space}` in another process"
+                ),
+                format!("no handle crosses to a worker: keep `{node}` in this process"),
+            )
+        } else {
+            (
+                CopyKind::Transfer,
+                format!(
+                    "`{producer}`.{output} is in `{from_space}` and `{node}`.{name} needs `{to_space}`"
+                ),
+                format!(
+                    "no handle crossing to `{to_space}`: register a transfer of cost handoff or import, or keep `{node}` on `{from_space}`"
+                ),
+            )
+        };
+        StitchError::Copy(Box::new(refusal(
+            copy,
+            node,
+            name,
+            key,
+            detail,
+            Some(instead),
+        )))
     }
 
     fn memory_of(&self, region: usize) -> Result<&BackendSpaces, StitchError> {
@@ -652,69 +743,4 @@ pub fn route(
 }
 
 #[cfg(test)]
-mod tests {
-    use daedalus_backend::TransferCost;
-
-    use super::{MoveEntry, MoveOwner, Routing, find_path};
-
-    fn entry(id: &str, from: usize, to: usize, cost: TransferCost) -> MoveEntry {
-        MoveEntry {
-            id: id.into(),
-            key: None,
-            from,
-            to,
-            cost,
-            owner: MoveOwner::Backend {
-                backend: 0,
-                index: 0,
-            },
-        }
-    }
-
-    /// Device memory reaches the host two ways: a readback into host-mapped memory, which the
-    /// host reads uncached, or a readback into dma-heap memory, which it reads through its cache.
-    /// Each then maps to the host. The planner takes the heap route, by cost.
-    #[test]
-    fn the_cached_readback_route_beats_the_mapped_one() {
-        let routing = Routing {
-            spaces: vec![
-                "wgpu.buffer".into(),
-                "wgpu.mapped".into(),
-                "wgpu.dmaheap".into(),
-                "cpu.host".into(),
-            ],
-            table: vec![
-                entry("wgpu.readback", 0, 1, TransferCost::Copy),
-                entry("wgpu.readback.heap", 0, 2, TransferCost::CopyCached),
-                entry("wgpu.map", 1, 3, TransferCost::Import),
-                entry("wgpu.map.dmaheap", 2, 3, TransferCost::Import),
-            ],
-            ..Routing::default()
-        };
-        let (_, path) = find_path(&routing, None, 0, &[3]).expect("a route");
-        let ids: Vec<&str> = path
-            .iter()
-            .map(|&at| routing.table[at].id.as_str())
-            .collect();
-        assert_eq!(ids, ["wgpu.readback.heap", "wgpu.map.dmaheap"]);
-    }
-
-    /// Without the heap move, the mapped route is the only one.
-    #[test]
-    fn without_the_heap_move_the_mapped_route_is_taken() {
-        let routing = Routing {
-            spaces: vec![
-                "wgpu.buffer".into(),
-                "wgpu.mapped".into(),
-                "cpu.host".into(),
-            ],
-            table: vec![
-                entry("wgpu.readback", 0, 1, TransferCost::Copy),
-                entry("wgpu.map", 1, 2, TransferCost::Import),
-            ],
-            ..Routing::default()
-        };
-        let (_, path) = find_path(&routing, None, 0, &[2]).expect("a route");
-        assert_eq!(path.len(), 2);
-    }
-}
+mod tests;

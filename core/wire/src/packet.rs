@@ -25,7 +25,10 @@ pub fn read_packet(input: &mut impl Read, cap: u32, buf: &mut Vec<u8>) -> Result
     let mut header = [0u8; 4];
     let mut got = 0;
     while got < header.len() {
-        match input.read(&mut header[got..]) {
+        let rest = header
+            .get_mut(got..)
+            .ok_or_else(|| PacketError::Io(std::io::Error::from(ErrorKind::InvalidData)))?;
+        match input.read(rest) {
             Ok(0) if got == 0 => return Err(PacketError::Closed),
             Ok(0) => return Err(PacketError::Truncated),
             Ok(count) => got += count,

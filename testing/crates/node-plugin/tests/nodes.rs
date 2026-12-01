@@ -640,3 +640,32 @@ fn a_port_whose_type_has_no_key_fails_the_build_and_is_refused_in_words() {
          and a plugin's entry names a port's type by its key; give the port a keyed type"
     );
 }
+
+/// A type that refuses a copy, as a port's type: a plugin declares it refused in its entry.
+#[derive(daedalus_derive::Type)]
+#[type_key("acme:ticket")]
+#[type_rules(copy = "refused")]
+pub struct Ticket(pub u32);
+
+#[node(id = "t.plain_in", inputs(n), outputs(m))]
+fn plain_in(n: u32) -> u32 {
+    n
+}
+
+#[node(id = "t.ticket_in", inputs(ticket), outputs(n))]
+fn ticket_in(ticket: Ticket) -> u32 {
+    ticket.0
+}
+
+#[test]
+fn a_port_whose_type_refuses_a_copy_is_declared_refused_in_the_entry() {
+    static RECORDS: [&daedalus_registry::NodeRecord; 1] = [&TICKET_IN_NODE];
+    let def = daedalus_cpu_plugin::definition("ticketed", &RECORDS).expect("it exports");
+    let node = &def.made[0];
+    assert_eq!(node.id, "t.ticket_in");
+    assert!(node.inputs[0].copy_refused, "the input refuses a copy");
+    assert!(!node.outputs[0].copy_refused, "the output allows one");
+    static PLAIN: [&daedalus_registry::NodeRecord; 1] = [&PLAIN_IN_NODE];
+    let plain = daedalus_cpu_plugin::definition("plain", &PLAIN).expect("it exports");
+    assert!(plain.made[0].inputs.iter().all(|port| !port.copy_refused));
+}

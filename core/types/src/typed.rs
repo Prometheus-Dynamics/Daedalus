@@ -2,6 +2,41 @@
 
 use crate::{Scalar, TypeExpr, TypeKey};
 
+/// Whether a value of a type may be copied across a boundary: between memory spaces, into a
+/// worker or a service, or by a conversion. A type that refuses a copy has none of them, and
+/// the planner refuses a plan that would make one. Refusal is the only rule so far, so the enum
+/// is open to others.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum CopyRule {
+    /// The planner may copy the value where it needs to.
+    #[default]
+    Allowed,
+    /// The planner refuses any copy of the value.
+    Refused,
+}
+
+impl CopyRule {
+    /// Refused when either is: a type made of others refuses a copy when one of its parts does.
+    pub const fn join(self, other: CopyRule) -> CopyRule {
+        match (self, other) {
+            (CopyRule::Allowed, CopyRule::Allowed) => CopyRule::Allowed,
+            _ => CopyRule::Refused,
+        }
+    }
+
+    /// Refused when any of `rules` is.
+    pub const fn join_all(rules: &[CopyRule]) -> CopyRule {
+        let mut at = 0;
+        let mut out = CopyRule::Allowed;
+        while at < rules.len() {
+            out = out.join(rules[at]);
+            at += 1;
+        }
+        out
+    }
+}
+
 pub trait Typed {
     /// The key a named type is compared by. A type made of others ([`Typed::STRUCTURAL`]) has
     /// no name of its own, and this is a placeholder for it.
@@ -11,6 +46,9 @@ pub trait Typed {
     /// The type has no key of its own and is compared by [`Typed::EXPR`]: a list, an optional
     /// value, a tuple or a map. A port of such a type is declared with the expression.
     const STRUCTURAL: bool = false;
+    /// Whether the planner may copy a value of the type. A type made of others refuses one when
+    /// a part does.
+    const COPY: CopyRule = CopyRule::Allowed;
     /// The type is `u8`. A list of bytes is the bytes scalar and not a list.
     #[doc(hidden)]
     const BYTE: bool = false;
@@ -59,6 +97,7 @@ impl<T: Typed> Typed for alloc::vec::Vec<T> {
         TypeExpr::List(&T::EXPR)
     };
     const STRUCTURAL: bool = !T::BYTE;
+    const COPY: CopyRule = T::COPY;
 }
 
 /// A value that may be absent, as a value. A node parameter written `Option<T>` is something
@@ -67,6 +106,7 @@ impl<T: Typed> Typed for Option<T> {
     const KEY: TypeKey = STRUCTURAL_KEY;
     const EXPR: TypeExpr = TypeExpr::Optional(&T::EXPR);
     const STRUCTURAL: bool = true;
+    const COPY: CopyRule = T::COPY;
 }
 
 /// A map from `K` to `V`, with its keys in order.
@@ -75,6 +115,7 @@ impl<K: Typed, V: Typed> Typed for alloc::collections::BTreeMap<K, V> {
     const KEY: TypeKey = STRUCTURAL_KEY;
     const EXPR: TypeExpr = TypeExpr::Map(&K::EXPR, &V::EXPR);
     const STRUCTURAL: bool = true;
+    const COPY: CopyRule = K::COPY.join(V::COPY);
 }
 
 macro_rules! tuples {
@@ -83,6 +124,7 @@ macro_rules! tuples {
             const KEY: TypeKey = STRUCTURAL_KEY;
             const EXPR: TypeExpr = TypeExpr::Tuple(&[$($name::EXPR),+]);
             const STRUCTURAL: bool = true;
+            const COPY: CopyRule = CopyRule::join_all(&[$($name::COPY),+]);
         }
     )*};
 }
@@ -95,4 +137,5 @@ tuples!((A, B)(A, B, C)(A, B, C, D));
 impl<T: Typed> Typed for alloc::sync::Arc<T> {
     const KEY: TypeKey = T::KEY;
     const EXPR: TypeExpr = T::EXPR;
+    const COPY: CopyRule = T::COPY;
 }

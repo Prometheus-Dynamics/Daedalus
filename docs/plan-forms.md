@@ -99,3 +99,15 @@ the move. The same plan still explains, and runs as steps.
 - `Config { lints: true, .. }` fills `planned.warnings`.
 - `PlanCache` keeps plans by a key made of the graph, the settings, and each backend's id and
   version. A plan is only reused under the same key.
+
+## A copy of a refused type
+
+A plan that would copy a value of a type that refuses a copy ([foreign-values.md](foreign-values.md))
+is refused, not made. The error is `CopyRefused { node, port, ty, copy, detail, instead }`, where
+`node` and `port` are the reader, `ty` the type's key, and `copy` one of `transfer`, `decode`,
+`exclusive_take`, `worker` or `service`. `detail` says where the value is and what copies it, and
+`instead`, where the planner can tell, what would be needed in its place. Its diagnostic code is
+`copy_refused`, and it names the same node and port. It is raised by the routing (a transfer or a
+worker), by the solve stage (an exclusive take), by the plan after compiling (a decode), and by a
+host at the start of a run (a service port). A plan with a refused decode is refused, so no
+`boundary_copy` concern on a refused type appears in an explanation.

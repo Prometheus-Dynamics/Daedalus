@@ -1071,6 +1071,7 @@ name = "daedalus-macros"
 version = "3.0.1-dev"
 dependencies = [
  "daedalus-author-fixture",
+ "daedalus-derive",
  "daedalus-registry",
  "daedalus-types",
  "daedalus-value",

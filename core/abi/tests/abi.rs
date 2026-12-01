@@ -112,6 +112,7 @@ const PINNED: &[(&str, u64)] = &[
     ("ForeignEntry", 884246115859002995),
     ("DecodeC", 7256227578468563872),
     ("PatchC", 13155624005890863951),
+    ("TypeRuleC", 3650918535010662335),
 ];
 
 #[cfg(target_pointer_width = "64")]

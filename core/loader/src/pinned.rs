@@ -22,6 +22,10 @@ pub(crate) struct Pinned {
     /// The frame's inputs come first, so output `k` is cell `inputs + k`.
     pub(crate) inputs: usize,
     pub(crate) outputs: usize,
+    /// The type key of each output whose type refuses a copy, `None` for any other. A hand-over
+    /// of one with the pool spent faults the step, named, instead of copying its bytes.
+    #[cfg(not(daedalus_abi_baseline))]
+    pub(crate) refused: Box<[Option<Box<str>>]>,
     /// Room for the hand-overs of outputs past the first two, lent to the step for each call.
     pub(crate) more: Room,
     /// Room for the foreign handles of its outputs, for a plugin that knows them.
@@ -91,7 +95,9 @@ impl Pinned {
                 break;
             };
             if cell.owner == OWNER_HANDED && cell.reserved == HANDOVER_PENDING {
-                self.settle(cell, cx.handed(k));
+                if !self.settle(k, cell, cx.handed(k), cx) {
+                    fine = false;
+                }
                 continue;
             }
             #[cfg(not(daedalus_abi_baseline))]
@@ -131,12 +137,14 @@ impl Pinned {
         fine
     }
 
-    /// Settles one output cell the step marked as handed over, from what it handed.
+    /// Settles output `k`, one cell the step marked as handed over, from what it handed. `false`
+    /// when the step faults: a hand-over of a type that refuses a copy, with the pool spent.
     #[inline(never)]
-    fn settle(&self, cell: &mut Slot, handed: Option<BytesC>) {
+    #[cfg_attr(daedalus_abi_baseline, allow(unused_variables))]
+    fn settle(&self, k: usize, cell: &mut Slot, handed: Option<BytesC>, cx: &mut StepCx) -> bool {
         let Some(bytes) = handed.filter(|b| !b.ptr.is_null() || b.len == 0) else {
             *cell = Slot::EMPTY;
-            return;
+            return true;
         };
         let record = match self.holder.take(bytes) {
             Some(record) => record,
@@ -144,6 +152,22 @@ impl Pinned {
             // lose: it is wrapped as it is, and the record keeps the library open as any does.
             None if bytes.len == 0 && !bytes.data.is_null() => self.holder.wrap(bytes),
             None => {
+                #[cfg(not(daedalus_abi_baseline))]
+                if let Some(Some(key)) = self.refused.get(k) {
+                    // The one value a copy may not make: its bytes are let go, once, and the step
+                    // faults, named. Nothing is copied.
+                    if let Some(release) = bytes.release {
+                        // SAFETY: the plugin handed `data` out with this release, and this is its
+                        // one call.
+                        unsafe { release(bytes.data) };
+                    }
+                    *cell = Slot::EMPTY;
+                    cx.fault(
+                        Some(self.node),
+                        &format!("`{key}` refuses a copy: the hand-over pool is spent"),
+                    );
+                    return false;
+                }
                 // The pool has no record to spare: copy the bytes, and let the plugin free its own.
                 let plugin = if bytes.len == 0 {
                     &[][..]
@@ -168,6 +192,7 @@ impl Pinned {
         cell.data = fields.bytes.ptr.cast_mut();
         cell.len = fields.bytes.len;
         cell.cap = record.as_ptr().expose_provenance();
+        true
     }
 }
 

@@ -7,6 +7,7 @@ use daedalus_registry::Registry;
 
 use crate::config::Config;
 use crate::control::{self, ControlError};
+use crate::copy::CopyError;
 use crate::solve::catalog::Catalog;
 use crate::solve::consts::{self, ConstError};
 use crate::solve::convert::{self, ConvertError};
@@ -36,6 +37,7 @@ pub enum SolveError {
     Order(OrderError),
     Rates(RateError),
     Control(ControlError),
+    Copy(Box<CopyError>),
 }
 
 impl fmt::Display for SolveError {
@@ -53,6 +55,7 @@ impl fmt::Display for SolveError {
             SolveError::Order(error) => error.fmt(f),
             SolveError::Rates(error) => error.fmt(f),
             SolveError::Control(error) => error.fmt(f),
+            SolveError::Copy(error) => error.fmt(f),
         }
     }
 }

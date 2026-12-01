@@ -140,7 +140,8 @@ A shape is one of two kinds (`core/abi/src/layout.rs` lists them):
 - **Frozen**: passed by value, or in an array the other side walks with its own stride. `Slot`,
   `Slots`, `Step`, `Fence`, `Text`, `PortC`, `BoundaryPort`, `ConstC`, `UnitOut`, `BytesC`,
   `HandedRecord`, `DetailSink`, `Status`, `Handle`, the foreign-value handles and their
-  `ForeignRecord`, and the descriptors themselves. A frozen shape has to be the same on both sides.
+  `ForeignRecord`, `TypeRuleC` (a type a plugin declares a copy rule for), and the descriptors
+  themselves. A frozen shape has to be the same on both sides.
 - **Growable**: a single value passed by pointer, or a table read through the size its maker
   declares. `StepCx`, `PluginEntry`, `RegionView`, and the plugin's `NodeC`, `BackendTable` and
   `CodecC` tables. A growable shape gains fields only at its end, and a field added later
@@ -167,6 +168,30 @@ A test pins every frozen shape and the required start of every growable one
 (`core/abi/tests/abi.rs`), so a change that would break plugins already built is a visible edit
 to that table, with the shape's name on the line.
 
+## What a plugin says about copies
+
+`PluginEntry` ends with two fields after its refusal words: `type_rules` and `type_rule_count`, a
+table of `TypeRuleC { key, rule, reserved }`. The `#[node]` export fills it with each type key that
+one of the plugin's ports refuses a copy of (`#[type_rules(copy = "refused")]`, [foreign-values.md](foreign-values.md#a-type-that-refuses-a-copy)),
+each key once. `rule` is `RULE_ALLOWED` (0) or `RULE_REFUSED` (1). A rule value the host doesn't
+know reads as refused, the stricter one, so a plugin built against a newer host can't be copied
+more freely than it declared. Only refused keys are listed.
+
+The loader reads the table when the entry has the fields, and calls `refuse_copy` on the registry
+each of the plugin's nodes joins into. The refusals are a union: a host's own refusal of a key
+stays, and a plugin that allows a key doesn't lift it. The plugin's key strings are its own static
+text; `release_entry` frees only the table, as it does the other tables.
+
+An entry that ends before these fields declares nothing, and loads as it did: a plugin built
+before the rule, and a C or C++ plugin, whose `PluginEntry` header has no such fields. A host that
+refuses a key a plugin doesn't declare refuses it by its own `refuse_copy`. The C header is not
+changed for these fields; that is the user's branch's to take.
+
+Where a plugin can't say how its port reads a value, the planner decides from the graph. A plugin
+built before decodes were reported says nothing of them, so a value of a refused type that reaches
+one of its ports in another form is refused at plan, named: a conversion of a refused value is a
+copy. A port the value reaches in its own form runs as before.
+
 ## What crosses the boundary
 
 - Only `repr(C)` data. A plugin's strings are copied into host storage at load.
@@ -191,7 +216,7 @@ These are all the places the host lets go of something a plugin made:
 | A foreign handle (`OWNER_FOREIGN`, [foreign-values.md](foreign-values.md#across-a-plugin-boundary)) | a counted record of the host's | the release in the handle's own table |
 | A step's state | the `Step`'s `data` | the step's `release`, when the graph's step goes |
 | Bytes `produce` made | a counted record of the host's | the plugin's `release`, from the record's last count |
-| The entry: node and port lists, strings | read once at load; the strings are copied | `release_entry`, the plugin's |
+| The entry: node and port lists, the copy rules, strings | read once at load; the strings are copied | `release_entry`, the plugin's |
 | A fault's words | copied out of the step's context | nothing to free |
 
 A codec conversion writes into memory the host lends it, and plain data in a cell (`OWNER_INLINE`)
@@ -234,6 +259,13 @@ When the step returns, the loader turns the cell into a counted record that the 
 record comes from a pool made when the backend loaded. When the pool has none to spare, the host
 copies the bytes, calls the plugin's `release` straight away, and counts the copy. Either way the
 host sees the bytes at the same address the plugin gave, and reads them without a copy.
+
+The one case that isn't copied is a value of a type that refuses a copy (see "What a plugin says
+about copies"). With the pool spent, the step faults, named, instead: the plugin's `release` is
+called once, straight away, nothing is copied, and the output cell is left empty. The words are
+`` `acme:ticket` refuses a copy: the hand-over pool is spent ``. The loader knows which outputs
+refuse from the entry's rules and the node's declared ports, so a plugin built before the rule
+copies every hand-over as it did.
 
 **The release may be called from any thread.** The host calls it once, on whichever thread drops
 the last count on the bytes: a graph's step, the host, or a backend's thread. A plugin's release

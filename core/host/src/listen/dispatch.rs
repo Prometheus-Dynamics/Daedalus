@@ -21,6 +21,25 @@ use crate::{HostError, LoadOptions, LoadedHost, ReloadError, ReloadReport};
 
 type Answer = Result<Reply, ServiceError>;
 
+/// The first host port of a run whose type refuses a copy, in the planner's words for it. The
+/// listener is built with and without the planner, so the words are written here.
+fn wire_copy_refusal(
+    registry: &daedalus_registry::Registry,
+    host: &crate::Host<'_>,
+) -> Option<String> {
+    host.port_infos().find_map(|info| {
+        let key = daedalus_types::TypeKey::shared(info.type_key).ok()?;
+        (registry.copy_rule(&key) == daedalus_types::CopyRule::Refused).then(|| {
+            std::format!(
+                "`{}` refuses a copy: the host port `{}` is fed or taken over the service wire, \
+                 which copies it",
+                key.as_str(),
+                info.name
+            )
+        })
+    })
+}
+
 fn refuse(code: ErrorCode, message: impl Into<String>) -> ServiceError {
     ServiceError::new(code, message)
 }
@@ -220,8 +239,13 @@ impl ServiceHost {
         let engine = lock(&self.engine);
         let bound = engine.bound(session, name, config)?;
         let uses = super::take_out::uses(&bound);
-        let host = LoadedHost::load(bound, Self::load_options(config))
+        let mut host = LoadedHost::load(bound, Self::load_options(config))
             .map_err(|error| ServiceError::planning(error.to_string(), Vec::new()))?;
+        // A host port the service feeds or takes is copied over the wire: a type that refuses
+        // that is refused here, at plan, rather than at its first value.
+        if let Some(refused) = wire_copy_refusal(&engine.registry, host.host()) {
+            return Err(refuse(ErrorCode::Unsupported, refused));
+        }
         let run = self.next_run();
         let entry = Arc::new(RunEntry::new(
             run,

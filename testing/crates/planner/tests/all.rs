@@ -71,6 +71,8 @@ mod c21_host_policy;
 mod c21_per_tick;
 #[path = "c23_introspect.rs"]
 mod c23_introspect;
+#[path = "copy_refused.rs"]
+mod copy_refused;
 #[path = "d0_positions.rs"]
 mod d0_positions;
 #[path = "j1_recovery.rs"]

@@ -53,6 +53,7 @@ fn port(node: &str, side: &str, decl: &PortDecl) -> Result<PortDef, String> {
         name: decl.name,
         key: kept(key.as_str().to_owned()),
         optional: decl.optional,
+        copy_refused: decl.copy == daedalus_registry::__private::CopyRule::Refused,
     })
 }
 

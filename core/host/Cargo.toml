@@ -52,6 +52,10 @@ name = "listen_made"
 required-features = ["listen"]
 
 [[test]]
+name = "listen_copy"
+required-features = ["listen", "planner"]
+
+[[test]]
 name = "listen_metrics"
 required-features = ["listen", "planner"]
 

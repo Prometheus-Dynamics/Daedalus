@@ -120,21 +120,25 @@ static HANDLE: [PortDef; 1] = [PortDef {
     name: "in",
     key: "fixture.handle",
     optional: false,
+    copy_refused: false,
 }];
 static HANDLE_OUT: [PortDef; 1] = [PortDef {
     name: "out",
     key: "fixture.handle",
     optional: false,
+    copy_refused: false,
 }];
 static NUMBER: [PortDef; 1] = [PortDef {
     name: "in",
     key: "u32",
     optional: false,
+    copy_refused: false,
 }];
 static NUMBER_OUT: [PortDef; 1] = [PortDef {
     name: "out",
     key: "u32",
     optional: false,
+    copy_refused: false,
 }];
 
 const fn node(

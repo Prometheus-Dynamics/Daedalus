@@ -41,7 +41,10 @@ fn a_plugin_declares_its_nodes_and_backend() {
             "fixture.pass_bytes",
             "fixture.copy_cell",
             "fixture.gated",
-            "fixture.chatty"
+            "fixture.chatty",
+            "fixture.ticket_handover",
+            "fixture.ticket_pass",
+            "fixture.number_pass"
         ]
     );
     assert_eq!(plugin.backends().len(), 1);

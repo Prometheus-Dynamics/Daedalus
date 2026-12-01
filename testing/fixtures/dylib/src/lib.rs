@@ -9,7 +9,7 @@ use daedalus_abi::{
     SlotState, Slots, StepCx, StepEnd,
 };
 use daedalus_derive::PlainData;
-use daedalus_loader::export::{CodecDef, NodeDef, PluginDef, PortDef};
+use daedalus_loader::export::{CodecDef, MadeNode, NodeDef, PluginDef, PortDef};
 
 /// A plain-data type the fixture's codec converts.
 #[repr(C)]
@@ -135,31 +135,58 @@ static PASS_IN: [PortDef; 1] = [PortDef {
     name: "in",
     key: "u32",
     optional: false,
+    copy_refused: false,
 }];
 static PASS_OUT: [PortDef; 1] = [PortDef {
     name: "out",
     key: "u32",
     optional: false,
+    copy_refused: false,
 }];
 
 static BYTES_IN: [PortDef; 1] = [PortDef {
     name: "in",
     key: "bytes",
     optional: false,
+    copy_refused: false,
 }];
 static BYTES_OUT: [PortDef; 1] = [PortDef {
     name: "out",
     key: "bytes",
     optional: false,
+    copy_refused: false,
 }];
 
 static HANDED_OUT: [PortDef; 1] = [PortDef {
     name: "out",
     key: "bytes",
     optional: false,
+    copy_refused: false,
 }];
 
-static NODES: [NodeDef; 8] = [
+// A type that refuses a copy: its hand-overs are faulted, not copied, once the pool is spent.
+static TICKET_IN: [PortDef; 1] = [PortDef {
+    name: "in",
+    key: "fixture:ticket",
+    optional: false,
+    copy_refused: true,
+}];
+static TICKET_OUT: [PortDef; 1] = [PortDef {
+    name: "out",
+    key: "fixture:ticket",
+    optional: false,
+    copy_refused: true,
+}];
+
+// The wire form of the number codec: a host's bytes decode into it on the way in, a copy.
+static NUMBER_IN: [PortDef; 1] = [PortDef {
+    name: "in",
+    key: Number::KEY,
+    optional: false,
+    copy_refused: false,
+}];
+
+static NODES: [NodeDef; 10] = [
     NodeDef {
         id: "fixture.pass",
         source: "dylib-fixture",
@@ -234,7 +261,59 @@ static NODES: [NodeDef; 8] = [
         outputs: &PASS_OUT,
         run: chatty,
     },
+    // Hands a ticket over as the megabyte does: its type refuses a copy.
+    NodeDef {
+        id: "fixture.ticket_handover",
+        source: "dylib-fixture",
+        backend: "fixture.cpu",
+        text: "handover",
+        inputs: &PASS_IN,
+        outputs: &TICKET_OUT,
+        run: handover,
+    },
+    // Passes a ticket on without a copy, as `fixture.pass_bytes` passes bytes.
+    NodeDef {
+        id: "fixture.ticket_pass",
+        source: "dylib-fixture",
+        backend: "fixture.cpu",
+        text: "pass_on",
+        inputs: &TICKET_IN,
+        outputs: &TICKET_OUT,
+        run: pass_on,
+    },
 ];
+
+/// The step of a made node: it passes its input on, as `pass_on` does.
+struct PassOn;
+
+impl daedalus_abi::OwnedStep for PassOn {
+    fn run(&mut self, slots: &mut Slots, cx: &mut StepCx) -> StepEnd {
+        pass_on(slots, cx)
+    }
+}
+
+/// Builds the step of `fixture.number_pass`, and says it decodes its input: a host's bytes arrive
+/// in the number's wire form, and are decoded as they are read.
+fn make_number(
+    _data: &'static (dyn std::any::Any + Send + Sync),
+    ask: &daedalus_loader::export::Ask<'_>,
+) -> Result<daedalus_abi::Step, String> {
+    ask.decodes(0, Number::KEY, "the host's bytes are the number's wire form");
+    Ok(daedalus_abi::Step::boxed(PassOn))
+}
+
+/// `fixture.number_pass`: takes a number, whose type refuses a copy. It is a made node so that the
+/// decode of its input is reported, as a plugin built with `#[node]` reports its decodes.
+static MADE: [MadeNode; 1] = [MadeNode {
+    id: "fixture.number_pass",
+    source: "dylib-fixture",
+    backend: "fixture.cpu",
+    inputs: &NUMBER_IN,
+    outputs: &PASS_OUT,
+    make: make_number,
+    data: &(),
+    decl: None,
+}];
 
 /// Plugin bytes to the host value: one more than the number's value.
 fn number_to_value(input: &[u8]) -> Option<Vec<u8>> {
@@ -283,7 +362,7 @@ daedalus_loader::export_plugin!(PluginDef {
     name: "dylib-fixture",
     backends: &["fixture.cpu"],
     nodes: &NODES,
-    made: &[],
+    made: &MADE,
     codecs: &CODECS,
     produce: Some(make_bytes),
 });

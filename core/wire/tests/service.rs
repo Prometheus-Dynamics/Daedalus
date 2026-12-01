@@ -350,6 +350,8 @@ fn a_corpus_of_malformed_requests_gives_typed_errors() {
             "empty body",
             Vec::new(),
             WireError::Truncated {
+                what: "u8",
+                at: 0,
                 needed: 1,
                 remaining: 0,
             },
@@ -404,6 +406,8 @@ fn a_corpus_of_malformed_requests_gives_typed_errors() {
             "a step cut short",
             request_body(&[7, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0]),
             WireError::Truncated {
+                what: "u32",
+                at: 23,
                 needed: 4,
                 remaining: 2,
             },
