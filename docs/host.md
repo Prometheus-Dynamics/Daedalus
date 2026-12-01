@@ -156,7 +156,8 @@ Nothing is turned off automatically.
   transfer's id in `transfer` and covers no node.
 - `Telemetry`: counters (ticks, idle ticks, steps called, faults, skips), one row per step at the
   detailed level, and an event per tick at the trace level.
-  [`examples/03_metrics`](../examples/03_metrics) prints them.
+  [`examples/03_metrics`](../examples/03_metrics) prints them. A loaded host has no level, so its
+  per-tick node metrics are a separate switch: see the metric trace below.
 - What each step costs, at the detailed level: a row has the step's calls and failures, and
   with `LoadOptions::overhead_window` above zero also `timed_runs`, `time_ns` and `bytes`. The
   time is the sum over the step's timed runs, each from the end of the step before it to its
@@ -181,6 +182,28 @@ Nothing is turned off automatically.
   adds and a compare, in a table sized when the plan loads, 24 bytes a metric. A reload starts the
   figures again. They are read in process: the service's telemetry rows and the trace log do
   not carry them.
+- `loaded.set_metric_trace(true)`: the metric trace, what each tick added to each metric. Once it
+  is on, every tick keeps one `MetricEvent` for each metric whose count moved in that tick: its
+  tick, its index in `loaded.metrics()`, and the sum and the count it added. `loaded.metric_trace()`
+  reads them, oldest first, and `loaded.metric_info(index)` names the metric. It needs
+  `node_metrics`. Off by default, and turning it on is the only thing that allocates.
+  - The bound is `LoadOptions::metric_trace`, in records: 4,096 by default (128 KiB), and at most
+    `METRIC_TRACE_CAP` (1,048,576 records, 32 MiB). A larger value is refused at load, and zero
+    turns the trace off. A record is 32 bytes.
+  - The ring is allocated when the trace is turned on, and kept when it is turned off, with its
+    records cleared. A tick numbers from the plan's load, as a `u64`, so the count does not wrap.
+  - Overflow drops the oldest record first. `loaded.metric_trace_dropped()` counts the drops since
+    it was turned on, so a reader sees how much was lost, and each record's tick says where the
+    window starts.
+  - Turning it on mid-run starts from the current values: the first record is that tick's delta,
+    not the history before it.
+  - The per-tick maximum is not recorded. A cell's maximum is cumulative and cannot be split into
+    ticks, so the trace carries the sum and the count added, and the cumulative maximum stays in
+    `metric_rows()`.
+  - The cost: off, one addition and one branch a tick. On, three loads, a compare and an update for
+    each metric each tick, and a push for each metric that reported. A saturated figure adds zero,
+    never a wrap. No tick allocates, including the ticks that drop the oldest record. It is in
+    process only: not on the wire, the service, the C API or the SDK.
 - `set_node_on(node, on)`: turn a node off or on by hand.
 - `set_unmerged(true)`: run every node as its own step, to find which node in a merged step
   fails. It is never done automatically.
