@@ -248,18 +248,10 @@ fn number_of(value: &Lit) -> Option<(f64, bool)> {
 /// The name each node's consts have in a patch, as the host keys the node: its label, or else its
 /// id with a count of the unlabelled nodes before it that share the id (`id#0`, `id#1`, ...).
 fn const_keys(nodes: &[Node]) -> Vec<String> {
-    let mut seen: BTreeMap<&str, u32> = BTreeMap::new();
+    let mut keys = daedalus_made::NodeKeys::new();
     nodes
         .iter()
-        .map(|node| match &node.doc.label {
-            Some(label) => label.clone(),
-            None => {
-                let count = seen.entry(node.doc.id.as_str()).or_insert(0);
-                let key = format!("{}#{}", node.doc.id, *count);
-                *count += 1;
-                key
-            }
-        })
+        .map(|node| keys.next(node.doc.label.as_deref(), &node.doc.id))
         .collect()
 }
 

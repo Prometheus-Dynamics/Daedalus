@@ -245,3 +245,59 @@ fn an_off_step_value_is_accepted_at_plan_read_config_and_patch() {
     host.patch_const("node", "config", config(0.3)).unwrap();
     assert_eq!(through(&mut host, 1), 2);
 }
+
+/// Three `r.gain` nodes in a chain, the middle one labelled, the last given `last` as its gain.
+fn three_gains(last: i64) -> Result<Planned, PlanError> {
+    let mut bridge = NodeDoc::new("host");
+    bridge.kind = NodeKindDoc::HostBridge;
+    for port in ["x", "y"] {
+        bridge
+            .port_types
+            .insert(port.to_string(), "i64".to_string());
+    }
+    let gain = |label: Option<&str>, value: i64| {
+        let mut node = NodeDoc::new("r.gain");
+        node.label = label.map(str::to_string);
+        node.consts.insert("gain".to_string(), Lit::Int(value));
+        node
+    };
+    let graph = GraphBody {
+        nodes: vec![
+            bridge,
+            gain(None, 3),
+            gain(Some("named"), 3),
+            gain(None, last),
+        ],
+        edges: vec![
+            edge((0, "x"), (1, "x")),
+            edge((1, "y"), (2, "x")),
+            edge((2, "y"), (3, "x")),
+            edge((3, "y"), (0, "y")),
+        ],
+        groups: Vec::new(),
+    };
+    let mut registry = Registry::new();
+    registry.register_all(&NODES).unwrap();
+    plan(&graph, &registry, &[&CpuBackend], &Config::default())
+}
+
+#[test]
+fn the_planner_and_the_host_name_a_repeated_unlabelled_node_alike() {
+    let words = "const `r.gain#1.gain` was refused: node `r.gain` port `gain`: 0 breaks min 1";
+    let Err(planned) = three_gains(0) else {
+        panic!("a gain of 0 was planned");
+    };
+    assert!(planned.to_string().contains(words), "{planned}");
+
+    let mut host = LoadedHost::load(three_gains(3).unwrap(), LoadOptions::default()).unwrap();
+    let keys: Vec<&str> = host.node_keys().collect();
+    for key in ["r.gain#0", "named", "r.gain#1"] {
+        assert!(keys.contains(&key), "{key} in {keys:?}");
+    }
+    assert_eq!(through(&mut host, 1), 27);
+    let patched = host
+        .patch_const("r.gain#1", "gain", Lit::Int(0))
+        .unwrap_err();
+    assert_eq!(patched.to_string(), words);
+    assert_eq!(through(&mut host, 1), 27);
+}
