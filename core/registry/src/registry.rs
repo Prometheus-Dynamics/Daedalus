@@ -8,7 +8,8 @@ use daedalus_types::{CopyRule, TypeExpr, TypeKey, Typed};
 
 use crate::types::{TypeRecord, TypeTable};
 use crate::{
-    BodyRecord, NodeDecl, NodeRecord, PortDecl, RegError, SourceAt, TransferRecord, TypeRef,
+    BodyRecord, KeyMismatch, NodeDecl, NodeRecord, PortDecl, RegError, SourceAt, TransferRecord,
+    TypeRef,
 };
 
 /// One node: its declaration and every body registered for it.
@@ -164,6 +165,40 @@ fn first_difference(a: &NodeDecl, b: &NodeDecl) -> Option<Option<&'static str>> 
         })
 }
 
+/// Reads each port's Rust type's rule: the keys whose copies the ports refuse go to `refusals`. A
+/// port named by its attribute with another key than its Rust type's is refused: the graph would
+/// say the body reads a type it doesn't. A port with no key of its own is not checked.
+fn typed_rules(decl: &NodeDecl, refusals: &mut Vec<TypeKey>) -> Result<(), RegError> {
+    let ports = decl
+        .inputs
+        .iter()
+        .chain(decl.outputs)
+        .map(|port| (port.name, &port.ty, port.typed_rule()))
+        .chain(
+            decl.fanin
+                .iter()
+                .map(|fan| (fan.prefix, &fan.ty, fan.typed_rule())),
+        );
+    for (name, ty, rule) in ports {
+        let Some((typed, copy)) = rule else { continue };
+        if let TypeRef::Key(named) = ty
+            && *named != typed
+        {
+            return Err(RegError::PortKeyMismatch(Box::new(KeyMismatch::new(
+                decl.id.to_string(),
+                name.to_string(),
+                named.clone(),
+                typed,
+                decl.at,
+            ))));
+        }
+        if copy == CopyRule::Refused {
+            refusals.push(typed);
+        }
+    }
+    Ok(())
+}
+
 fn effective(port: &PortDecl, body: &BodyRecord) -> Option<TypeRef> {
     match &port.ty {
         TypeRef::Body => body
@@ -206,6 +241,7 @@ impl Registry {
                 at: body.at,
             });
         }
+        typed_rules(decl, &mut refusals)?;
         let mut updates = Vec::new();
         for port in decl.inputs.iter().chain(decl.outputs) {
             if let Some(ty) = effective(port, body) {

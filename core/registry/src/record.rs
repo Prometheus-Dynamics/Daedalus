@@ -71,6 +71,37 @@ impl PortRule {
     }
 }
 
+/// The key and copy rule of a port's Rust type, read by the function a `#[node]` writes for each
+/// port: `Some` for a `Typed` type that is not structural, `None` for anything else. Two are equal
+/// when they give the same rule: a function pointer's address means nothing to compare.
+#[derive(Clone, Copy)]
+pub struct TypedRule(fn() -> Option<(TypeKey, CopyRule)>);
+
+impl TypedRule {
+    pub const fn new(rule: fn() -> Option<(TypeKey, CopyRule)>) -> TypedRule {
+        TypedRule(rule)
+    }
+
+    /// The key and copy rule the type records, when it is `Typed` and not structural.
+    pub fn get(self) -> Option<(TypeKey, CopyRule)> {
+        (self.0)()
+    }
+}
+
+impl PartialEq for TypedRule {
+    fn eq(&self, other: &TypedRule) -> bool {
+        self.get() == other.get()
+    }
+}
+
+impl Eq for TypedRule {}
+
+impl core::fmt::Debug for TypedRule {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "TypedRule({:?})", self.get())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PortDecl {
     pub name: &'static str,
@@ -92,9 +123,17 @@ pub struct PortDecl {
     pub rule: PortRule,
     /// Whether the planner may copy the port's value: the port's type's `Typed::COPY`.
     pub copy: CopyRule,
+    /// The port's Rust type's key and copy rule, when it has one. A port named by key alone has
+    /// no rule of its own: its rule is the registry's for the key, which the type records.
+    pub typed: Option<TypedRule>,
 }
 
 impl PortDecl {
+    /// The key and copy rule the port's Rust type records, when it is `Typed`.
+    pub fn typed_rule(&self) -> Option<(TypeKey, CopyRule)> {
+        self.typed.and_then(TypedRule::get)
+    }
+
     /// A port with every optional field empty.
     pub const fn new(name: &'static str, ty: TypeRef) -> PortDecl {
         PortDecl {
@@ -112,6 +151,7 @@ impl PortDecl {
             source: "",
             rule: PortRule::NONE,
             copy: CopyRule::Allowed,
+            typed: None,
         }
     }
 }
@@ -143,6 +183,15 @@ pub struct FanInDecl {
     pub ty: TypeRef,
     /// Whether the planner may copy the element's value: its type's `Typed::COPY`.
     pub copy: CopyRule,
+    /// The element's Rust type's key and copy rule, when it has one: see [`PortDecl::typed`].
+    pub typed: Option<TypedRule>,
+}
+
+impl FanInDecl {
+    /// The key and copy rule the element's Rust type records, when it is `Typed`.
+    pub fn typed_rule(&self) -> Option<(TypeKey, CopyRule)> {
+        self.typed.and_then(TypedRule::get)
+    }
 }
 
 /// Marks a one-in, one-out node as a conversion between its two types.

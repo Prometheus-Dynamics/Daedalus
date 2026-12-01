@@ -287,6 +287,7 @@ fn port(port: OwnedPort) -> PortDecl {
         },
         // A plugin's ports carry no copy rule yet: a plugin built before the flag declares none.
         copy: daedalus_types::CopyRule::Allowed,
+        typed: None,
     }
 }
 
@@ -344,6 +345,7 @@ fn promote(decl: OwnedDecl) -> &'static NodeRecord {
                     ty: fanin.ty,
                     // A plugin's fan-in ports carry no copy rule yet, as its ports do not.
                     copy: daedalus_types::CopyRule::Allowed,
+                    typed: None,
                 })
                 .collect(),
         ),

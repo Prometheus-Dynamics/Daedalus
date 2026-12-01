@@ -22,7 +22,7 @@ pub mod self_check;
 mod types;
 
 #[cfg(feature = "std")]
-pub use error::RegError;
+pub use error::{KeyMismatch, RegError};
 #[cfg(feature = "std")]
 pub use offer::OfferData;
 #[cfg(feature = "std")]
@@ -33,7 +33,7 @@ pub use owned::{
 pub use record::{
     BodyRecord, ConfigDecl, Conversion, FanInDecl, Fire, MetricDecl, MetricUnit, NoCode, NodeDecl,
     NodeRecord, PortDecl, PortRule, Provider, SourceAt, StateDecl, TransferClass, TransferRecord,
-    TypeRef, port_type,
+    TypeRef, TypedRule, port_type,
 };
 #[cfg(feature = "std")]
 pub use registry::{ConversionEntry, Entry, Registry, TakenOut};

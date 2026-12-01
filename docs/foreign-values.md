@@ -252,6 +252,19 @@ with `Registry::refuse_copy(key)`. A conversion from a type to itself is a copy,
 for a type that refuses a copy is a contradiction: `RegError::CopyOfRefused`, whichever of the two
 is registered first.
 
+A port named by key alone, `port(name = "..", type_key = "..")`, has no rule of its own: its rule is
+the registry's for that key, and the attribute cannot refuse or allow a copy. The registry learns the
+rule when the node is registered. Registering a node records the rule of each port's Rust type when
+that type is `Typed`, under that type's own key, whatever key the attribute names. So a consumer
+that names a type it doesn't own by key, with no node of the owner's in the graph, still has the
+copy refused at plan. An `Option`, a slice or a list records the rule of its element. A port whose
+attribute names a key other than its Rust type's is refused when the node is registered, with
+`RegError::PortKeyMismatch`, because the graph would say the body reads a type it doesn't. A type
+with no `Typed` impl records nothing, and a key with no rule anywhere is allowed, silently, as plain
+data is. A plugin's ports reach the host as keys only, so the host reads no Rust type there and
+records nothing; the plugin's own export makes the same key check, and declares each refused key in
+its entry.
+
 When the planner can tell what would be needed, the refusal says so. For a transfer it reads, for
 example:
 

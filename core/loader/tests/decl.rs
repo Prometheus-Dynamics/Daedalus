@@ -15,6 +15,7 @@ const U32: TypeRef = TypeRef::Key(TypeKey::new("u32"));
 static INPUTS: [PortDecl; 2] = [
     PortDecl {
         copy: daedalus_types::CopyRule::Allowed,
+        typed: None,
         name: "x",
         ty: U32,
         access: Access::Move,
@@ -37,6 +38,7 @@ static INPUTS: [PortDecl; 2] = [
     },
     PortDecl {
         copy: daedalus_types::CopyRule::Allowed,
+        typed: None,
         name: "mode",
         ty: TypeRef::Key(TypeKey::new("t.mode")),
         default: Some(Literal::Struct(&[
@@ -75,11 +77,13 @@ static OUTPUTS: [PortDecl; 1] = [PortDecl {
     source: "",
     rule: PortRule::NONE,
     copy: daedalus_types::CopyRule::Allowed,
+    typed: None,
 }];
 
 static FIELDS: [PortDecl; 2] = [
     PortDecl {
         copy: daedalus_types::CopyRule::Allowed,
+        typed: None,
         name: "add",
         ty: U32,
         access: Access::Read,
@@ -99,6 +103,7 @@ static FIELDS: [PortDecl; 2] = [
     },
     PortDecl {
         copy: daedalus_types::CopyRule::Allowed,
+        typed: None,
         name: "then",
         ty: TypeRef::Key(TypeKey::new("bool")),
         access: Access::Read,
@@ -127,6 +132,7 @@ static FANIN: [FanInDecl; 1] = [FanInDecl {
     start: 1,
     ty: U32,
     copy: daedalus_types::CopyRule::Allowed,
+    typed: None,
 }];
 
 static METRICS: [MetricDecl; 2] = [
