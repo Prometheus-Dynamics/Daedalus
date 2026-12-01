@@ -379,6 +379,9 @@ mod chip_mcu_tunnel_throughput_monitor;
 #[path = "chip_mcu_vision_compliance.rs"]
 mod chip_mcu_vision_compliance;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_vision_end_to_end_receipt.rs"]
+mod chip_mcu_vision_end_to_end_receipt;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_vision_mode.rs"]
 mod chip_mcu_vision_mode;
 #[cfg(feature = "chip")]

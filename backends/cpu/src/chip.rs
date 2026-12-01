@@ -122,6 +122,7 @@ mod mcu_thermal_power;
 mod mcu_touch_ui_latency_monitor;
 mod mcu_tunnel_throughput_monitor;
 mod mcu_vision_compliance;
+mod mcu_vision_end_to_end_receipt;
 mod mcu_vision_mode;
 mod mcu_vision_orchestrator;
 mod mcu_vision_pacing_receipt;

@@ -677,6 +677,14 @@ pub use super::mcu_vision_compliance::{
     VisionComplianceConfig, VisionComplianceInputs, VisionComplianceReceipt,
     write_vision_compliance_json,
 };
+pub use super::mcu_vision_end_to_end_receipt::{
+    DEFAULT_VISION_E2E_FAULTED_PENALTY, DEFAULT_VISION_E2E_TIGHT_PENALTY, DVE1_MAGIC, DVE1_VERSION,
+    DVE1_WIRE_LEN, Dve1Error, EndToEndVisionVerdict, McuVisionPipelineEndToEndReceipt,
+    VISION_E2E_MASK_ALL, VISION_E2E_MASK_CSI_PHY, VISION_E2E_MASK_DISPLAY, VISION_E2E_MASK_PACING,
+    VISION_E2E_TAG_CSI_PHY, VISION_E2E_TAG_DISPLAY, VISION_E2E_TAG_LEN, VISION_E2E_TAG_NONE,
+    VISION_E2E_TAG_PACING, VisionEndToEndConfig, VisionPipelineEndToEndInputs,
+    VisionPipelineEndToEndReceipt, decode_dve1, encode_dve1, write_vision_end_to_end_receipt_json,
+};
 pub use super::mcu_vision_mode::{
     McuVisionModeController, ModeInterlocks, ModeRejectReason, ModeTransitionOutcome,
     VISION_MODE_COUNT, VisionMode, VisionModeSnapshot, write_vision_mode_json,
