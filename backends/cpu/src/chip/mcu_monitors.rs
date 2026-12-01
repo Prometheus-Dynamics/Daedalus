@@ -165,6 +165,14 @@ pub use super::mcu_display_pipeline_monitor::{
     DisplayPipelineSnapshot, DisplayVerdict, McuDisplayPipelineMonitor, fps_x10_u32,
     write_display_pipeline_health_json,
 };
+pub use super::mcu_display_subsystem_receipt::{
+    DDP1_MAGIC, DDP1_VERSION, DDP1_WIRE_LEN, DEFAULT_DISPLAY_DEGRADED_PENALTY,
+    DEFAULT_DISPLAY_FAULTED_PENALTY, DISPLAY_MASK_ALL, DISPLAY_MASK_DSI_PHY, DISPLAY_MASK_PIPELINE,
+    DISPLAY_MASK_SPI_DMA, DISPLAY_SUBSYSTEM_TAG_LEN, DISPLAY_TAG_DSI_PHY, DISPLAY_TAG_NONE,
+    DISPLAY_TAG_PIPELINE, DISPLAY_TAG_SPI_DMA, Ddp1Error, DisplaySubsystemConfig,
+    DisplaySubsystemInputs, DisplaySubsystemReceipt, DisplaySubsystemVerdict,
+    McuDisplaySubsystemReceipt, decode_ddp1, encode_ddp1, write_display_subsystem_receipt_json,
+};
 pub use super::mcu_dma_contention::{
     DEFAULT_DMA_BUS_BUDGET_KIB_PER_S, DEFAULT_DMA_CHANNELS, DEFAULT_DMA_CONTENDED_STALL_US,
     DEFAULT_DMA_CONTENDED_UTIL_PERMILLE, DEFAULT_DMA_CONTENTION_OCTAVES,

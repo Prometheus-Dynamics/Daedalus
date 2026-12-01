@@ -44,6 +44,7 @@ mod mcu_diag_archive;
 mod mcu_diag_ring;
 mod mcu_discovery_schedule_monitor;
 mod mcu_display_pipeline_monitor;
+mod mcu_display_subsystem_receipt;
 mod mcu_dma_contention;
 mod mcu_dsi_display_phy_monitor;
 mod mcu_dual_core_barrier_monitor;

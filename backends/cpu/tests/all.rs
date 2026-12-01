@@ -157,6 +157,9 @@ mod chip_mcu_discovery_schedule_monitor;
 #[path = "chip_mcu_display_pipeline_monitor.rs"]
 mod chip_mcu_display_pipeline_monitor;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_display_subsystem_receipt.rs"]
+mod chip_mcu_display_subsystem_receipt;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_dma_contention.rs"]
 mod chip_mcu_dma_contention;
 #[cfg(feature = "chip")]
