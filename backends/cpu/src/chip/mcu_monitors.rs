@@ -10,6 +10,14 @@ pub use super::mcu_alert_engine::{
     ActiveAlert, AlertCode, AlertPolicyConfig, AlertSeverity, AlertSubsystem, AlertSummary,
     DEFAULT_MAX_ALERTS, McuDiagnosticAlertEngine, evaluate_diagnostics_bundle, write_alerts_json,
 };
+pub use super::mcu_architecture_audit_receipt::{
+    ARCH_AUDIT_TAG_LEN, ARCH_MASK_ALL, ARCH_MASK_DUAL_CORE, ARCH_MASK_MEM_TIER, ARCH_MASK_XIP,
+    ARCH_TAG_DUAL_CORE, ARCH_TAG_MEM_TIER, ARCH_TAG_NONE, ARCH_TAG_XIP, ArchitectureAuditConfig,
+    ArchitectureAuditInputs, ArchitectureAuditReceipt, ArchitectureAuditVerdict, DAA1_MAGIC,
+    DAA1_VERSION, DAA1_WIRE_LEN, DEFAULT_ARCH_BOTTLENECKED_PENALTY, DEFAULT_ARCH_FAULTED_PENALTY,
+    Daa1Error, McuArchitectureAuditReceipt, decode_daa1, encode_daa1,
+    write_architecture_audit_receipt_json,
+};
 pub use super::mcu_awb_controller::{
     AWB_CCT_CEILING_KELVIN, AWB_CCT_FLOOR_KELVIN, AWB_GAIN_Q8_HW_CEILING, AWB_GAIN_Q8_UNIT,
     AWB_PRESET_DAYLIGHT_Q8, AWB_PRESET_FLUORESCENT_Q8, AWB_PRESET_TUNGSTEN_Q8, AwbCommand,

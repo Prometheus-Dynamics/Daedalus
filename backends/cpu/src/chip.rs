@@ -22,6 +22,7 @@ mod link;
 mod log_linear_hist;
 mod mcu_ae_budget;
 mod mcu_alert_engine;
+mod mcu_architecture_audit_receipt;
 mod mcu_awb_controller;
 mod mcu_boot_health;
 mod mcu_boot_loop_guard;

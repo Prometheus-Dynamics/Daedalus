@@ -91,6 +91,9 @@ mod chip_mcu_ae_budget;
 #[path = "chip_mcu_alert_engine.rs"]
 mod chip_mcu_alert_engine;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_architecture_audit_receipt.rs"]
+mod chip_mcu_architecture_audit_receipt;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_awb_controller.rs"]
 mod chip_mcu_awb_controller;
 #[cfg(feature = "chip")]
