@@ -534,6 +534,7 @@ impl Backend for BlobBackend {
                 absorbed: Vec::new(),
                 may_pend: false,
                 decodes: Vec::new(),
+                ..Default::default()
             }],
         })
     }

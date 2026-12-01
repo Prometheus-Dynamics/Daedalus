@@ -5,10 +5,23 @@
 #![forbid(unsafe_code)]
 
 use daedalus_cpu::{Ctx, Fault};
-use daedalus_cpu_author::FanIn;
+use daedalus_cpu_author::{FanIn, OutView, Refused};
 use daedalus_derive::{NodeConfig, Type, WireForm};
 use daedalus_macros::node;
 use daedalus_registry::NodeRecord;
+
+use std::ffi::c_void;
+use std::sync::Arc;
+
+use daedalus_abi::{
+    ForeignHandle, ForeignTyped, SharedForeign, foreign_interface, provide_foreign,
+};
+use daedalus_types::{TypeExpr, TypeKey, Typed};
+
+/// Each build of this crate frees through a heap of its own, so memory one build made and another
+/// freed is counted (`np.heap` reads the count where it runs).
+#[global_allocator]
+static HEAP: daedalus_abi::counting::OwnHeap = daedalus_abi::counting::OwnHeap;
 
 /// A node with nothing but its arguments.
 #[node(id = "np.triple", inputs(x), outputs(y))]
@@ -67,6 +80,12 @@ fn join(pair: &Pair) -> u32 {
     pair.low + pair.high
 }
 
+/// Two pairs, each decoded from its crossing form as it is read.
+#[node(id = "np.pairs", inputs(a, b), outputs(y))]
+fn pairs(a: &Pair, b: &Pair) -> u32 {
+    a.low + b.high
+}
+
 /// A megabyte made from a number, and read back: bytes pass by handle.
 #[node(id = "np.fill", inputs(x), outputs(bytes))]
 fn fill(x: u32) -> Vec<u8> {
@@ -78,8 +97,8 @@ fn first(bytes: &[u8]) -> u32 {
     u32::from(bytes[0]) + bytes.len() as u32
 }
 
-/// A node with an input a graph gives as a constant.
-#[node(id = "np.scale", inputs(x, by), outputs(y))]
+/// A node with an input a graph gives as a constant, which must be at least 1.
+#[node(id = "np.scale", inputs(x, port(name = "by", min = 1)), outputs(y))]
 fn scale(x: u32, by: u32) -> u32 {
     x.wrapping_mul(by)
 }
@@ -88,7 +107,17 @@ fn scale(x: u32, by: u32) -> u32 {
 #[derive(Clone, Default, Type, NodeConfig)]
 #[type_key("np.shift")]
 pub struct Shift {
-    #[port(default = 1)]
+    #[port(
+        default = 1,
+        min = 0,
+        max = 1000,
+        step = 1,
+        label = "Add",
+        unit = "steps",
+        group = "move",
+        description = "How far to move",
+        source = "shift.add"
+    )]
     pub add: u32,
     #[port(default = 0)]
     pub then_double: u32,
@@ -161,8 +190,183 @@ fn at(bytes: &[u8]) -> u32 {
     bytes.as_ptr() as usize as u32
 }
 
+foreign_interface! {
+    /// What a [`Probe`]'s handle answers: a tag.
+    pub interface ProbeFace("np:probe", version = 1);
+    pub struct ProbeTable {
+        pub tag: extern "C" fn(*const c_void) -> u32,
+    }
+}
+
+/// A value held by a foreign handle, as a frame from a camera is: its nodes take and give the
+/// handle, never a copy of what is behind it.
+#[derive(Clone, Debug)]
+pub struct Probe(pub SharedForeign);
+
+impl Typed for Probe {
+    const KEY: TypeKey = TypeKey::new("np.probe");
+    const EXPR: TypeExpr = TypeExpr::Opaque(Self::KEY);
+}
+
+impl ForeignTyped for Probe {
+    fn from_shared(shared: SharedForeign) -> Probe {
+        Probe(shared)
+    }
+    fn shared(&self) -> &SharedForeign {
+        &self.0
+    }
+    fn into_shared(self) -> SharedForeign {
+        self.0
+    }
+}
+
+/// The tag the probes this plugin makes answer with.
+pub const MADE_TAG: u32 = 5;
+
+/// What the plugin owns behind a probe it made.
+struct Made;
+
+extern "C" fn made_tag(_: *const c_void) -> u32 {
+    MADE_TAG
+}
+
+static MADE_TABLE: ProbeTable = ProbeTable { tag: made_tag };
+provide_foreign!(Made: ProbeFace = &MADE_TABLE);
+
+/// Reads a probe where it is: its tag, or 0 for a handle of another interface.
+#[node(id = "np.probe_tag", inputs(probe), outputs(y))]
+fn probe_tag(probe: &Probe) -> u32 {
+    match probe.0.view::<ProbeFace>() {
+        Ok(view) => (view.vtable().tag)(view.data()),
+        Err(_) => 0,
+    }
+}
+
+/// Takes a probe and gives it on, as it is.
+#[node(id = "np.probe_pass", inputs(probe), outputs(probe))]
+fn probe_pass(probe: Probe) -> Probe {
+    probe
+}
+
+/// Makes a probe the plugin owns.
+#[node(id = "np.probe_make", inputs(x), outputs(probe))]
+fn probe_make(x: u32) -> Probe {
+    let _ = x;
+    Probe(SharedForeign::new(
+        ForeignHandle::from_arc::<Made, ProbeFace>(Arc::new(Made)),
+    ))
+}
+
+/// The blocks of another build the build this node runs in has freed, plus `x`.
+#[node(id = "np.heap", inputs(x), outputs(y))]
+fn heap(x: u32) -> u32 {
+    x + daedalus_abi::counting::foreign_frees() as u32
+}
+
+/// `n` bytes counting up, written in place.
+#[node(id = "np.ramp", inputs(port(name = "n")))]
+fn ramp(n: u32, mut out: OutView<'_, u8>) -> Result<(), Refused> {
+    out.reserve(n as usize)?;
+    out.extend((0..n).map(|at| at as u8))
+}
+
+/// A node in every part a declaration has, so the pin that a plugin's declaration arrives whole
+/// covers each: its words, when it fires, a port's label, unit, group, description, default and
+/// rule, one taken by value and one marked advanced, and an output that may give nothing.
+#[node(
+    id = "np.dressed",
+    summary = "Scales a number, or gives nothing",
+    description = "Every part of a declaration, for the pin that each crosses whole.",
+    inputs(
+        port(
+            name = "x",
+            label = "X",
+            unit = "px",
+            group = "in",
+            description = "The number",
+            default = 3,
+            min = 1,
+            max = 99,
+            step = 2,
+            odd,
+            policy = "clamp"
+        ),
+        port(name = "gain", default = 1.5, advanced),
+        pair
+    ),
+    outputs(port(name = "y", description = "Nothing for a zero gain")),
+    fire = "any",
+    reusable,
+    shareable
+)]
+fn dressed(x: u32, gain: f64, pair: Pair) -> Option<u32> {
+    (gain != 0.0).then(|| ((f64::from(x) * gain) as u32).wrapping_add(pair.low))
+}
+
+/// A config field that reads a number, and panics on 666 as it is read: what a step whose
+/// decode panics on one value does to a patch of it.
+#[derive(Clone, Debug, Default, PartialEq, Type)]
+#[type_key("np.touchy")]
+pub struct Touchy {
+    pub n: u32,
+}
+
+/// The value [`Touchy`] panics on.
+pub const DEVIL: i64 = 666;
+
+impl daedalus_types::FromLiteral for Touchy {
+    fn from_literal(value: &daedalus_types::Literal) -> Result<Touchy, daedalus_types::Error> {
+        match value {
+            daedalus_types::Literal::Int(DEVIL) => panic!("touchy can't read {DEVIL}"),
+            other => Ok(Touchy {
+                n: <u32 as daedalus_types::FromLiteral>::from_literal(other)?,
+            }),
+        }
+    }
+}
+
+/// Two numbers a patch gives together, and a field that panics on one value as it is read.
+#[derive(Clone, Default, Type, NodeConfig)]
+#[type_key("np.twins")]
+pub struct Twins {
+    pub a: u32,
+    pub b: u32,
+    pub touchy: Touchy,
+}
+
+/// `x + a` while the config's two numbers agree, and `u32::MAX` when they don't: a config read
+/// half from one value and half from another shows.
+#[node(id = "np.twins", inputs(x, config = Twins), outputs(y))]
+fn twins(x: u32, config: &Twins) -> u32 {
+    if config.a == config.b {
+        x.wrapping_add(config.a).wrapping_add(config.touchy.n)
+    } else {
+        u32::MAX
+    }
+}
+
+/// A config whose `Default` breaks its own declaration: its declared default is 2 and its
+/// maximum 3, and `Default` gives 7. Its check finds both where the plugin is built.
+#[derive(Clone, Type, NodeConfig)]
+#[type_key("np.drifted")]
+pub struct Drifted {
+    #[port(default = 2, max = 3)]
+    pub level: u32,
+}
+
+impl Default for Drifted {
+    fn default() -> Drifted {
+        Drifted { level: 7 }
+    }
+}
+
+#[node(id = "np.drifted", inputs(x, config = Drifted), outputs(y))]
+fn drifted(x: u32, config: &Drifted) -> u32 {
+    x.wrapping_add(config.level)
+}
+
 /// Every node of this crate: what a host that links it registers.
-pub const NODES: [&NodeRecord; 16] = [
+pub const NODES: [&NodeRecord; 25] = [
     &TRIPLE_NODE,
     &TOTAL_NODE,
     &COUNTED_NODE,
@@ -179,6 +383,15 @@ pub const NODES: [&NodeRecord; 16] = [
     &WEIGH_OR_FAIL_NODE,
     &HELD_NODE,
     &AT_NODE,
+    &PROBE_TAG_NODE,
+    &PROBE_PASS_NODE,
+    &PROBE_MAKE_NODE,
+    &HEAP_NODE,
+    &RAMP_NODE,
+    &PAIRS_NODE,
+    &DRESSED_NODE,
+    &TWINS_NODE,
+    &DRIFTED_NODE,
 ];
 
 daedalus_cpu_plugin::export_nodes!("node-plugin", NODES);

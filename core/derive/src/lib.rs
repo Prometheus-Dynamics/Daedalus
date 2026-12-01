@@ -24,8 +24,8 @@ pub fn derive_node_config(input: TokenStream) -> TokenStream {
 
 /// Generates `Typed` for a struct or enum. The type is named by its path, or by `#[type_key]`.
 /// With `#[structural]` it has no name and is compared by what it is made of, as a worker's port of
-/// the same fields is.
-#[proc_macro_derive(Type, attributes(type_key, structural))]
+/// the same fields is. With `#[type_rules(copy = "refused")]` the planner refuses every copy of it.
+#[proc_macro_derive(Type, attributes(type_key, structural, type_rules))]
 pub fn derive_type(input: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(input as syn::DeriveInput);
     ty::derive(input)

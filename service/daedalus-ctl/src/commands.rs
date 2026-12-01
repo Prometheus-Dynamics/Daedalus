@@ -7,7 +7,7 @@ use daedalus_client::protocol::{
     EventBody, EventKinds, InspectTarget, PlanForm, PlanOptions, RunId, StartConfig, StopMode,
     TelemetryLevel, TypedValue, WatchTarget,
 };
-use daedalus_client::{Client, ClientError, WireType, WireValue};
+use daedalus_client::{Client, ClientError, NodeFilter, WireType, WireValue};
 use daedalus_types::Scalar;
 use serde_json::{Value, json};
 
@@ -17,13 +17,14 @@ pub(crate) const COMMANDS: &str = "\
 commands:
   ping
   load-plugin PATH
+  take-out-plugin NAME
   put-graph NAME FILE
   make-plan GRAPH --out FILE [--unmerged] [--priority ID,ID]
   put-plan NAME FILE
   patch-graph GRAPH FILE
   plan GRAPH [--form steps|blob|source] [--inspect] [--priority ID,ID]
   start GRAPH [--fifo N] [--fault-reports N] [--telemetry off|basic|detailed|trace]
-              [--unmerged] [--priority ID,ID]
+              [--unmerged] [--priority ID,ID] [--node-metrics] [--overhead-window N]
   feed RUN PORT TYPE:VALUE      for example u32:5, f64:1.5, bool:true, string:hello, bytes:00ff
   step RUN [COUNT]
   take RUN PORT
@@ -32,6 +33,7 @@ commands:
   cancel RUN
   stop RUN [--immediate]
   inspect run RUN | graph NAME | telemetry RUN | host
+  nodes [--plugin NAME] [--prefix TEXT]
   trace [LIMIT]
   cache inspect | clear
 ";
@@ -42,6 +44,9 @@ pub enum Command {
     Ping,
     LoadPlugin {
         path: String,
+    },
+    TakeOutPlugin {
+        name: String,
     },
     PutGraph {
         name: String,
@@ -99,6 +104,10 @@ pub enum Command {
     },
     Inspect {
         target: InspectTarget,
+    },
+    /// Every node the daemon can run, read page by page.
+    Nodes {
+        filter: NodeFilter,
     },
     Trace {
         limit: u32,
@@ -261,6 +270,13 @@ impl Command {
                     path: words.at(0).to_owned(),
                 }
             }
+            "take-out-plugin" => {
+                let words = words(&[], &[])?;
+                words.arity(&["NAME"], 0)?;
+                Command::TakeOutPlugin {
+                    name: words.at(0).to_owned(),
+                }
+            }
             "put-graph" => {
                 let words = words(&[], &[])?;
                 words.arity(&["NAME", "FILE"], 0)?;
@@ -324,8 +340,14 @@ impl Command {
             }
             "start" => {
                 let words = words(
-                    &["--fifo", "--fault-reports", "--telemetry", "--priority"],
-                    &["--unmerged"],
+                    &[
+                        "--fifo",
+                        "--fault-reports",
+                        "--telemetry",
+                        "--priority",
+                        "--overhead-window",
+                    ],
+                    &["--unmerged", "--node-metrics"],
                 )?;
                 words.arity(&["GRAPH"], 0)?;
                 let telemetry = match words.flag("--telemetry") {
@@ -351,6 +373,10 @@ impl Command {
                         telemetry,
                         unmerged: words.has("--unmerged"),
                         priority: priority(&words),
+                        node_metrics: words.has("--node-metrics"),
+                        overhead_window: words
+                            .flag("--overhead-window")
+                            .map_or(Ok(0), |text| number("--overhead-window", text))?,
                     },
                 }
             }
@@ -450,6 +476,18 @@ impl Command {
                 };
                 Command::Inspect { target }
             }
+            "nodes" => {
+                let words = words(&["--plugin", "--prefix"], &[])?;
+                words.arity(&[], 0)?;
+                let mut filter = NodeFilter::all();
+                if let Some(name) = words.flag("--plugin") {
+                    filter = filter.plugin(name);
+                }
+                if let Some(prefix) = words.flag("--prefix") {
+                    filter = filter.prefix(prefix);
+                }
+                Command::Nodes { filter }
+            }
             "trace" => {
                 let words = words(&[], &[])?;
                 words.arity(&["[LIMIT]"], 1)?;
@@ -482,6 +520,9 @@ pub fn execute(command: &Command, client: &Client) -> Result<Value, Failure> {
     let sent = match command {
         Command::Ping => client.ping().map(|version| json!({ "version": version })),
         Command::LoadPlugin { path } => client.load_plugin(path).map(|info| json::plugin(&info)),
+        Command::TakeOutPlugin { name } => client
+            .take_out_plugin(name)
+            .map(|taken| json::plugin_out(&taken)),
         Command::PutGraph { name, file } => client
             .put_graph(name, &read(file)?)
             .map(|found| json!({ "graph": name, "diagnostics": json::diagnostics(&found) })),
@@ -526,6 +567,9 @@ pub fn execute(command: &Command, client: &Client) -> Result<Value, Failure> {
         Command::Inspect { target } => client
             .inspect(target.clone())
             .map(|found| json::inspection(&found)),
+        Command::Nodes { filter } => client
+            .nodes(filter)
+            .map(|nodes| json!({ "nodes": nodes.iter().map(json::node).collect::<Vec<_>>() })),
         Command::Trace { limit } => client.trace(*limit).map(|entries| json::trace(&entries)),
         Command::CacheInspect => client.cache_inspect().map(
             |info| json!({ "entries": info.entries, "hits": info.hits, "misses": info.misses }),
@@ -570,4 +614,47 @@ pub fn watch(
         }
     }
     Ok(ended || count.is_some_and(|count| seen >= count))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Command, TelemetryLevel};
+
+    fn words(list: &[&str]) -> Vec<String> {
+        list.iter().map(|word| (*word).to_owned()).collect()
+    }
+
+    #[test]
+    fn start_takes_the_node_metrics_flag_and_the_overhead_window() {
+        let rest = words(&[
+            "g",
+            "--telemetry",
+            "detailed",
+            "--node-metrics",
+            "--overhead-window",
+            "9",
+        ]);
+        let Command::Start { config, .. } = Command::parse("start", &rest).unwrap() else {
+            panic!("expected a start");
+        };
+        assert!(config.node_metrics);
+        assert_eq!(config.overhead_window, 9);
+        assert_eq!(config.telemetry, TelemetryLevel::Detailed);
+
+        let Command::Start { config, .. } = Command::parse("start", &words(&["g"])).unwrap() else {
+            panic!("expected a start");
+        };
+        assert!(!config.node_metrics);
+        assert_eq!(config.overhead_window, 0);
+    }
+
+    #[test]
+    fn a_window_that_is_not_a_number_is_refused_by_its_flag() {
+        let error =
+            Command::parse("start", &words(&["g", "--overhead-window", "lots"])).unwrap_err();
+        assert!(
+            error.contains("--overhead-window must be a number"),
+            "{error}"
+        );
+    }
 }

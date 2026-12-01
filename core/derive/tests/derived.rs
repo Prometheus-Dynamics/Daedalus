@@ -38,7 +38,7 @@ struct Blur {
     plain: bool,
 }
 
-fn lookup<'a>(rows: &'a [(&str, Literal)]) -> impl Fn(&str) -> Option<&'a Literal> {
+fn lookup<'a, 'b>(rows: &'a [(&'b str, Literal<'b>)]) -> impl Fn(&str) -> Option<&'a Literal<'b>> {
     move |name| {
         rows.iter()
             .find(|(key, _)| *key == name)
@@ -236,4 +236,106 @@ fn a_default_that_breaks_a_limit_drifts_from_the_declared_one_or_fails_the_check
 #[test]
 fn a_config_with_no_default_says_so() {
     assert_eq!(faults(Bare::self_check), [": has no `Default` to check"]);
+}
+
+#[test]
+fn a_value_inside_its_rules_passes_the_check_and_a_field_outside_names_its_limit() {
+    let mut blur = Blur {
+        radius: 3,
+        amount: 0.25,
+        plain: false,
+    };
+    assert_eq!(blur.check_config(), Ok(()));
+    blur.radius = 0;
+    let fault = blur.check_config().unwrap_err();
+    assert_eq!(
+        fault,
+        daedalus_registry::self_check::ConfigFault::Field {
+            field: "radius",
+            breach: daedalus_registry::self_check::Breach {
+                value: 0.0,
+                limit: daedalus_registry::self_check::Limit::Min(1.0),
+            },
+        }
+    );
+    assert_eq!(fault.to_string(), "radius: 0 breaks min 1");
+    blur.radius = 100;
+    assert_eq!(
+        blur.check_config().unwrap_err().to_string(),
+        "radius: 100 breaks max 99"
+    );
+    blur.radius = 4;
+    assert_eq!(
+        blur.check_config().unwrap_err().to_string(),
+        "radius: 4 breaks odd"
+    );
+}
+
+fn not_three(config: &Trio) -> Result<(), &'static str> {
+    if config.n == 3 {
+        Err("three is refused")
+    } else {
+        Ok(())
+    }
+}
+
+/// A config whose own check refuses a value its rules allow.
+#[derive(Clone, Default, NodeConfig)]
+#[validate(fn = not_three)]
+struct Trio {
+    #[port(default = 1, min = 1)]
+    n: i64,
+}
+
+#[test]
+fn a_config_whose_own_check_refuses_fails_the_check_in_the_checks_words() {
+    assert_eq!(Trio { n: 2 }.check_config(), Ok(()));
+    let fault = Trio { n: 3 }.check_config().unwrap_err();
+    assert_eq!(
+        fault,
+        daedalus_registry::self_check::ConfigFault::Check("three is refused")
+    );
+    assert_eq!(fault.to_string(), "three is refused");
+}
+
+#[test]
+fn a_step_is_a_hint_and_breaks_no_value() {
+    // `strength` has `min = 0.0` and `step = 0.0001`: a value between two steps is still in range.
+    let blur = Blur {
+        radius: 3,
+        amount: 0.00005,
+        plain: false,
+    };
+    assert_eq!(blur.check_config(), Ok(()));
+}
+
+/// `#[type_rules(copy = "refused")]` makes the type refuse a copy; a type without it allows one, and a
+/// type made of a refused one refuses too.
+#[derive(Type)]
+#[type_key("acme:ticket")]
+#[type_rules(copy = "refused")]
+pub struct RefusedTicket(pub u32);
+
+#[derive(Type)]
+#[type_key("acme:plain")]
+pub struct PlainTicket(pub u32);
+
+#[derive(Type)]
+#[type_key("acme:holder")]
+pub struct HoldsTicket {
+    pub ticket: RefusedTicket,
+}
+
+#[test]
+fn the_type_attribute_round_trips_into_the_copy_rule() {
+    use daedalus_types::CopyRule;
+    assert_eq!(<RefusedTicket as Typed>::COPY, CopyRule::Refused);
+    assert_eq!(<PlainTicket as Typed>::COPY, CopyRule::Allowed);
+    assert_eq!(<Vec<RefusedTicket> as Typed>::COPY, CopyRule::Refused);
+    assert_eq!(<Option<PlainTicket> as Typed>::COPY, CopyRule::Allowed);
+    assert_eq!(
+        <(PlainTicket, RefusedTicket) as Typed>::COPY,
+        CopyRule::Refused
+    );
+    assert_eq!(<HoldsTicket as Typed>::COPY, CopyRule::Refused);
 }

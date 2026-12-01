@@ -10,11 +10,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use daedalus_client::{Client, Endpoint, Options};
+use daedalus_client::{Client, ClientError, Endpoint, Options};
 use daedalus_graph::{
     EdgeDoc, EdgePolicyDoc, GraphBody, GraphDoc, NodeDoc, NodeKindDoc, PortRefDoc,
 };
-use daedalus_wire::service::{InspectTarget, Inspection, StartConfig, TypedValue};
+use daedalus_wire::service::{
+    ErrorCode, InspectTarget, Inspection, OpKind, StartConfig, StopMode, TypedValue,
+};
 use daedalus_wire::{WireType, WireValue};
 
 /// The dylib fixture, built into the directory the other tests share.
@@ -66,6 +68,12 @@ impl Drop for Daemon {
 
 /// Starts a daemon whose plugin directory holds both libraries.
 fn start(name: &str) -> (Daemon, Client) {
+    let (daemon, client, _) = start_in(name);
+    (daemon, client)
+}
+
+/// As [`start`], with the plugin directory.
+fn start_in(name: &str) -> (Daemon, Client, PathBuf) {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("two-plugins-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     let plugins = dir.join("plugins");
@@ -96,7 +104,7 @@ fn start(name: &str) -> (Daemon, Client) {
             panic!("daedalusd exited early: {status:?}");
         }
         if let Ok(client) = Client::connect(Endpoint::unix(&socket), Options::default()) {
-            return (daemon, client);
+            return (daemon, client, plugins);
         }
         assert!(Instant::now() < deadline, "the daemon never listened");
         std::thread::sleep(Duration::from_millis(10));
@@ -189,4 +197,67 @@ fn a_daemon_runs_graphs_over_two_plugins_with_numbers_bytes_and_a_codec() {
     let said = client.put_graph("codec", &codec).unwrap();
     assert!(said.is_empty(), "{said:?}");
     assert_eq!(through(&client, "codec", 9), Some(u32_value(9)));
+}
+
+fn plugins(client: &Client) -> Vec<String> {
+    match client.inspect(InspectTarget::Host).unwrap() {
+        Inspection::Host(info) => {
+            let mut plugins = info.plugins;
+            plugins.sort();
+            plugins
+        }
+        other => panic!("expected the host, got {other:?}"),
+    }
+}
+
+fn refusal<T: std::fmt::Debug>(result: Result<T, ClientError>) -> (ErrorCode, String) {
+    match result {
+        Err(ClientError::Service(error)) => (error.code, error.message),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_plugin_is_taken_out_of_a_running_daemon_and_loads_again() {
+    let (_daemon, client, dir) = start_in("take-out");
+    let hello = client.server().expect("a hello");
+    assert!(hello.capabilities.serves(OpKind::TakeOutPlugin));
+    let pass = chain(&[("fixture.pass", "in", "out")], "u32");
+    client.put_graph("pass", &pass).unwrap();
+    let run = client.start("pass", StartConfig::default()).unwrap();
+
+    let (code, words) = refusal(client.take_out_plugin("dylib-fixture"));
+    assert_eq!(code, ErrorCode::Busy);
+    assert_eq!(
+        words,
+        format!(
+            "plugin `dylib-fixture` is in use by graph `pass` (run {run}, running): stop it first"
+        )
+    );
+    client.stop(run, StopMode::Immediate).unwrap();
+
+    let taken = client.take_out_plugin("dylib-fixture").unwrap();
+    assert_eq!((&taken.name[..], taken.generation), ("dylib-fixture", 1));
+    assert!(
+        taken.nodes.iter().any(|node| node == "fixture.pass"),
+        "{taken:?}"
+    );
+    assert!(!taken.backends.is_empty());
+    assert!(taken.library_closed, "nothing of it is held");
+    assert_eq!(plugins(&client), ["fake-npu-plugin"]);
+    let (code, words) = refusal(client.start("pass", StartConfig::default()));
+    assert_eq!(code, ErrorCode::PlanningFailed);
+    assert!(words.contains("fixture.pass"), "{words}");
+    let (code, words) = refusal(client.take_out_plugin("dylib-fixture"));
+    assert_eq!(code, ErrorCode::PluginError);
+    assert!(words.contains("not loaded"), "{words}");
+    // The other plugin is untouched.
+    let scale = chain(&[("npu.scale", "x", "y")], "u32");
+    client.put_graph("scale", &scale).unwrap();
+    assert_eq!(through(&client, "scale", 21), Some(u32_value(42)));
+
+    let path = dir.join(format!("fixture{}", std::env::consts::DLL_SUFFIX));
+    let again = client.load_plugin(&path.to_string_lossy()).unwrap();
+    assert_eq!(again.generation, 2);
+    assert_eq!(through(&client, "pass", 21), Some(u32_value(21)));
 }

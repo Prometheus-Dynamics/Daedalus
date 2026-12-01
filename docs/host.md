@@ -30,7 +30,12 @@ let doubled = host.take_copy::<i64>("doubled")?;
   after that.
 - **Feed.** `feed_typed(port, Arc<T>)` hands in a value by its handle. `T` has a type key
   (`Typed`), and it has to be the port's type: a value of another type is refused, naming the
-  port, the type it takes and the type fed (`HostError::FedType`), and nothing is stored. `feed_inline(port, bytes)`
+  port, the type it takes and the type fed (`HostError::FedType`), and nothing is stored.
+  `feed_typed_as(port, key, Arc<T>)` is for a type with no `Typed` impl, such as one from a
+  crate that doesn't depend on Daedalus: the caller names the key, which has to be the port's or
+  the value is refused the same way. Nothing records which Rust type a key stands for, so the
+  caller vouches for `T`. A node checks the type it reads, so a value of another type under the
+  right key fails that node's step and is never misread. `feed_inline(port, bytes)`
   puts plain data of 16 bytes or less in place, with no allocation. A feed never runs a tick.
 - **Step.** `step()` runs one tick: every step whose inputs changed, in order. A tick with
   nothing to do reads a few words and returns.
@@ -151,7 +156,8 @@ Nothing is turned off automatically.
   transfer's id in `transfer` and covers no node.
 - `Telemetry`: counters (ticks, idle ticks, steps called, faults, skips), one row per step at the
   detailed level, and an event per tick at the trace level.
-  [`examples/03_metrics`](../examples/03_metrics) prints them.
+  [`examples/03_metrics`](../examples/03_metrics) prints them. A loaded host has no level, so its
+  per-tick node metrics are a separate switch: see the metric trace below.
 - What each step costs, at the detailed level: a row has the step's calls and failures, and
   with `LoadOptions::overhead_window` above zero also `timed_runs`, `time_ns` and `bytes`. The
   time is the sum over the step's timed runs, each from the end of the step before it to its
@@ -172,10 +178,32 @@ Nothing is turned off automatically.
   plan was loaded: the sum, the count and the largest value. The host keeps them only when it
   was loaded with `LoadOptions::node_metrics`, which is separate from `overhead_window`: a host
   can have stage numbers without the per-step clock reads, or the other way round. Off, the
-  runner makes one test a step and nothing else happens. On, each report is two additions
-  and a compare, in a table sized when the plan loads, 24 bytes a metric. A reload starts the
+  runner makes one test a step and nothing else happens. On, each report is two saturating
+  adds and a compare, in a table sized when the plan loads, 24 bytes a metric. A reload starts the
   figures again. They are read in process: the service's telemetry rows and the trace log do
   not carry them.
+- `loaded.set_metric_trace(true)`: the metric trace, what each tick added to each metric. Once it
+  is on, every tick keeps one `MetricEvent` for each metric whose count moved in that tick: its
+  tick, its index in `loaded.metrics()`, and the sum and the count it added. `loaded.metric_trace()`
+  reads them, oldest first, and `loaded.metric_info(index)` names the metric. It needs
+  `node_metrics`. Off by default, and turning it on is the only thing that allocates.
+  - The bound is `LoadOptions::metric_trace`, in records: 4,096 by default (128 KiB), and at most
+    `METRIC_TRACE_CAP` (1,048,576 records, 32 MiB). A larger value is refused at load, and zero
+    turns the trace off. A record is 32 bytes.
+  - The ring is allocated when the trace is turned on, and kept when it is turned off, with its
+    records cleared. A tick numbers from the plan's load, as a `u64`, so the count does not wrap.
+  - Overflow drops the oldest record first. `loaded.metric_trace_dropped()` counts the drops since
+    it was turned on, so a reader sees how much was lost, and each record's tick says where the
+    window starts.
+  - Turning it on mid-run starts from the current values: the first record is that tick's delta,
+    not the history before it.
+  - The per-tick maximum is not recorded. A cell's maximum is cumulative and cannot be split into
+    ticks, so the trace carries the sum and the count added, and the cumulative maximum stays in
+    `metric_rows()`.
+  - The cost: off, one addition and one branch a tick. On, three loads, a compare and an update for
+    each metric each tick, and a push for each metric that reported. A saturated figure adds zero,
+    never a wrap. No tick allocates, including the ticks that drop the oldest record. It is in
+    process only: not on the wire, the service, the C API or the SDK.
 - `set_node_on(node, on)`: turn a node off or on by hand.
 - `set_unmerged(true)`: run every node as its own step, to find which node in a merged step
   fails. It is never done automatically.
@@ -185,6 +213,11 @@ Nothing is turned off automatically.
   runner marks the step's next call, and the step swaps the new value in before it runs: the
   next tick reads it, the node keeps its state, and no other node is touched. A reload keeps a patched value, whether the node's step
   is carried across or made again.
+  - A value that breaks its port's rule, or a config field's, is refused in the words a plan
+    gives: `const `node.gain` was refused: node `id` port `gain`: 0 breaks min 1`. A config is
+    patched whole, so a field that breaks its rule is named as `config.level`. The config's own
+    `#[validate]` checks run there too. The old value stays. A step is a hint: `step` never
+    refuses a value.
   - What takes a later value: a `#[node]` body on the CPU backend, for each constant input and
     for its config. A config is one constant, `config`, and is patched whole: a field the value
     leaves out takes its default. A constant on any other backend was fixed when the graph was
@@ -200,16 +233,13 @@ Nothing is turned off automatically.
     with state already made that test, for a restart; a body without state makes it now,
     about 3 instructions a call. A patch costs about 6,000 instructions: the decode, the
     table's new copy, and the step taking the value.
-  - Memory: decoding a constant keeps memory for the life of the process when the value
-    has text, lists, structs or enum names in it. Numbers and bools keep nothing. A text
-    keeps its bytes; a list 32 bytes an element; a struct 48 bytes a field and its field
-    names; an enum its name, and 32 bytes when it carries a value. So a struct of 8 numeric
-    fields given as an input constant keeps 384 bytes and its field names, about 500 bytes,
-    once when its step is built and once for each patch that changes it. A config's own
-    fields are not kept, only what a field's value holds: a config of numbers keeps nothing.
-    `daedalus_cpu::literal_bytes_kept()` is the running count for the process, so this can be
-    read and need not be taken on trust. A value that changes often belongs on a host input,
-    held with `feed_typed`, which keeps nothing.
+  - Memory: decoding a constant keeps nothing. A decode borrows text, bytes and names from the
+    plan value it reads, and builds any list or struct slice in a scratch arena that is freed
+    when the decode returns. A decoded config or constant owns its values (`String`, `Vec<u8>`,
+    numbers), so a value that changes often costs its decode and nothing that stays.
+    `daedalus_cpu::literal_bytes_kept()` is kept for compatibility and always reads 0. A value
+    that changes often belongs on a host input, held with `feed_typed`, which keeps nothing
+    either.
 
 ## Recovery per step
 
@@ -264,7 +294,69 @@ feeding an input of another.
 - `daedalus-ctl` is the command line client, and `daedalus-client` the Rust one.
   `daedalus-ctl --help` lists the commands.
 - The daemon's backends come from the plugins in its plugin directory: see
-  [plugins.md](plugins.md).
+  [plugins.md](plugins.md). `load_plugin` and `take_out_plugin` load and take out one while it
+  runs ([plugins.md](plugins.md#taking-a-plugin-out)); a host with no plugin loader leaves both
+  out of the ops its hello lists.
+- `inspect nodes` (`daedalus-ctl nodes [--plugin NAME] [--prefix TEXT]`,
+  `Client::nodes` in Rust) lists the nodes the daemon can run, sorted by id, each with its
+  summary and description, its provider, the backends it has a body on, the plugin that brought
+  it, and its declared inputs, outputs, configs and metrics. A port carries its name, type key,
+  whether it is optional, its label, unit, description and default. A metric carries its name
+  and unit only: the values a run reports are not served yet. `ports_only` marks a node whose
+  plugin sent no declaration bytes, being built before declarations crossed: its labels, units,
+  defaults, configs and metrics never arrived. `--plugin` keeps the nodes with a body on that
+  plugin's backends, and `--prefix` the ones whose id starts with the text. A `--plugin` name
+  no loaded plugin has is refused on the first page, in words naming it and the loaded plugins
+  (`no plugin named X; loaded: a, b`, or `loaded: none`), as `invalid_request`. A later page of
+  such a name is empty, with no next page, since the plugin may have been taken out between pages.
+- The listing comes in pages. A request names the id the last page ended at (`after`) and a
+  `limit` (zero leaves it to the host); the answer's `next` is the last id on the page when more
+  follow, and `Client::nodes` asks until it is empty. A page also stops before it would take
+  more bytes than the host's page size (1 MiB, `ServiceHostBuilder::node_page_bytes`) or the
+  client's packet cap, and always holds at least one node: a node too big for any page alone is
+  refused as `frame_too_large`, naming it and its size, never cut short.
+- Each page is read under the lock planning takes, so it is consistent on its own; the pages of
+  one listing are not a snapshot together. A plugin loaded or taken out between two pages shows
+  in the pages after it, and since paging goes on by id, no node is listed twice and none that
+  stays is skipped.
+- `inspect nodes` is inspect target 5, added after the first version. A host built before it
+  can't read the request and answers `invalid_request: unknown inspect target tag 5`, under the
+  request's id, and the session goes on; `Client::nodes` turns that into `unsupported: this host
+  does not list nodes; it predates K11`.
+- Node metrics and the overhead window are on the start. `StartConfig` has `node_metrics` (a
+  flag, off unless set) and `overhead_window` (ticks of overhead the run keeps, zero for none).
+  `daedalus-ctl start` takes `--node-metrics` and `--overhead-window N`; `Client::start` takes
+  the fields. A client built before them sends neither, which is off and zero; a server built
+  before them ignores the tail of the start.
+  - *Metrics in telemetry.* A run started with `node_metrics` keeps what each node's body
+    reports (see the `loaded.metric_rows()` item above). `inspect telemetry` carries them at the
+    detailed level and above, one row per metric, in node order: the node, name, unit word
+    (`ns` or `count`), sum, count and max. They are not in the watch events, and a run
+    without `node_metrics` has an empty list at every level.
+  - *Types and overflow.* The three figures are `u64`. The sum and the count saturate at
+    `u64::MAX` and never wrap, so a figure at the top reads as the top; the maximum is exact. The
+    same holds in process (`MetricCell`, `MetricRow`).
+  - *Size.* A telemetry answer is one reply, so the metric rows fill up to a byte budget: the
+    smaller of the host's bound (1 MiB, `ServiceHostBuilder::telemetry_bytes`) and the asking
+    client's packet cap. A row that does not fit stops the fill; it and the rest are counted in
+    `metrics_omitted`, and the rows sent and that count add up to every row the run has. Nothing
+    is dropped silently and the reply is never failed for its metrics. `daedalus-ctl` prints
+    "N metric rows omitted: the reply limit" when the count is above zero. The JSON carries the
+    `metrics` and `metrics_omitted` keys only when a reply has metric rows or omits some, so a
+    reply without them is the JSON it was before metrics.
+  - *The overhead window.* `overhead_window` is the number of ticks the run keeps for its probe.
+    Its cost per node: one clock read a step that runs, and one at the start of each timed
+    tick, plus three additions a step (about 140 ns a stage with the probe on, on a CM5 board: the
+    C24 board run, [testing/board-runs/C24.md](../testing/board-runs/C24.md), table row "Window
+    mean `overhead_ns`"; measured when a step took two clock reads, so with one it is an upper
+    bound; not re-measured for this change). Its memory is one `TickSample` (24 bytes) a tick, sized once when the run
+    loads. The host caps it at `OVERHEAD_WINDOW_CAP`, 65,536 ticks: that is 1.5 MiB a run, the
+    most one client can make a run hold. A larger value is refused when the run starts, in words
+    naming the value and the cap. With a window, a step's `time_ns` is non-zero over the service;
+    with none, it is zero.
+- Who may load or take out a plugin is who can reach the service: the socket's file permissions,
+  or the loopback port. There is no per-session role or check beyond that. Any client that can
+  connect can load a plugin, which runs its code in the daemon, and take one out.
 - [`service/daedalusd/packaging`](../service/daedalusd/packaging) has the unit files and a
   sample config.
 - A warm feed, step or take allocates nothing on the socket path: its names are read in place

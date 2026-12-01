@@ -41,7 +41,10 @@ fn a_plugin_declares_its_nodes_and_backend() {
             "fixture.pass_bytes",
             "fixture.copy_cell",
             "fixture.gated",
-            "fixture.chatty"
+            "fixture.chatty",
+            "fixture.ticket_handover",
+            "fixture.ticket_pass",
+            "fixture.number_pass"
         ]
     );
     assert_eq!(plugin.backends().len(), 1);
@@ -193,8 +196,8 @@ fn a_plugin_describes_the_shapes_this_host_has() {
 #[test]
 fn a_plugin_built_before_the_newest_fields_loads_and_runs() {
     let library = support::baseline_library();
-    // It was built with a `StepCx` that ends before `detail`, `step`, the metric cells and the
-    // room for more hand-overs.
+    // It was built with a `StepCx` that ends before `detail`, `step`, the metric cells, the
+    // room for more hand-overs and the room for foreign handles.
     let theirs = shapes_of(&library);
     let ours = daedalus_abi::SHAPES
         .iter()
@@ -203,8 +206,8 @@ fn a_plugin_built_before_the_newest_fields_loads_and_runs() {
     let their = daedalus_abi::find(&theirs, ours.id).expect("it describes StepCx");
     assert_eq!(
         (their.fields, ours.fields.len() as u16),
-        (ours.required, ours.required + 6),
-        "six fields fewer than this host"
+        (ours.required, ours.required + 8),
+        "eight fields fewer than this host"
     );
     assert!(their.extent < ours.desc().extent);
     assert_ne!(theirs, daedalus_abi::DESCRIPTORS);

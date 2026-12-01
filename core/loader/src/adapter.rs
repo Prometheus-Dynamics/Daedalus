@@ -6,7 +6,7 @@ use std::borrow::Cow;
 
 use daedalus_abi::{BoundaryPort, InnerEdgeC, OwnedStep, SlotState, Slots, Step, StepCx, StepEnd};
 use daedalus_backend::{
-    CompileCx, Compiled, MemorySpace, NodeRef, Offer, PortRef, Refusal, Region, SpaceKind,
+    CompileCx, Compiled, MemorySpace, NodeRef, Offer, PortRef, Refusal, Region, Repatch, SpaceKind,
     StepUnit, Transfer, TransferCost, UnitInfo,
 };
 use daedalus_types::{NodeIndex, PortIndex};
@@ -86,12 +86,46 @@ impl OwnedStep for Hand {
 pub struct PluginBackend {
     plugin: Arc<Plugin>,
     index: usize,
+    /// The types whose values cross to and from the plugin as foreign handles.
+    #[cfg(not(daedalus_abi_baseline))]
+    foreign: Vec<daedalus_types::TypeKey>,
+    /// Room for the decodes a compile reports, when not one for each of the region's inputs.
+    decode_room: Option<usize>,
 }
 
 impl PluginBackend {
     /// The backend at `index` of `plugin`'s [`Plugin::backends`].
     pub fn new(plugin: Arc<Plugin>, index: usize) -> PluginBackend {
-        PluginBackend { plugin, index }
+        PluginBackend {
+            plugin,
+            index,
+            #[cfg(not(daedalus_abi_baseline))]
+            foreign: Vec::new(),
+            decode_room: None,
+        }
+    }
+
+    /// Lends room for `room` decodes when the plugin compiles, in place of one for each of the
+    /// region's inputs, which is every one there can be. Those past the room are counted, and
+    /// `explain_plan` says how many it does not show.
+    #[must_use]
+    pub fn with_decode_room(mut self, room: usize) -> PluginBackend {
+        self.decode_room = Some(room);
+        self
+    }
+
+    /// Lists `key` as a type whose values are held by foreign handles
+    /// (`daedalus_value::Value::foreign`, `Host::feed_foreign`). Such a value reaches a plugin's
+    /// node as it is, by reference, with no copy. A plugin built before foreign cells can't read
+    /// one, so a node of it with a port of a listed type is refused when the graph is planned,
+    /// naming the node, the port and the type.
+    #[cfg(not(daedalus_abi_baseline))]
+    #[must_use]
+    pub fn with_foreign(mut self, key: daedalus_types::TypeKey) -> PluginBackend {
+        if !self.foreign.contains(&key) {
+            self.foreign.push(key);
+        }
+        self
     }
 
     /// Every backend `plugin` brings, wrapped.
@@ -206,10 +240,50 @@ impl daedalus_backend::Backend for PluginBackend {
                 None => theirs.push(*node),
             }
         }
+        #[cfg(not(daedalus_abi_baseline))]
+        self.refuse_foreign(&theirs, id_of)?;
         if !theirs.is_empty() {
             units.extend(self.compile_theirs(&theirs, region, cx, id_of)?);
         }
         Ok(Compiled::Steps(units))
+    }
+}
+
+impl PluginBackend {
+    /// A plugin built before foreign cells is never given one: a node of it with a port of a type
+    /// listed as foreign (`with_foreign`) is refused, by the node, the port and the type. A value
+    /// a host port feeds reaches the plugin's space with no move, so the moves alone can't keep it
+    /// out.
+    #[cfg(not(daedalus_abi_baseline))]
+    fn refuse_foreign<'n>(
+        &self,
+        theirs: &[NodeIndex],
+        id_of: impl Fn(&NodeIndex) -> &'n str,
+    ) -> Result<(), Refusal> {
+        if self.foreign.is_empty() || self.inner().knows_foreign() {
+            return Ok(());
+        }
+        for node in theirs {
+            let id = id_of(node);
+            let Some(decl) = self.plugin.nodes().iter().find(|decl| decl.id == id) else {
+                continue;
+            };
+            for port in decl.inputs.iter().chain(&decl.outputs) {
+                let daedalus_registry::TypeRef::Key(key) = &port.ty else {
+                    continue;
+                };
+                if self.foreign.contains(key) {
+                    let reason = format!(
+                        "{id}.{}: its type `{}` is held by foreign handles, and the plugin was \
+                         built before foreign cells; build it again",
+                        port.name,
+                        key.as_str()
+                    );
+                    return Err(Refusal::new(vec![*node], &reason));
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -228,6 +302,7 @@ fn conversion_unit(codec: &Codec, direction: Direction, node: NodeIndex) -> Step
             absorbed: Vec::new(),
             may_pend: false,
             decodes: Vec::new(),
+            ..Default::default()
         },
         patch: None,
     }
@@ -326,7 +401,7 @@ impl PluginBackend {
             ));
         }
         let mut units = backend
-            .compile(&view)
+            .compile_with_room(&view, self.decode_room.unwrap_or(view.inputs.len()))
             .map_err(|error| Refusal::new(Vec::new(), &error.to_string()))?;
         // The loader numbers nodes by their place among those it was given. The planner wants
         // its own.
@@ -338,6 +413,27 @@ impl PluginBackend {
             for port in unit.info.reads.iter_mut().chain(&mut unit.info.writes) {
                 port.node = graph_node(port.node);
             }
+            for decode in &mut unit.info.decodes {
+                decode.input.node = graph_node(decode.input.node);
+            }
+        }
+        // A patch is offered by the planner's node number; one way in shared by several units
+        // stays one.
+        let mut renumbered: Vec<(Arc<dyn Repatch>, Arc<dyn Repatch>)> = Vec::new();
+        for patch in units.iter_mut().filter_map(|unit| unit.patch.as_mut()) {
+            let known = renumbered.iter().find(|(from, _)| Arc::ptr_eq(from, patch));
+            let to = match known {
+                Some((_, to)) => Arc::clone(to),
+                None => {
+                    let to: Arc<dyn Repatch> = Arc::new(crate::patch::Renumbered {
+                        inner: Arc::clone(patch),
+                        theirs: theirs.to_vec(),
+                    });
+                    renumbered.push((Arc::clone(patch), Arc::clone(&to)));
+                    to
+                }
+            };
+            *patch = to;
         }
         Ok(units)
     }

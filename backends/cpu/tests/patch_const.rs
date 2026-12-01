@@ -180,7 +180,7 @@ fn window(low: i64, high: i64) -> Lit {
 }
 
 #[test]
-fn the_bytes_a_decode_keeps_are_counted() {
+fn a_struct_constant_patched_keeps_no_bytes() {
     let mut bridge = labelled("host", "io");
     bridge.kind = NodeKindDoc::HostBridge;
     for port in ["x", "y"] {
@@ -201,18 +201,11 @@ fn the_bytes_a_decode_keeps_are_counted() {
     let mut host = LoadedHost::load(planned, LoadOptions::default()).unwrap();
     assert_eq!(through(&mut host, 9), 5);
 
-    // A struct given as a constant keeps 48 bytes a field and the field names, `low` and
-    // `high`, each time it is decoded: the figures the host's documentation gives. Other tests
-    // decode too, so the count may grow by more.
-    #[cfg(target_pointer_width = "64")]
-    {
-        assert_eq!(size_of::<daedalus_types::Literal>(), 32);
-        assert_eq!(size_of::<(&str, daedalus_types::Literal)>(), 48);
-    }
-    let field = size_of::<(&str, daedalus_types::Literal)>();
-    let before = daedalus_cpu::literal_bytes_kept();
+    // A decode borrows from the plan value and frees what it made when it returns, so a patch
+    // keeps nothing: the count stays 0.
+    assert_eq!(daedalus_cpu::literal_bytes_kept(), 0);
     host.patch_const("clamp", "window", window(0, 7)).unwrap();
-    assert!(daedalus_cpu::literal_bytes_kept() >= before + 2 * field + 7);
+    assert_eq!(daedalus_cpu::literal_bytes_kept(), 0);
     assert_eq!(through(&mut host, 9), 7);
 }
 

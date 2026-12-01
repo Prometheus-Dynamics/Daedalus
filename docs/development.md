@@ -46,17 +46,82 @@ table, in `variants`); the steps that build only for other targets (in `cross`);
 that build nothing. No two lanes build in one directory, so no lane waits on another's lock. A new step must be
 named in one of the lanes, or the gate refuses to run.
 
-In the gate, the `test` step runs only the packages whose tests have not passed on exactly these
-inputs (`scripts/lane-reuse.py`). A package's key is a hash of what its tests' result depends on:
-every file of each workspace package its tests build, the lock file's entry of every package they
-build, every file outside the packages but the notes, cargo's configuration, the toolchain, the
-programs and Vulkan drivers a test may load, and the environment a build or test reads. A package
-whose sources name a path out of it (a `..` path, a walk up from its manifest or its binary, cargo
-itself, the build directory) is keyed by the whole tree but the planning notes. Every binary is
-still built as the workspace builds it; only the run is skipped. The gate's last line,
-`Gate-Lanes:`, says what each lane did (`passed`, `passed(K-of-N-reused)`, or `not-run(WHY)` for a
+In the gate, the `test` step builds every binary as the workspace builds it, then runs only the
+packages whose tests have not passed on exactly these inputs (`scripts/lane-reuse.py`). A package's
+key is taken after the build: what its tests run and load (their binaries, and the programs and
+shared libraries of the packages they build), each by what the loader maps of it (its allocated
+ELF sections, without the build-id note; a file that isn't whole ELF is hashed whole), and every
+file of the checkout its tests may read as they run: of the files of each workspace package they
+build, the root's and cargo's config, all but those they were compiled from. A comment or a
+function nothing calls reruns nothing; a comment above code moves a panic's location, and reruns.
+Every key also holds the lock file's entry of every package the tests build, the root's files, the
+scripts that run and judge the test step, cargo's configuration, the toolchain, the programs and
+Vulkan drivers a test may load, and the environment a build or test reads. Other files outside the
+packages (other steps' scripts, the lander's tools, fixtures that are not packages) are read by no
+test but those of the packages below; the self-test checks that every path the test step's scripts
+name is keyed or listed with why it isn't. The gate holds a narrowly keyed package to its key: its
+tests run under bwrap seeing only the files of the checkout the key holds, so a test that reads a
+file it was compiled from fails, named (one that must is listed, with why, in `READ_AS_IT_RUNS`,
+and keyed by content), and every unit it builds must have compiled only from the
+paths of the packages it builds, by rustc's dep-info and what build scripts declare
+(`lane-reuse.py reads`). A package that starts reading outside itself fails the test step, named,
+and nothing is recorded; one that must is listed in `WHOLE_TREE`. With no bwrap, nothing is reused
+or recorded. The files a key holds are one read-only mount: hard links to the checkout's own files
+in a directory on the checkout's file system (the build directory when it is there, else beside
+the checkout, never in it), laid out once per set of files (side by side, before any
+binary runs, so no binary's time or bound counts it), shared by every binary
+that sees it, checked to be exactly the key's files (the same inodes) before it is mounted, and
+removed when the run ends, red or stopped. One bind per file cost bwrap 7 s a binary for the
+1263 paths of a package keyed by its sources (0.06 s staged). A file is never copied: with nowhere
+on the checkout's file system to lay them out, the files are bound one by one, and the run's
+summary line says how many sets were. The step also says each of its phases in wall and CPU
+seconds (`phases:` the build, the fixtures, the keys, the layout, the run; then `after the run:` the
+reads check and the records), so a slow step shows where its time went. Either
+way nothing can be written into the checkout but into the live directories and the build
+directory, and a file seen empty is an empty, read-only regular file of the gate's own (in the
+stage, checked to be one: one link, not the checkout's; bound one by one, one such file on each;
+never /dev/null, which a bind mounts nodev, where it can't be opened to be read). What a package's tests read beyond the packages they build is declared in
+`scripts/lane-reuse.py`: `EXTRA_READS` lists paths of the checkout (headers, a corpus, the published
+schema), which its tests see and its key holds by content; the fixtures its tests build (the
+names in `scripts/test-parallel.py` `FIXTURES` its sources give) are built before the keys, and
+each key holds their outputs by what the loader maps (a test's own build of one is answered as
+fresh, and the fixture's sources are not in what it sees); `TARGET_READS` lists the files beside the
+test binary its tests read (a sibling shared library or staticlib, the binary run again), each an
+artifact the key holds, or the plan fails. The build directory is not sandboxed, so that list is
+reviewed, not enforced. A package whose sources name a path out of it anywhere else (a `..` path,
+a walk up from its manifest, the running binary, cargo building no fixture, the build directory)
+is keyed by the whole tree. One whose tests run trybuild, which compiles its cases from source as
+the test runs, is keyed by its sources: every file it sees, by content; a path an `include!`, `include_str!`, `include_bytes!` or
+`#[path]` literal names is resolved first, and one inside the package is no way out of it. Such a
+package is keyed by the whole tree but the
+planning notes, by content. Every binary is still built; only the run is skipped. The gate's last
+line, `Gate-Lanes:`, says what each lane did (`passed`, `passed(K-of-N-reused)`, or `not-run(WHY)` for a
 lane `scripts/dev/land.sh` left out), and the commit carries it. On CI, or with
-`GATE_LANE_REUSE=0`, nothing is reused. `lane-reuse.py --explain PACKAGE` lists a key's inputs.
+`GATE_LANE_REUSE=0`, nothing is reused. `lane-reuse.py --explain PACKAGE ARTIFACTS` lists a key's
+inputs after a build (cargo's messages, as the test step keeps them).
+
+A step outside the test lane can be reused the same way: `scripts/step-reuse.py` keys it by the
+parts every key holds, its own script, and every file of the packages it builds (their closure
+without dev-dependencies). After each run, rustc's dep-info for what it compiled must stay inside
+that key, or the step fails, named, and records nothing. A step that passed before on its key is
+not run again, and its token on the line reads `passed(reused:KEY)`. `nostd` is the first such
+step. `vvl` and `vvl-wgpu` (scripts/vvl-run.py) are keyed the same way by what their test binaries
+build, and by every file of the validation layer. When reuse is on, each binary runs under bwrap
+and sees only the paths of the checkout its key holds, as the test step's narrowly keyed packages do.
+
+The `tools` step's longer self-tests are reused the same way (`scripts/tools-reuse.py`): each is
+keyed by the parts every key holds, the files it reads and the programs it starts, and for those
+that read the tree (the reuse keys' own and the budget table's), every manifest, the lock file,
+the names of the checkout's files and which packages are keyed by the whole tree. A comment in a
+package's source reruns none of them.
+
+The budget table (`budgets`) is measured in the local gate only when its build directory has
+measured these inputs before. When the change reaches what the measured release binaries are built
+from, or the build directory is cold, the step builds nothing. It leaves the table to the budgets
+workflow, which runs it with valgrind and `BUDGETS_REQUIRE_ALL=1`, and the line carries
+`budgets=not-run(ci-only:release+callgrind+sizes)`. `scripts/release-check.sh COMMIT` refuses a
+release while any commit since the last tag carries that and the budgets job has not passed on the
+exact commit. The firmware (`chip`) is always checked locally.
 
 `scripts/ci.sh <step>` runs one by name:
 
@@ -134,7 +199,7 @@ them. Cargo checks every seeded build against the source, so an old seed only me
 The build directories inside it, trybuild's and the test fixtures' under `tmp`, are seeded the same way.
 A seed is copied by reflink, so a copy costs only the blocks a build then changes, and nothing
 writes into a seed once it is saved. `save` records the key its builds were made at (the lock file,
-the toolchain, cargo's configuration, the build profiles and `rustc -vV`); `stale SEED` exits 1 when
+the toolchain, cargo's configuration, `scripts/home-remap.sh`, the build profiles, and `rustc -vV`; not the cargo home's path, which nothing built holds); `stale SEED` exits 1 when
 this checkout's key differs, which is when a new seed is worth building, from an empty build
 directory and apart from any gate that uses one. The key never decides what is fresh: a seed made
 at an older lock file was shown to rebuild exactly the dependency that changed and the packages
@@ -156,6 +221,37 @@ summary into the commit. `setup.sh --timer` installs the idle job that keeps the
 (`scripts/dev/reseed.sh`); `--board` builds the board's validation layer. The validation layer is
 built from the sources `scripts/vvl.pin` names, with its paths mapped, so it has the pinned hash
 wherever it is built.
+
+`scripts/dev/consumer-probe.sh [TREE]` builds each consumer's Daedalus crate (the consumers this
+machine lists in `$DAEDALUS_WORK/consumers.txt`) at the consumer's live `next` against a staged tree and
+against `origin/next`, and lists the compile errors the staged tree adds. Run it before landing a
+change a consumer sees. Each consumer is fetched from GitHub into a scratch clone under
+`cache/probe`, which borrows objects from the consumer's own repository without writing to it. Its
+builds use a reflinked copy of the consumer's cargo home. A ref that can't be fetched stops the
+probe (exit 2), and new errors exit 1. An error both trees give is the consumer's own lag behind
+`next` and isn't counted.
+
+The lander's gates run offline in cargo homes of their own, never in `~/.cargo`: there, a step
+waits on the package-cache lock whenever another program on the machine resolves or downloads, and
+makes no progress of its own while it does. Before a gate, `scripts/dev/cargo-home.sh` (run by
+`land.sh` and `reseed.sh`) fetches every committed lock file's crates into `cache/cargo-home`, the
+only step that goes online, and says each lock file's sha256, the sources, the number of crate files
+and a sha256 over their sums (`logs/fetch-ID.log`). Each lane then runs in a copy of its own,
+`cache/cargo-home.lanes/LANE` (reflinks, so the copies cost no blocks until a lane unpacks a crate):
+cargo takes the package-cache lock for writing while it resolves, even offline, so lanes sharing one
+home would wait on each other. The paths never change: the remap below names each home in the
+flags cargo builds with, so a build directory moved to another home is built again. The keys don't
+hold the path (the test step's reuse keys, the seed's): what is built names no home, and a home is
+keyed by its configuration's content. A new fetch is copied into each lane's home, and nothing is
+removed from one. Outside the lander (CI, a developer's build) `CARGO_HOME` is the caller's.
+
+Whatever `scripts/ci.sh` builds, in every profile, names the cargo home's sources as `/cargo/...`
+rather than by the home's path (`scripts/home-remap.sh`: `--remap-path-prefix` in
+`CARGO_BUILD_RUSTFLAGS`), so its bytes don't depend on who built it or where: the daemon's debug
+builds held the builder's home 185 times. `scripts/check-home-remap.sh` builds the daemon in two
+homes, debug and release, and compares the bytes (`--without-remap` shows they differ without it).
+It builds every dependency four times, so it is run by hand, not by a gate. A build outside
+`ci.sh` (a consumer's, `cargo build` in a shell) passes the flag itself, or names its home.
 
 ## Adding a backend
 

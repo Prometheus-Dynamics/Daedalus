@@ -7,19 +7,20 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 
 use daedalus_abi::{
-    BackendTable, BoundaryPort, BytesC, CanTakeFn, CompileFn, ConstC, HANDOVER_PENDING, InnerEdgeC,
-    OWNER_HANDED, OwnedStep, PluginEntry, RegionView, SharedBytes, Slot, SlotState, Slots, Status,
-    Step, StepCx, StepEnd, Text, UnitOut,
+    BackendTable, BoundaryPort, CanTakeFn, CompileFn, ConstC, InnerEdgeC, PluginEntry, RegionView,
+    SharedBytes, Slots, Status, Step, StepCx, StepEnd, Text, UnitOut,
 };
-use daedalus_backend::{PortRef, StepUnit, UnitInfo};
+use daedalus_backend::{Decode, PortRef, StepUnit, UnitInfo};
 use daedalus_integrity::{Checked, Integrity};
 use daedalus_registry::{OwnedDecl, Registry};
-use daedalus_types::{NodeIndex, PortIndex};
+use daedalus_types::{NodeIndex, PortIndex, TypeKey};
 
 use crate::codec::{Codec, read_codecs};
+use crate::copies::{RefusedOutputs, read_type_rules};
 use crate::generation::Generation;
 use crate::open::{LoadError, open_library, read_table};
 use crate::owned::Holder;
+use crate::pinned::{Pinned, Room};
 use crate::records::{join, read_node};
 
 /// The regions a backend is asked about: node ids in order, and boundary ports.
@@ -96,9 +97,26 @@ impl Loader {
         ));
 
         TABLES_HELD.fetch_add(1, Ordering::Relaxed);
+        // SAFETY: the entry's type rules are read while the library is held by `generation`.
+        let refused = match unsafe { read_type_rules(&opened.entry, &opened.shapes, &path) } {
+            Ok(refused) => refused,
+            Err(error) => {
+                release_tables(&opened.entry);
+                return Err(error);
+            }
+        };
         // SAFETY: the entry's nodes and backends are read while the library is held by
         // `generation`, which the loop below keeps alive through every backend it hands out.
-        let read = unsafe { read_entry(&opened.entry, &opened.shapes, &path, &generation) };
+        let read = unsafe {
+            read_entry(
+                &opened.entry,
+                &opened.shapes,
+                &path,
+                &name,
+                &generation,
+                &refused,
+            )
+        };
         // SAFETY: as above, for the entry's codecs.
         let codec_read = unsafe { read_codecs(&opened.entry, &opened.shapes, &path, &generation) };
         // The host has copied what it needs, so the plugin takes its tables back now, whether or
@@ -115,6 +133,7 @@ impl Loader {
             backends,
             codecs,
             conversions,
+            refused,
             produce: opened.entry.produce,
             holder,
         })
@@ -149,7 +168,9 @@ unsafe fn read_entry(
     entry: &daedalus_abi::PluginEntry,
     shapes: &[daedalus_abi::ShapeDesc],
     path: &Path,
+    plugin: &str,
     generation: &Arc<Generation>,
+    refused: &[String],
 ) -> Result<(Vec<OwnedDecl>, Vec<Backend>), LoadError> {
     // SAFETY: the entry declares `node_count` nodes at `nodes`, valid while the library is held,
     // and `shapes` are that plugin's, as the caller says.
@@ -157,7 +178,7 @@ unsafe fn read_entry(
     let mut nodes = Vec::with_capacity(declared.len());
     for node in &declared {
         // SAFETY: each node comes from the entry this function was given.
-        nodes.push(unsafe { read_node(node, path)? });
+        nodes.push(unsafe { read_node(node, path, plugin)? });
     }
     // SAFETY: as above, for the `backend_count` tables at `backends`.
     let tables = unsafe {
@@ -170,8 +191,32 @@ unsafe fn read_entry(
         )?
     };
     let mut backends = Vec::with_capacity(tables.len());
+    let copies = Arc::new(RefusedOutputs::new(&nodes, refused));
+    #[cfg(not(daedalus_abi_baseline))]
+    let foreign = crate::foreign::knows_foreign(shapes);
+    #[cfg(daedalus_abi_baseline)]
+    let foreign = false;
+    #[cfg(not(daedalus_abi_baseline))]
+    let decodes = knows_field(shapes, "RegionView", "decode_len");
+    #[cfg(daedalus_abi_baseline)]
+    let decodes = false;
+    #[cfg(not(daedalus_abi_baseline))]
+    let patches = knows_field(shapes, "RegionView", "patch");
+    #[cfg(daedalus_abi_baseline)]
+    let patches = false;
+    let knows = Knows {
+        foreign,
+        decodes,
+        patches,
+    };
     for table in &tables {
-        backends.push(Backend::from_table(table, path, generation)?);
+        backends.push(Backend::from_table(
+            table,
+            path,
+            generation,
+            knows,
+            copies.clone(),
+        )?);
     }
     Ok((nodes, backends))
 }
@@ -183,6 +228,9 @@ pub struct Plugin {
     nodes: Vec<OwnedDecl>,
     backends: Vec<Backend>,
     codecs: Vec<Codec>,
+    /// The type keys the plugin declares it refuses a copy of. A host that joins the plugin
+    /// refuses them too; the list is empty for a plugin built before the declaration.
+    refused: Vec<String>,
     /// The conversion nodes the codecs declare. They join the registry with the nodes.
     conversions: Vec<OwnedDecl>,
     /// The plugin's way of making bytes without a copy. Its code belongs to `generation`.
@@ -281,10 +329,29 @@ impl Plugin {
         Ok(Holder::handle(self.holder.wrap(made)))
     }
 
-    /// Joins this plugin's nodes into `registry`, under the rules for a compiled-in record.
+    /// The type keys the plugin declares it refuses a copy of, as its entry says them.
+    pub fn refused(&self) -> &[String] {
+        &self.refused
+    }
+
+    /// Joins this plugin's nodes into `registry`, under the rules for a compiled-in record. The
+    /// types the plugin declares refused join the registry's refusals, as a union.
     pub fn join(&self, registry: &mut Registry) -> Result<(), LoadError> {
-        join(&self.nodes, self.generation.path(), registry)?;
-        join(&self.conversions, self.generation.path(), registry)
+        let path = self.generation.path();
+        for key in &self.refused {
+            let key = TypeKey::shared(key).map_err(|_| LoadError::BadText {
+                path: path.to_path_buf(),
+                what: "type rule key",
+            })?;
+            registry
+                .refuse_copy(key)
+                .map_err(|error| LoadError::Register {
+                    path: path.to_path_buf(),
+                    error,
+                })?;
+        }
+        join(&self.nodes, path, registry)?;
+        join(&self.conversions, path, registry)
     }
 }
 
@@ -296,10 +363,43 @@ pub struct Backend {
     generation: Arc<Generation>,
     /// The pool of hand-over records this backend's steps use, made when it loaded.
     holder: Arc<Holder>,
+    /// Whether the plugin knows foreign cells (`StepCx::foreign_more` is in its shape).
+    foreign: bool,
+    /// Whether the plugin says what its steps decode (`RegionView::decode_len` is in its shape).
+    decodes: bool,
+    /// Whether the plugin hands over how later values reach its steps' constants
+    /// (`RegionView::patch` is in its shape).
+    patches: bool,
+    /// The outputs of the plugin's nodes whose type refuses a copy, for a hand-over that copies.
+    #[cfg_attr(daedalus_abi_baseline, allow(dead_code))]
+    copies: Arc<RefusedOutputs>,
+}
+
+/// What a plugin's build knows of the fields added since some builds were made.
+#[derive(Clone, Copy)]
+struct Knows {
+    foreign: bool,
+    decodes: bool,
+    patches: bool,
+}
+
+/// Whether the plugin's build has `field` in its shape `shape`: a field added since some builds
+/// were made, which a build from before has not.
+#[cfg(not(daedalus_abi_baseline))]
+pub(crate) fn knows_field(shapes: &[daedalus_abi::ShapeDesc], shape: &str, field: &str) -> bool {
+    let Some(ours) = daedalus_abi::SHAPES.iter().find(|one| one.name == shape) else {
+        return false;
+    };
+    let Some(needed) = ours.fields.iter().position(|one| one.name == field) else {
+        return false;
+    };
+    daedalus_abi::find(shapes, ours.id).is_some_and(|theirs| theirs.fields as usize > needed)
 }
 
 /// How many bytes of a refusal's words a backend is given room for.
 const REASON_ROOM: usize = 256;
+/// Bytes of room for each decode's two texts, a type name and why: a text past it is cut.
+const DECODE_WORDS: usize = 512;
 
 /// How many hand-over records a backend's pool holds. A hand-over past that copies its bytes.
 const POOL_RECORDS: usize = 16;
@@ -309,6 +409,8 @@ impl Backend {
         table: &BackendTable,
         path: &Path,
         generation: &Arc<Generation>,
+        knows: Knows,
+        copies: Arc<RefusedOutputs>,
     ) -> Result<Backend, LoadError> {
         // SAFETY: the table's text belongs to the library `generation` holds.
         let id = unsafe { table.id.as_str() }.to_owned();
@@ -324,6 +426,10 @@ impl Backend {
             compile: table.compile,
             generation: generation.clone(),
             holder: Holder::new(generation.clone(), POOL_RECORDS),
+            foreign: knows.foreign,
+            decodes: knows.decodes,
+            patches: knows.patches,
+            copies,
         })
     }
 
@@ -331,9 +437,15 @@ impl Backend {
         &self.id
     }
 
+    /// Whether the plugin was built knowing foreign cells, so a value held by a foreign handle
+    /// may be handed to its steps (`daedalus_abi::OWNER_FOREIGN`).
+    pub fn knows_foreign(&self) -> bool {
+        self.foreign
+    }
+
     /// One flag per region node: whether this backend takes it.
     pub fn can_take(&self, region: &RegionIn<'_>) -> Result<Vec<bool>, LoadError> {
-        self.with_view(region, |view| {
+        self.with_view(region, None, None, |view| {
             let mut needed = 0usize;
             // SAFETY: `view` and its arrays live for this call, and `needed` is writable. A null
             // output asks only for the size.
@@ -353,9 +465,31 @@ impl Backend {
     }
 
     /// Compiles the region's nodes into steps. Each step keeps this generation alive until it is
-    /// released.
+    /// released. Room is lent for a decode on each of the region's inputs, which is every one
+    /// there can be.
     pub fn compile(&self, region: &RegionIn<'_>) -> Result<Vec<StepUnit>, LoadError> {
-        self.with_view(region, |view| {
+        self.compile_with_room(region, region.inputs.len())
+    }
+
+    /// As [`compile`](Backend::compile), with room for `room` decodes: those past it are counted,
+    /// and left out.
+    pub fn compile_with_room(
+        &self,
+        region: &RegionIn<'_>,
+        room: usize,
+    ) -> Result<Vec<StepUnit>, LoadError> {
+        let mut said = vec![daedalus_abi::DecodeC::EMPTY; room];
+        let mut words = vec![0u8; room * DECODE_WORDS];
+        let mut count = 0usize;
+        // The plugin writes the texts into `words`; they are copied out before it is dropped.
+        let mut decodes: Vec<(u32, Decode)> = Vec::new();
+        let mut total = 0usize;
+        let lent = self
+            .decodes
+            .then_some((&mut said[..], &mut words[..], &mut count));
+        let mut patch = daedalus_abi::PatchC::EMPTY;
+        let lent_patch = self.patches.then_some(&mut patch);
+        let made = self.with_view(region, lent, lent_patch, |view| {
             let mut needed = 0usize;
             // SAFETY: as in `can_take`: a null output asks only for the size.
             let status = unsafe { (self.compile)(view, ptr::null_mut(), 0, &mut needed) };
@@ -382,15 +516,63 @@ impl Backend {
                 }
                 return Err(status);
             }
-            Ok(units
-                .into_iter()
-                .map(|unit| self.unit(unit, region))
-                .collect())
-        })
+            // SAFETY: the view's room is the one lent above, written by the plugin as it says,
+            // and its texts are in `words`, which outlives the call.
+            let (shown, all) = unsafe { view.reported_decodes() };
+            // SAFETY: as above.
+            decodes = unsafe { copied(shown) };
+            total = all;
+            Ok(units)
+        });
+        // Taken whether or not the compile went through, so one written is released.
+        // SAFETY: the plugin wrote `patch` in this compile, if anything, and the generation is
+        // the one whose code it points into.
+        let shared = unsafe { crate::patch::PluginRepatch::new(patch, self.generation.clone()) };
+        let shared = shared.map(|patch| Arc::new(patch) as Arc<dyn daedalus_backend::Repatch>);
+        let mut units: Vec<StepUnit> = made?
+            .into_iter()
+            .map(|unit| self.unit(unit, region, shared.as_ref()))
+            .collect();
+        for unit in &mut units {
+            unit.info.decodes_unreported = !self.decodes;
+            let node = unit.info.covers.first().copied();
+            unit.info.decodes = decodes
+                .iter()
+                .filter(|(at, _)| Some(NodeIndex(*at)) == node)
+                .map(|(_, decode)| decode.clone())
+                .collect();
+        }
+        if let Some(first) = units.first_mut() {
+            first.info.decodes_unshown =
+                u32::try_from(total.saturating_sub(room)).unwrap_or(u32::MAX);
+        }
+        Ok(units)
     }
 
-    fn unit(&self, unit: UnitOut, region: &RegionIn<'_>) -> StepUnit {
+    /// The unit of a step the plugin compiled. `shared` is how later values reach the constants
+    /// of every step of the compile, when the plugin handed it over. A plugin built before it could
+    /// has each step's constants refused by name, while the step lives.
+    fn unit(
+        &self,
+        unit: UnitOut,
+        region: &RegionIn<'_>,
+        shared: Option<&Arc<dyn daedalus_backend::Repatch>>,
+    ) -> StepUnit {
         let node = unit.node;
+        #[cfg(not(daedalus_abi_baseline))]
+        let node_id = region.nodes.get(node as usize).copied().unwrap_or("");
+        let alive = (!self.patches).then(|| Arc::new(()));
+        let patch = match &alive {
+            Some(alive) => Some(Arc::new(crate::patch::Before {
+                node: NodeIndex(node),
+                words: format!(
+                    "`{}` was built before constants could be patched across; build it again",
+                    self.generation.name()
+                ),
+                alive: Arc::downgrade(alive),
+            }) as Arc<dyn daedalus_backend::Repatch>),
+            None => shared.cloned(),
+        };
         let reads: Vec<PortRef> = region
             .inputs
             .iter()
@@ -409,14 +591,36 @@ impl Backend {
                 port: PortIndex(port.port),
             })
             .collect();
+        // Each output's type key, where it refuses a copy: a hand-over of it with the pool spent
+        // faults, named, rather than copying.
+        #[cfg(not(daedalus_abi_baseline))]
+        let refused: Box<[Option<Box<str>>]> = region
+            .outputs
+            .iter()
+            .filter(|port| port.node == node)
+            .map(|port| {
+                self.copies
+                    .output(node_id, port.port)
+                    .map(|key| key.to_owned().into_boxed_str())
+            })
+            .collect();
         StepUnit {
             step: Step::boxed(Pinned {
                 step: unit.step,
+                _alive: alive,
                 _generation: self.generation.clone(),
                 holder: self.holder.clone(),
                 inputs: reads.len(),
                 outputs: writes.len(),
+                #[cfg(not(daedalus_abi_baseline))]
+                refused,
                 more: Room(vec![daedalus_abi::NO_BYTES; writes.len().saturating_sub(2)]),
+                #[cfg(not(daedalus_abi_baseline))]
+                foreign: self
+                    .foreign
+                    .then(|| crate::foreign::ForeignOut::new(writes.len())),
+                #[cfg(not(daedalus_abi_baseline))]
+                node,
             }),
             info: UnitInfo {
                 covers: vec![NodeIndex(node)],
@@ -426,9 +630,9 @@ impl Backend {
                 // A plugin's step may return `Pending`, and the plugin ABI doesn't say which do,
                 // so every plugin unit can.
                 may_pend: true,
-                decodes: Vec::new(),
+                ..UnitInfo::default()
             },
-            patch: None,
+            patch,
         }
     }
 
@@ -438,6 +642,8 @@ impl Backend {
     fn with_view<R>(
         &self,
         region: &RegionIn<'_>,
+        decodes: Option<(&mut [daedalus_abi::DecodeC], &mut [u8], &mut usize)>,
+        patch: Option<&mut daedalus_abi::PatchC>,
         body: impl FnOnce(&RegionView) -> Result<R, Status>,
     ) -> Result<R, LoadError> {
         let nodes: Vec<Text> = region
@@ -469,6 +675,14 @@ impl Backend {
             .with_consts(&consts)
             .with_edges(region.inner)
             .with_reason(&mut reason, &mut written);
+        let view = match decodes {
+            Some((room, words, len)) => view.with_decodes(room, words, len),
+            None => view,
+        };
+        let view = match patch {
+            Some(room) => view.with_patch(room),
+            None => view,
+        };
         let status = match body(&view) {
             Ok(result) => return Ok(result),
             Err(status) => status,
@@ -487,109 +701,33 @@ impl Backend {
     }
 }
 
-/// A step the loader holds: forwards to the plugin's step and keeps its generation open.
-struct Pinned {
-    step: Step,
-    _generation: Arc<Generation>,
-    holder: Arc<Holder>,
-    /// The frame's inputs come first, so output `k` is cell `inputs + k`.
-    inputs: usize,
-    outputs: usize,
-    /// Room for the hand-overs of outputs past the first two, lent to the step for each call.
-    more: Room,
-}
-
-/// Hand-over entries, empty between calls: each call's entries are settled and cleared before
-/// `run` returns, so no pointer in them outlives the call.
-struct Room(Vec<BytesC>);
-
-// SAFETY: between calls every entry is `NO_BYTES` (null pointers, no release); the pointers a
-// plugin writes during a call are settled and cleared in that same call, on the calling thread.
-unsafe impl Send for Room {}
-
-impl OwnedStep for Pinned {
-    fn run(&mut self, slots: &mut Slots, cx: &mut StepCx) -> StepEnd {
-        // A step of two outputs or fewer hands them over in the context's own room.
-        let more = !self.more.0.is_empty();
-        if more {
-            cx.lend_handover_room(&mut self.more.0);
+/// The decodes a plugin wrote, with their texts copied: each with the region node it is for.
+///
+/// # Safety
+/// Each entry's texts must be valid for the call.
+unsafe fn copied(said: &[daedalus_abi::DecodeC]) -> Vec<(u32, Decode)> {
+    let text = |one: &Text| {
+        if one.len == 0 || one.ptr.is_null() {
+            return String::new();
         }
-        // SAFETY: the step's `run` and `data` belong together, and `_generation` keeps the code
-        // loaded. The runner passes exclusive `slots` and `cx` for this call.
-        let end = unsafe { (self.step.run)(self.step.data, slots, cx) };
-        self.settle_handovers(slots, cx);
-        if more {
-            // The room is this step's: no other step's call sees it, and it is left empty.
-            cx.end_handover_room();
-            self.more.0.fill(daedalus_abi::NO_BYTES);
-        }
-        end
-    }
-}
-
-impl Pinned {
-    /// Turns each output cell the step marked as a hand-over into a record. Every marked cell is
-    /// settled, even when the step faulted, so no marked cell reaches the runner.
-    #[inline]
-    fn settle_handovers(&self, slots: &mut Slots, cx: &StepCx) {
-        for k in 0..self.outputs {
-            let Some(cell) = slots.cell(self.inputs + k) else {
-                break;
+        // SAFETY: as the caller promises, the text's `len` bytes are valid for the call. They
+        // are read as words, a plugin's, so bytes that aren't UTF-8 are replaced, not trusted.
+        String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(one.ptr, one.len) })
+            .into_owned()
+    };
+    said.iter()
+        .map(|one| {
+            let decode = Decode {
+                input: PortRef {
+                    node: NodeIndex(one.node),
+                    port: PortIndex(u16::try_from(one.port).unwrap_or(u16::MAX)),
+                },
+                ty: std::borrow::Cow::Owned(text(&one.ty)),
+                reason: std::borrow::Cow::Owned(text(&one.reason)),
             };
-            if cell.owner == OWNER_HANDED && cell.reserved == HANDOVER_PENDING {
-                self.settle(cell, cx.handed(k));
-            }
-        }
-    }
-
-    /// Settles one output cell the step marked as handed over, from what it handed.
-    #[inline(never)]
-    fn settle(&self, cell: &mut Slot, handed: Option<BytesC>) {
-        let Some(bytes) = handed.filter(|b| !b.ptr.is_null() || b.len == 0) else {
-            *cell = Slot::EMPTY;
-            return;
-        };
-        let record = match self.holder.take(bytes) {
-            Some(record) => record,
-            // A hand-over of no bytes is a value only the plugin reads, which a copy would
-            // lose: it is wrapped as it is, and the record keeps the library open as any does.
-            None if bytes.len == 0 && !bytes.data.is_null() => self.holder.wrap(bytes),
-            None => {
-                // The pool has no record to spare: copy the bytes, and let the plugin free its own.
-                let plugin = if bytes.len == 0 {
-                    &[][..]
-                } else {
-                    // SAFETY: the plugin's bytes are `len` valid bytes until its release, which
-                    // runs below, after the copy.
-                    unsafe { std::slice::from_raw_parts(bytes.ptr, bytes.len) }
-                };
-                let record = self.holder.copy(plugin);
-                if let Some(release) = bytes.release {
-                    // SAFETY: the plugin handed `data` out with this release, and this is its one call.
-                    unsafe { release(bytes.data) };
-                }
-                record
-            }
-        };
-        cell.state = SlotState::Full as u32;
-        cell.owner = OWNER_HANDED;
-        cell.reserved = 0;
-        // SAFETY: `record` holds one count for the cell, and the handle reads only that record.
-        let fields = unsafe { record.as_ref() };
-        cell.data = fields.bytes.ptr.cast_mut();
-        cell.len = fields.bytes.len;
-        cell.cap = record.as_ptr().expose_provenance();
-    }
-}
-
-impl Drop for Pinned {
-    fn drop(&mut self) {
-        if let Some(release) = self.step.release {
-            // SAFETY: `release` runs once, on the `data` it was stored with, while the library
-            // is still held by `_generation`, which drops after this.
-            unsafe { release(self.step.data) }
-        }
-    }
+            (one.node, decode)
+        })
+        .collect()
 }
 
 /// A placeholder for a unit the backend has not written yet.

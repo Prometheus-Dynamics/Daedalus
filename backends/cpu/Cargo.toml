@@ -12,6 +12,7 @@ repository.workspace = true
 default = ["std", "merge"]
 std = ["alloc", "daedalus-registry/std"]
 alloc = [
+    "dep:bumpalo",
     "dep:daedalus-backend",
     "dep:daedalus-graph",
     "daedalus-abi/alloc",
@@ -35,6 +36,7 @@ f64 = []
 defmt = ["dep:defmt"]
 
 [dependencies]
+bumpalo = { workspace = true, optional = true }
 daedalus-abi = { path = "../../core/abi", default-features = false }
 daedalus-backend = { path = "../../core/backend", optional = true }
 daedalus-graph = { path = "../../core/graph", optional = true }
@@ -63,6 +65,15 @@ workspace = true
 [[test]]
 name = "all"
 path = "tests/all.rs"
+
+# Its own process: installs its own global allocator, to count the blocks a decode leaves.
+[[test]]
+name = "literal_leak"
+path = "tests/literal_leak.rs"
+
+[[test]]
+name = "patch_rule"
+path = "tests/patch_rule.rs"
 
 # Its own process: installs its own global allocator.
 [[test]]

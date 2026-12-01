@@ -412,18 +412,16 @@ fn a_worker_that_disagrees_with_a_node_already_registered_is_still_refused() {
     // The registry has the worker's `fixture.scalar_add` with one input where the worker has two.
     let mut registry = Registry::new();
     registry
-        .register_owned(OwnedDecl {
-            id: "fixture.scalar_add".into(),
-            source: "by hand".into(),
-            inputs: vec![OwnedPort {
-                name: "a".into(),
-                ty: TypeRef::Expr(TypeExpr::Scalar(Scalar::Int)),
-                optional: false,
-            }],
-            outputs: Vec::new(),
-            body: OwnedBody::text("process", "fixture.scalar_add"),
-            conversion: None,
-        })
+        .register_owned(OwnedDecl::new(
+            "fixture.scalar_add",
+            "by hand",
+            vec![OwnedPort::new(
+                "a",
+                TypeRef::Expr(TypeExpr::Scalar(Scalar::Int)),
+            )],
+            Vec::new(),
+            OwnedBody::text("process", "fixture.scalar_add"),
+        ))
         .expect("registers");
     let mut backend = ProcessBackend::new();
     match backend.add_worker_declaring(spec(&[]), &mut registry) {

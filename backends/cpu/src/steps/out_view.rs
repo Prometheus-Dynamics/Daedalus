@@ -76,6 +76,9 @@ pub struct OutSlot {
     /// Only nodes of the same plugin read the output, as output `at` of the step: the list goes
     /// to them in a box of the plugin's own.
     carried: Option<usize>,
+    /// The output is read past the plugin's boundary, as output `at` of the step: its wire form
+    /// is handed over, so the host lets go of it through the plugin's own code.
+    crossing: Option<usize>,
     scratch: Vec<u8>,
     /// Where the value starts in `scratch`.
     start: usize,
@@ -112,7 +115,8 @@ impl OutSlot {
             .iter()
             .find(|room| room.port == port_ref)
             .map(|room| room.room.clone());
-        self.wire = setup.keep.get(at) == Some(&Keep::Wire);
+        self.wire = setup.keep.get(at).is_some_and(|keep| keep.wire());
+        self.crossing = (setup.keep.get(at) == Some(&Keep::Crossing)).then_some(at);
         self.carried = (setup.keep.get(at) == Some(&Keep::Carried)).then_some(at);
         self.named = format!("output {port} of {}", setup.id);
     }
@@ -295,11 +299,27 @@ impl OutSlot {
             let _ = put_inline(cell, ty, space, bytes);
             return true;
         }
+        if let Some(at) = self.crossing {
+            let write = |room: &mut [u8]| {
+                room.copy_from_slice(bytes);
+                bytes.len()
+            };
+            super::ports::hand_wire(
+                Some(&mut self.pool.handed),
+                bytes.len(),
+                write,
+                cx,
+                at,
+                cell,
+            );
+            return true;
+        }
         let free = self
             .pool
+            .shared
             .iter()
             .position(|held| held.len() == bytes.len() && Arc::strong_count(held) == 1)
-            .map(|at| self.pool.swap_remove(at));
+            .map(|at| self.pool.shared.swap_remove(at));
         let shared = match free {
             Some(mut held) => match Arc::get_mut(&mut held) {
                 Some(room) => {
@@ -310,9 +330,9 @@ impl OutSlot {
             },
             None => Arc::from(bytes),
         };
-        self.pool.push(shared.clone());
-        if self.pool.len() > POOL_LIMIT {
-            self.pool.swap_remove(0);
+        self.pool.shared.push(shared.clone());
+        if self.pool.shared.len() > POOL_LIMIT {
+            self.pool.shared.swap_remove(0);
         }
         put_shared(cell, ty, space, shared);
         true

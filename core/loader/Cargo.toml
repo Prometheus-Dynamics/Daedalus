@@ -11,10 +11,12 @@ repository.workspace = true
 [dependencies]
 daedalus-abi = { path = "../abi" }
 daedalus-backend = { path = "../backend" }
+daedalus-graph = { path = "../graph" }
 daedalus-integrity = { path = "../integrity" }
 daedalus-made = { path = "../made" }
 daedalus-registry = { path = "../registry" }
 daedalus-types = { path = "../types" }
+daedalus-value = { path = "../value" }
 libloading = { workspace = true }
 
 # The move of bytes from `cpu.host` reads the runner's cells. A build that stands for a plugin
@@ -24,9 +26,8 @@ daedalus-runner = { path = "../runner" }
 
 [dev-dependencies]
 daedalus-abi = { path = "../abi", features = ["count-alloc", "test-run"] }
-daedalus-graph = { path = "../graph" }
-daedalus-value = { path = "../value" }
-daedalus-host = { path = "../host", features = ["std"] }
+# `listen` for the node listing a test reads a plugin built before declarations crossed through.
+daedalus-host = { path = "../host", features = ["std", "listen"] }
 daedalus-planner = { path = "../planner" }
 
 # This crate may use unsafe, so it carries its own lint table.

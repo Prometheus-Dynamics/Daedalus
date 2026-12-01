@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::api::PlanError;
 use crate::assign::error::AssignError;
 use crate::control::ControlError;
+use crate::copy::CopyError;
 use crate::pipeline::SolveError;
 use crate::regions::RegionError;
 use crate::solve::consts::ConstError;
@@ -39,6 +40,10 @@ pub enum Code {
     TypeInvalid,
     TypeMismatch,
     ConstMismatch,
+    /// A constant breaks its port's rule: a limit or odd.
+    ConstRuleBroken,
+    /// A value of a type that refuses a copy would be copied by the plan.
+    CopyRefused,
     ConverterMissing,
     AccessViolation,
     RewriteFailed,
@@ -216,8 +221,12 @@ impl From<&ConstError> for Diagnostic {
             | ConstError::ConfigFieldTwice { node, field: port } => {
                 Diagnostic::error(Code::ConstMismatch, error).at(node, port)
             }
-            ConstError::NoPortOrField { node, name, .. } => {
+            ConstError::NoPortOrField { node, name, .. }
+            | ConstError::PortsOnly { node, name, .. } => {
                 Diagnostic::error(Code::PortMissing, error).at(node, name)
+            }
+            ConstError::RuleBroken { node, port, .. } => {
+                Diagnostic::error(Code::ConstRuleBroken, error).at(node, port)
             }
         }
     }
@@ -311,7 +320,15 @@ impl From<&SolveError> for Diagnostic {
             SolveError::Order(error) => error.into(),
             SolveError::Rates(error) => error.into(),
             SolveError::Control(error) => error.into(),
+            SolveError::Copy(error) => error.as_ref().into(),
         }
+    }
+}
+
+impl From<&CopyError> for Diagnostic {
+    fn from(error: &CopyError) -> Diagnostic {
+        let CopyError::CopyRefused { node, port, .. } = error;
+        Diagnostic::error(Code::CopyRefused, error).at(node, port)
     }
 }
 
@@ -333,6 +350,7 @@ impl From<&StitchError> for Diagnostic {
         let code = match error {
             StitchError::NoTransfer { .. } => Code::NoTransfer,
             StitchError::NoMemory { .. } | StitchError::UnknownSpace { .. } => Code::NoMemory,
+            StitchError::Copy(error) => return error.as_ref().into(),
         };
         Diagnostic::error(code, error)
     }
@@ -369,6 +387,7 @@ impl PlanError {
             PlanError::MadeUnavailable { .. } => {
                 vec![Diagnostic::error(Code::MadeUnavailable, self)]
             }
+            PlanError::Copy(error) => vec![error.as_ref().into()],
             PlanError::Encode(_) => vec![Diagnostic::error(Code::Encode, self)],
             PlanError::Write { .. } => vec![Diagnostic::error(Code::Write, self)],
         }

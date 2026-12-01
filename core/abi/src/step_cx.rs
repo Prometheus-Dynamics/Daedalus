@@ -121,6 +121,10 @@ impl DetailSink {
 
 /// One metric of one node: what its body reported since the plan was loaded. A step is the only
 /// writer of its cells, during its own call, and the host reads them between ticks.
+///
+/// The three figures are `u64`: the sum of the values, how many there were, and the largest. The
+/// sum and the count saturate at `u64::MAX` and never wrap, so at the top they read as the top
+/// and not as a small figure; the maximum is exact.
 #[repr(C)]
 pub struct MetricCell {
     pub(crate) sum: core::cell::UnsafeCell<u64>,
@@ -143,12 +147,14 @@ impl MetricCell {
     }
 
     /// Adds one reported value: to the sum and the count, and to the maximum if it is the largest.
+    /// The sum and the count saturate at `u64::MAX` and never wrap, so a figure that is that
+    /// large reads as the top, not as a small number. The maximum needs no add, so it is exact.
     #[inline]
     pub fn record(&self, value: u64) {
         // SAFETY: only the step these cells belong to calls this, during its own call.
         unsafe {
-            *self.sum.get() = (*self.sum.get()).wrapping_add(value);
-            *self.count.get() += 1;
+            *self.sum.get() = (*self.sum.get()).saturating_add(value);
+            *self.count.get() = (*self.count.get()).saturating_add(1);
             if value > *self.max.get() {
                 *self.max.get() = value;
             }
@@ -216,6 +222,13 @@ pub struct StepCx {
     pub handover_more: *mut crate::BytesC,
     #[cfg(not(daedalus_abi_baseline))]
     pub handover_more_len: usize,
+    /// Room for the foreign handles of outputs (`crate::output_foreign`): output `k` writes
+    /// `foreign_more[k]`. Null, with a length of zero, when the host gives none. A plugin built
+    /// with this field knows foreign cells (`crate::OWNER_FOREIGN`).
+    #[cfg(not(daedalus_abi_baseline))]
+    pub foreign_more: *mut crate::ForeignRoom,
+    #[cfg(not(daedalus_abi_baseline))]
+    pub foreign_more_len: usize,
 }
 
 // SAFETY: `cancel` and `progress` point at `Word`s, which are `Sync`, and are only ever read
@@ -247,6 +260,10 @@ impl StepCx {
             handover_more: core::ptr::null_mut(),
             #[cfg(not(daedalus_abi_baseline))]
             handover_more_len: 0,
+            #[cfg(not(daedalus_abi_baseline))]
+            foreign_more: core::ptr::null_mut(),
+            #[cfg(not(daedalus_abi_baseline))]
+            foreign_more_len: 0,
         }
     }
 
@@ -286,6 +303,42 @@ impl StepCx {
         {
             self.handover_more = core::ptr::null_mut();
             self.handover_more_len = 0;
+        }
+    }
+
+    /// Where output `k` writes a foreign handle: the room the host lent for this call. `None`
+    /// when there is none for output `k`.
+    pub fn foreign_room(&mut self, k: usize) -> Option<&mut crate::ForeignRoom> {
+        #[cfg(not(daedalus_abi_baseline))]
+        if !self.foreign_more.is_null() && k < self.foreign_more_len {
+            // SAFETY: the host gives `foreign_more_len` writable entries for this call, and the
+            // step's context is borrowed for as long as the entry is.
+            return Some(unsafe { &mut *self.foreign_more.add(k) });
+        }
+        let _ = k;
+        None
+    }
+
+    /// Lends `room` for the foreign handles of a step's outputs, for one call, as
+    /// [`StepCx::lend_handover_room`] does for bytes; [`StepCx::end_foreign_room`] ends it.
+    #[inline]
+    pub fn lend_foreign_room(&mut self, room: &mut [crate::ForeignRoom]) {
+        #[cfg(not(daedalus_abi_baseline))]
+        {
+            self.foreign_more = room.as_mut_ptr();
+            self.foreign_more_len = room.len();
+        }
+        #[cfg(daedalus_abi_baseline)]
+        let _ = room;
+    }
+
+    /// Ends the loan [`StepCx::lend_foreign_room`] made.
+    #[inline]
+    pub fn end_foreign_room(&mut self) {
+        #[cfg(not(daedalus_abi_baseline))]
+        {
+            self.foreign_more = core::ptr::null_mut();
+            self.foreign_more_len = 0;
         }
     }
 
@@ -495,5 +548,31 @@ impl StepCx {
 impl Default for StepCx {
     fn default() -> Self {
         StepCx::new()
+    }
+}
+
+#[cfg(test)]
+mod metric_tests {
+    use super::MetricCell;
+
+    /// At the edge the sum and the count stop at `u64::MAX` and never wrap: a value that would
+    /// pass it leaves the sum at the top, and the max still holds the largest value.
+    #[test]
+    fn a_metric_sum_and_count_saturate_at_the_top_and_never_wrap() {
+        let cell = MetricCell::new();
+        cell.record(u64::MAX - 1);
+        cell.record(5);
+        assert_eq!(cell.read(), (u64::MAX, 2, u64::MAX - 1));
+        cell.record(u64::MAX);
+        assert_eq!(cell.read(), (u64::MAX, 3, u64::MAX));
+    }
+
+    #[test]
+    fn a_metric_count_saturates_too() {
+        let mut cell = MetricCell::new();
+        // Set just short of the top: `get_mut` is safe, and takes no reference that is shared.
+        *cell.count.get_mut() = u64::MAX;
+        cell.record(7);
+        assert_eq!(cell.read(), (7, u64::MAX, 7));
     }
 }

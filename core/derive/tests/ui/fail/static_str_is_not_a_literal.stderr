@@ -1,0 +1,11 @@
+error[E0277]: the trait bound `&'static str: FromLiteral` is not satisfied
+ --> tests/ui/fail/static_str_is_not_a_literal.rs:7:14
+  |
+7 |     let _ = <&'static str as FromLiteral>::from_literal(&Literal::Str("a"));
+  |              ^^^^^^^^^^^^ the trait `FromLiteral` is not implemented for `&'static str`
+  |
+help: the trait `FromLiteral` is implemented for `std::string::String`
+ --> $WORKSPACE/core/types/src/literal.rs
+  |
+  | impl FromLiteral for alloc::string::String {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

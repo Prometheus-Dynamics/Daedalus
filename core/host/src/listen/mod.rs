@@ -10,12 +10,14 @@
 
 mod dispatch;
 mod made;
+mod nodes;
 #[cfg(feature = "planner")]
 mod planning;
 mod probe;
 mod runs;
 mod session;
 mod stdio;
+mod take_out;
 mod tcp;
 #[cfg(unix)]
 mod unix;
@@ -23,7 +25,7 @@ mod values;
 mod watch;
 
 use std::boxed::Box;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::net::SocketAddr;
 #[cfg(unix)]
@@ -48,11 +50,13 @@ use daedalus_wire::Schema;
 #[cfg(feature = "planner")]
 use daedalus_wire::service::PlanSummary;
 use daedalus_wire::service::{
-    Capabilities, EndReason, ErrorCode, OpKind, PluginInfo, RunId, ServiceError, ServiceHello,
-    TraceRing,
+    Capabilities, EndReason, ErrorCode, OpKind, PluginInfo, PluginOut, RunId, ServiceError,
+    ServiceHello, TraceRing,
 };
 
+pub use nodes::NODE_PAGE_BYTES;
 pub use probe::SocketAllocations;
+pub use runs::{OVERHEAD_WINDOW_CAP, TELEMETRY_BYTES};
 pub use session::{Channel, FIRST_PACKET_BYTES, KEPT_PACKET_BYTES, SPARE_PACKETS};
 pub use tcp::TcpAcceptor;
 #[cfg(unix)]
@@ -139,6 +143,27 @@ pub trait PluginLoader: Send {
         let _ = backend;
         None
     }
+
+    /// The backends the plugin `name` brought, or `None` when the loader holds no plugin of that
+    /// name. The host refuses a take-out while a run uses one of them. None by default.
+    fn plugin_backends(&self, name: &str) -> Option<Vec<String>> {
+        let _ = name;
+        None
+    }
+
+    /// Takes the plugin `name` out: its nodes leave `registry`, its backends leave `backends`, and
+    /// the loader lets go of it, then reads whether its library closed. The host has checked that
+    /// no run uses it, and holds nothing else of it. `None` when the loader holds no plugin of that
+    /// name, which is every name by default.
+    fn take_out(
+        &mut self,
+        name: &str,
+        registry: &mut Registry,
+        backends: &mut Vec<Arc<dyn Backend>>,
+    ) -> Option<PluginOut> {
+        let _ = (name, registry, backends);
+        None
+    }
 }
 
 /// Waits until `acceptor` has a connection waiting (true) or `stop` is signalled (false).
@@ -176,13 +201,39 @@ pub(crate) struct Engine {
     pub(crate) backends: Vec<Arc<dyn Backend>>,
     pub(crate) plugins: Option<Box<dyn PluginLoader>>,
     pub(crate) loaded: Vec<String>,
+    /// The plugins taken out and not loaded again since, so a second take-out says so.
+    pub(crate) taken_out: BTreeSet<String>,
     /// Made plans, by session and then by name. A name is a graph or a plan, never both.
     pub(crate) plans: BTreeMap<String, BTreeMap<String, Arc<MadePlan>>>,
     /// Stored graphs, by session and then by name.
     #[cfg(feature = "planner")]
     pub(crate) graphs: BTreeMap<String, BTreeMap<String, GraphBody>>,
     #[cfg(feature = "planner")]
-    pub(crate) cache: PlanCache<PlanSummary>,
+    pub(crate) cache: PlanCache<CachedPlan>,
+}
+
+/// A plan the cache keeps: its summary, and the backends it was made with, so a plugin taken out
+/// takes the plans made with its backends out with it.
+#[cfg(feature = "planner")]
+pub(crate) struct CachedPlan {
+    pub(crate) summary: PlanSummary,
+    pub(crate) backends: Vec<String>,
+}
+
+/// Whether an op needs a plugin loader: a host without one doesn't offer it, and refuses it with
+/// the same words. Loading a plugin and taking one out need the same thing.
+pub(crate) fn plugin_op(op: OpKind) -> bool {
+    matches!(op, OpKind::LoadPlugin | OpKind::TakeOutPlugin)
+}
+
+/// The host's plugin loader, for the ops that need one: [`plugin_op`]. A host without one
+/// refuses each of them here, in the same words.
+pub(crate) fn loader(
+    plugins: &mut Option<Box<dyn PluginLoader>>,
+) -> Result<&mut Box<dyn PluginLoader>, ServiceError> {
+    plugins
+        .as_mut()
+        .ok_or_else(|| ServiceError::new(ErrorCode::Unsupported, "this host loads no plugins"))
 }
 
 /// Whether a host answers an op that needs the planner. One built without it doesn't offer them.
@@ -210,6 +261,10 @@ pub struct ServiceHost {
     serves_plugins: bool,
     started: Instant,
     pub(crate) probe: probe::SocketProbe,
+    /// Most bytes a page of `inspect nodes` takes as a packet.
+    pub(crate) node_page_bytes: usize,
+    /// Most bytes a telemetry answer takes as a packet, before the client's own cap.
+    pub(crate) telemetry_bytes: usize,
 }
 
 /// Collects what a host is made of.
@@ -219,6 +274,8 @@ pub struct ServiceHostBuilder {
     plugins: Option<Box<dyn PluginLoader>>,
     codecs: WireCodecs,
     options: ListenOptions,
+    node_page_bytes: usize,
+    telemetry_bytes: usize,
 }
 
 impl ServiceHostBuilder {
@@ -245,6 +302,22 @@ impl ServiceHostBuilder {
         self
     }
 
+    /// Bounds a page of `inspect nodes` to `bytes` as a packet, in place of [`NODE_PAGE_BYTES`].
+    /// A page is also kept under the packet cap of the client that asks. A test pages a few
+    /// nodes with a small bound.
+    pub fn node_page_bytes(mut self, bytes: usize) -> ServiceHostBuilder {
+        self.node_page_bytes = bytes;
+        self
+    }
+
+    /// Bounds a telemetry answer to `bytes` as a packet, in place of [`TELEMETRY_BYTES`]. The
+    /// metric rows fill up to it, and the rest are counted in `metrics_omitted`. A test fills a
+    /// few rows with a small bound.
+    pub fn telemetry_bytes(mut self, bytes: usize) -> ServiceHostBuilder {
+        self.telemetry_bytes = bytes;
+        self
+    }
+
     pub fn build(self) -> Arc<ServiceHost> {
         Arc::new(ServiceHost {
             serves_plugins: self.plugins.is_some(),
@@ -253,6 +326,7 @@ impl ServiceHostBuilder {
                 backends: self.backends,
                 plugins: self.plugins,
                 loaded: Vec::new(),
+                taken_out: BTreeSet::new(),
                 plans: BTreeMap::new(),
                 #[cfg(feature = "planner")]
                 graphs: BTreeMap::new(),
@@ -271,6 +345,8 @@ impl ServiceHostBuilder {
             codecs: self.codecs,
             started: Instant::now(),
             probe: probe::SocketProbe::new(),
+            node_page_bytes: self.node_page_bytes,
+            telemetry_bytes: self.telemetry_bytes,
         })
     }
 }
@@ -339,6 +415,8 @@ impl ServiceHost {
             plugins: None,
             codecs: WireCodecs::scalars(),
             options: ListenOptions::default(),
+            node_page_bytes: NODE_PAGE_BYTES,
+            telemetry_bytes: TELEMETRY_BYTES,
         }
     }
 
@@ -364,7 +442,7 @@ impl ServiceHost {
     pub fn hello(&self) -> ServiceHello {
         let ops = OpKind::ALL
             .into_iter()
-            .filter(|op| self.serves_plugins || *op != OpKind::LoadPlugin)
+            .filter(|op| self.serves_plugins || !plugin_op(*op))
             .filter(|op| planner_op(*op))
             .collect();
         ServiceHello::server(Capabilities {

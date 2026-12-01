@@ -272,18 +272,17 @@ impl LoadedHost {
     ///
     /// A const no step takes a later value for is refused by name
     /// ([`PatchError::NotRead`]): `#[node]` bodies on the CPU backend take one for every const
-    /// input and for `config`, which is one const and is patched whole. Anything the planner
+    /// input and for `config`, which is one const and is patched whole, and so do they in a
+    /// plugin (`daedalus_cpu_plugin`). A plugin built before constants could be patched across
+    /// is refused by its name ([`PatchError::Refused`]). Anything the planner
     /// used the const for was settled when the graph was planned, so a change that would move
     /// the plan (a type, an edge, a choice made from the value) takes a replan.
     ///
-    /// Decoding keeps memory for the life of the process when the value has text, lists,
-    /// structs or enum names in it: numbers and bools keep nothing; a text keeps its bytes, a
-    /// list 32 bytes an element, a struct 48 bytes a field and its field names, an enum its
-    /// name. A struct of 8 numeric fields given as an input constant keeps about 500 bytes for
-    /// each patch that changes it. A config's own fields are not kept, only what a field's
-    /// value holds, so a config of numbers keeps nothing. `daedalus_cpu::literal_bytes_kept` is
-    /// the running count. A value that changes often belongs on a host input, which keeps
-    /// nothing.
+    /// Decoding keeps nothing. Text, bytes and names are borrowed from the value, and a list or
+    /// a struct's slices live in an arena that is freed when the decode returns, so a decoded
+    /// config or constant owns its own values and a patch leaves no memory behind.
+    /// `daedalus_cpu::literal_bytes_kept` always reads 0. A value that changes often belongs on
+    /// a host input, which keeps nothing either.
     pub fn patch_const(
         &mut self,
         node: &str,

@@ -105,7 +105,39 @@ impl Decl {
         self
     }
 
-    pub fn defaulted(mut self, name: &str, ty: TypeRef, value: Literal) -> Decl {
+    /// An input whose port declares `rule`.
+    pub fn ruled(mut self, name: &str, ty: TypeRef, rule: daedalus_registry::PortRule) -> Decl {
+        self.inputs.push(PortDecl {
+            rule,
+            ..PortDecl::new(leak_str(name), ty)
+        });
+        self
+    }
+
+    /// A config named `name` whose fields are each a name, a type and a rule.
+    pub fn config_ruled(
+        mut self,
+        name: &str,
+        ty: TypeRef,
+        fields: &[(&str, TypeRef, daedalus_registry::PortRule)],
+    ) -> Decl {
+        let fields: Vec<PortDecl> = fields
+            .iter()
+            .map(|(field, ty, rule)| PortDecl {
+                rule: *rule,
+                ..PortDecl::new(leak_str(*field), ty.clone())
+            })
+            .collect();
+        self.config.push(ConfigDecl {
+            name: leak_str(name),
+            ty,
+            fields: leak(fields),
+            self_check: daedalus_registry::self_check::nothing,
+        });
+        self
+    }
+
+    pub fn defaulted(mut self, name: &str, ty: TypeRef, value: Literal<'static>) -> Decl {
         self.inputs.push(PortDecl {
             default: Some(value),
             ..PortDecl::new(leak_str(name), ty)
@@ -304,6 +336,7 @@ fn blob(region: &Region<'_>) -> Compiled {
             absorbed: Vec::new(),
             may_pend: false,
             decodes: Vec::new(),
+            ..Default::default()
         }],
     }
 }

@@ -16,14 +16,16 @@ use daedalus_graph::{
     EdgeDoc, EdgePolicyDoc, GraphBody, GraphDoc, NodeDoc, NodeKindDoc, PortRefDoc,
 };
 use daedalus_host::listen::{ListenOptions, PluginLoader, ServiceHost};
-use daedalus_registry::{OwnedBody, OwnedDecl, OwnedPort, Registry, TypeRef};
+use daedalus_registry::{
+    MetricUnit, OwnedBody, OwnedDecl, OwnedMetric, OwnedPort, Registry, TypeRef,
+};
 use daedalus_runner::{
     INLINE_BYTES, put_inline, put_shared, put_typed, read_inline, skip_cancelled, take_typed,
     write_inline,
 };
 use daedalus_types::{Scalar, SpaceIndex, TypeIndex, TypeKey};
 use daedalus_wire::service::{
-    ClientMsg, Op, PluginInfo, Request, ServerMsg, ServiceHello, TypedValue,
+    ClientMsg, Op, PluginInfo, PluginOut, Request, ServerMsg, ServiceHello, TypedValue,
 };
 use daedalus_wire::{DEFAULT_CAP, Schema, WireType, WireValue, read_packet, write_packet};
 use std::net::{SocketAddr, TcpStream};
@@ -44,6 +46,9 @@ enum Kind {
     Echo,
     /// Hands a typed `String` or `Vec<u8>` on, the way a node written as a Rust function does.
     Typed,
+    /// Doubles its input, and reports it on its two metrics: `seen` counts it and `span` takes it
+    /// ten times over, the way a body reports its own work.
+    Metered,
 }
 
 struct Body {
@@ -75,6 +80,15 @@ impl OwnedStep for Body {
         };
         match self.kind {
             Kind::Double => {
+                let Some(cell) = slots.cell(1) else {
+                    return StepEnd::Fault;
+                };
+                write_inline(&(input * 2), &mut self.out, cell);
+                StepEnd::Done
+            }
+            Kind::Metered => {
+                cx.metric(0u16, u64::from(input));
+                cx.metric(1u16, u64::from(input) * 10);
                 let Some(cell) = slots.cell(1) else {
                     return StepEnd::Fault;
                 };
@@ -189,8 +203,9 @@ impl Backend for TestBackend {
             .find(|body| body.node == *node)
             .map_or("", |body| body.id);
         let kind = match id {
-            "t.double" | "t.blob" | "t.probe" => Kind::Double,
+            "t.double" | "t.blob" | "t.probe" | "p.double" => Kind::Double,
             "t.boom" => Kind::Boom,
+            "t.metered" => Kind::Metered,
             id if id.starts_with("t.echo.") => Kind::Echo,
             id if id.starts_with("t.typed.") => Kind::Typed,
             _ => Kind::Wait,
@@ -202,6 +217,7 @@ impl Backend for TestBackend {
             absorbed: Vec::new(),
             may_pend: false,
             decodes: Vec::new(),
+            ..Default::default()
         };
         let probe = id == "t.probe";
         if probe {
@@ -244,6 +260,7 @@ pub fn registry() -> Registry {
         ("t.boom".to_string(), Box::new(u32_ty)),
         ("t.wait".to_string(), Box::new(u32_ty)),
         ("t.probe".to_string(), Box::new(u32_ty)),
+        ("t.metered".to_string(), Box::new(u32_ty)),
         ("t.blob".to_string(), Box::new(blob)),
         (
             "t.typed.string".to_string(),
@@ -261,28 +278,30 @@ pub fn registry() -> Registry {
         });
     for (id, ty) in nodes.into_iter().chain(echoes) {
         let id = id.as_str();
-        registry
-            .register_owned(OwnedDecl {
-                id: id.to_string(),
-                source: "listen test".to_string(),
-                inputs: vec![OwnedPort {
-                    name: "in".to_string(),
-                    ty: ty(),
-                    optional: false,
-                }],
-                outputs: vec![OwnedPort {
-                    name: "out".to_string(),
-                    ty: ty(),
-                    optional: false,
-                }],
-                body: OwnedBody {
-                    backend: "t".to_string(),
-                    text: id.to_string(),
-                    code: None,
+        let mut decl = OwnedDecl::new(
+            id.to_string(),
+            "listen test",
+            vec![OwnedPort::new("in", ty())],
+            vec![OwnedPort::new("out", ty())],
+            OwnedBody {
+                backend: "t".to_string(),
+                text: id.to_string(),
+                code: None,
+            },
+        );
+        if id == "t.metered" {
+            decl.metrics = vec![
+                OwnedMetric {
+                    name: "seen".to_string(),
+                    unit: MetricUnit::Count,
                 },
-                conversion: None,
-            })
-            .unwrap();
+                OwnedMetric {
+                    name: "span".to_string(),
+                    unit: MetricUnit::Ns,
+                },
+            ];
+        }
+        registry.register_owned(decl).unwrap();
     }
     registry
 }
@@ -394,4 +413,110 @@ pub fn until(what: &str, mut done: impl FnMut() -> bool) {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
         std::thread::sleep(Duration::from_millis(2));
     }
+}
+
+/// The backend [`OutLoader`]'s plugin `p` brings: [`TestBackend`] under the id `p`, holding
+/// the plugin's token as a loaded plugin's backend holds its library.
+struct PluginLike {
+    _token: Arc<()>,
+}
+
+impl Backend for PluginLike {
+    fn id(&self) -> &str {
+        "p"
+    }
+
+    fn memory(&self) -> Vec<MemorySpace> {
+        TestBackend.memory()
+    }
+
+    fn transfers(&self) -> Vec<Transfer> {
+        Vec::new()
+    }
+
+    fn can_take(&self, offer: &Offer<'_>) -> Vec<NodeRef> {
+        TestBackend.can_take(offer)
+    }
+
+    fn compile(&self, region: &Region<'_>, cx: &CompileCx<'_>) -> Result<Compiled, Refusal> {
+        TestBackend.compile(region, cx)
+    }
+}
+
+/// A loader with one plugin, `p`, loaded from the path `p`: its node `p.double` doubles on its
+/// backend `p`. Its library is a token: open while anything holds it.
+#[derive(Default)]
+pub struct OutLoader {
+    loaded: Option<(u32, std::sync::Weak<()>)>,
+    generation: u32,
+}
+
+impl PluginLoader for OutLoader {
+    fn load(
+        &mut self,
+        path: &str,
+        registry: &mut Registry,
+        backends: &mut Vec<Arc<dyn Backend>>,
+    ) -> Result<PluginInfo, String> {
+        if path != "p" {
+            return Err(format!("{path}: no such plugin"));
+        }
+        let u32_ty = || TypeRef::Key(Scalar::U32.key());
+        match registry.register_owned(OwnedDecl::new(
+            "p.double",
+            "plugin p",
+            vec![OwnedPort::new("in", u32_ty())],
+            vec![OwnedPort::new("out", u32_ty())],
+            OwnedBody::text("p", "p.double"),
+        )) {
+            Ok(()) | Err(daedalus_registry::RegError::DuplicateBody { .. }) => {}
+            Err(error) => return Err(error.to_string()),
+        }
+        let token = Arc::new(());
+        self.generation += 1;
+        self.loaded = Some((self.generation, Arc::downgrade(&token)));
+        backends.retain(|known| known.id() != "p");
+        backends.push(Arc::new(PluginLike { _token: token }));
+        Ok(PluginInfo {
+            name: "p".to_string(),
+            generation: self.generation,
+            nodes: vec!["p.double".to_string()],
+            backends: vec!["p".to_string()],
+        })
+    }
+
+    fn plugin_backends(&self, name: &str) -> Option<Vec<String>> {
+        (name == "p" && self.loaded.is_some()).then(|| vec!["p".to_string()])
+    }
+
+    fn take_out(
+        &mut self,
+        name: &str,
+        registry: &mut Registry,
+        backends: &mut Vec<Arc<dyn Backend>>,
+    ) -> Option<PluginOut> {
+        if name != "p" {
+            return None;
+        }
+        let (generation, probe) = self.loaded.take()?;
+        let taken = registry.take_out(&["p"]);
+        backends.retain(|known| known.id() != "p");
+        let mut out = PluginOut::new(name, generation);
+        out.nodes = taken.nodes.iter().map(|id| id.to_string()).collect();
+        out.backends = vec!["p".to_string()];
+        out.library_closed = probe.strong_count() == 0;
+        Some(out)
+    }
+}
+
+/// A host with [`OutLoader`], listening on a loopback port.
+pub fn serving_plugins() -> (Arc<ServiceHost>, SocketAddr) {
+    let host = ServiceHost::builder(registry())
+        .backend(Arc::new(TestBackend))
+        .plugins(Box::new(OutLoader::default()))
+        .build();
+    let (_listener, addr) = host
+        .listen_tcp("127.0.0.1:0".parse().unwrap())
+        .expect("listen");
+    (host, addr)
 }

@@ -185,6 +185,7 @@ pub(crate) fn derive(input: DeriveInput) -> Result<TokenStream> {
                 advanced: #advanced,
                 description: #description,
                 source: #source,
+                copy: #r::__private::CopyRule::Allowed,
                 rule: #r::PortRule {
                     min: #min,
                     max: #max,
@@ -235,6 +236,30 @@ pub(crate) fn derive(input: DeriveInput) -> Result<TokenStream> {
             }
         });
     }
+    let rule_checks: Vec<TokenStream> = fields
+        .named
+        .iter()
+        .enumerate()
+        .map(|(at, field)| {
+            let ident = field.ident.as_ref().expect("a named field");
+            quote! {
+                {
+                    let field = &Self::FIELDS[#at];
+                    if let ::core::option::Option::Some(number) =
+                        (&#r::self_check::Probe(&self.#ident)).number()
+                    {
+                        if let ::core::option::Option::Some(breach) =
+                            #r::self_check::breach(&field.rule, number)
+                        {
+                            return ::core::result::Result::Err(
+                                #r::self_check::ConfigFault::Field { field: field.name, breach },
+                            );
+                        }
+                    }
+                }
+            }
+        })
+        .collect();
     let mut checkers = Vec::new();
     for attr in &input.attrs {
         if attr.path().is_ident("validate") {
@@ -285,9 +310,26 @@ pub(crate) fn derive(input: DeriveInput) -> Result<TokenStream> {
                 }
             }
 
+            /// Checks a value against each field's limits, then against the config's own checks,
+            /// and returns the first fault. A config read from a plan or a patch is checked with it,
+            /// so a value a rule refuses is refused whichever way it arrives.
+            pub fn check_config(&self) -> ::core::result::Result<(), #r::self_check::ConfigFault> {
+                #[allow(unused_imports)]
+                use #r::self_check::{NotANumber as _, Number as _};
+                #(#rule_checks)*
+                for check in Self::CHECKERS {
+                    if let ::core::result::Result::Err(why) = check(self) {
+                        return ::core::result::Result::Err(
+                            #r::self_check::ConfigFault::Check(why),
+                        );
+                    }
+                }
+                ::core::result::Result::Ok(())
+            }
+
             /// Builds the value. A field `lookup` doesn't find takes its default.
             pub fn from_literals<'a>(
-                lookup: impl ::core::ops::Fn(&str) -> ::core::option::Option<&'a #p::Literal>,
+                lookup: impl ::core::ops::Fn(&str) -> ::core::option::Option<&'a #p::Literal<'a>>,
             ) -> ::core::result::Result<Self, #p::Error> {
                 ::core::result::Result::Ok(Self { #(#reads),* })
             }

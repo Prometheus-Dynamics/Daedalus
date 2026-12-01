@@ -140,7 +140,9 @@ fn wire_reads(
                     "decoded from its wire form in cpu.wire, where a worker reads or wrote it",
                 ),
             }),
-            WireRead::Viewed => {}
+            // A foreign handle crosses as it is: from a plugin, or into one. A worker has none to
+            // give, since a handle doesn't leave its process.
+            WireRead::Viewed | WireRead::Held => {}
         }
     }
     let fan_ports = usize::from(body.inputs).saturating_sub(shape.map_or(0, |shape| {
@@ -204,7 +206,10 @@ pub(crate) fn step_of(
                 port: PortIndex(port),
             };
             if wiring.outputs.contains(&port) {
-                Keep::Wire
+                match wiring.plugin {
+                    true => Keep::Crossing,
+                    false => Keep::Wire,
+                }
             } else if wiring.carried.contains(&port) {
                 Keep::Carried
             } else {
@@ -232,7 +237,7 @@ pub(crate) fn step_of(
     let step = match make {
         Make::Function(cpu) => (cpu.make)(&setup),
         // A body made at run time writes no wire form, so it can't feed a worker.
-        Make::Closure(_) if keep.contains(&Keep::Wire) => Err(format!(
+        Make::Closure(_) if keep.iter().any(|keep| keep.wire()) => Err(format!(
             "{} is made at run time and writes no wire form, so its outputs can't go to a worker",
             body.id
         )),
@@ -282,6 +287,7 @@ pub(crate) fn unit(
             absorbed: Vec::new(),
             may_pend: false,
             decodes,
+            ..Default::default()
         },
     })
 }

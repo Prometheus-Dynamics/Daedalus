@@ -299,12 +299,12 @@ fn a_rust_value_with_no_crossing_form_is_refused_by_name() {
         groups: Vec::new(),
     };
     let refused = plan_with(&npu, &registry, &graph).expect_err("a Rust value can't cross");
-    // The node, the output and the type are named, with what to do about it.
+    // The node, the output, the type and its reader are named, with what to do about it.
     assert_eq!(
         refused.to_string(),
         "no backend can run node `t.seal` (cpu: refused (output `y` of t.seal is read outside \
          this program (by a worker or a plugin), but mixed::Kept has no crossing form: add \
-         #[derive(WireForm)] to mixed::Kept))"
+         #[derive(WireForm)] to mixed::Kept; read by npu.keep.x))"
     );
 }
 

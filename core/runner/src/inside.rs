@@ -236,3 +236,44 @@ pub fn inside_take<T: 'static>(slot: &mut Slot, clone: Option<fn(&T) -> T>) -> O
     drop(crate::take_handed(slot));
     value
 }
+
+/// Hands `bytes` over in `slot`, output `at` of the step, for a reader past this plugin's
+/// boundary. The host holds them by a record of its own, which keeps the library loaded, and
+/// its last release lets go of them through `release_bytes`, this build's own code: no build
+/// frees memory another made. The bytes go back to a pool of this build's once no one reads
+/// them. Gives the bytes back when the host gave no room to hand output `at` over.
+pub fn hand_bytes(
+    bytes: Arc<alloc::vec::Vec<u8>>,
+    cx: &mut StepCx,
+    at: usize,
+    slot: &mut Slot,
+) -> Result<(), Arc<alloc::vec::Vec<u8>>> {
+    let Some(room) = cx.handover_slot(at) else {
+        return Err(bytes);
+    };
+    *room = BytesC {
+        ptr: bytes.as_ptr(),
+        len: bytes.len(),
+        data: Arc::into_raw(bytes).cast_mut().cast(),
+        release: Some(release_bytes),
+    };
+    crate::put(
+        slot,
+        Slot {
+            state: SlotState::Full as u32,
+            owner: OWNER_HANDED,
+            reserved: HANDOVER_PENDING,
+            ..Slot::EMPTY
+        },
+    );
+    Ok(())
+}
+
+/// Lets go of the count [`hand_bytes`] handed over.
+///
+/// # Safety
+/// `data` must be an `Arc<Vec<u8>>` from `Arc::into_raw` in [`hand_bytes`], released once.
+unsafe extern "C" fn release_bytes(data: *mut ()) {
+    // SAFETY: as the caller promises.
+    drop(unsafe { Arc::from_raw(data.cast::<alloc::vec::Vec<u8>>().cast_const()) });
+}

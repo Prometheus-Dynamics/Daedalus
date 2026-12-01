@@ -57,11 +57,7 @@ impl OwnedStep for Keeps {
 }
 
 fn text_port(name: &str) -> OwnedPort {
-    OwnedPort {
-        name: name.to_string(),
-        ty: TypeRef::Expr(<String as Typed>::EXPR),
-        optional: false,
-    }
+    OwnedPort::new(name, TypeRef::Expr(<String as Typed>::EXPR))
 }
 
 /// A declaration made here and now, whose body is `make`.
@@ -71,14 +67,13 @@ fn declare(
     outputs: &[&str],
     make: impl Fn() -> Step + Send + Sync + 'static,
 ) -> OwnedDecl {
-    OwnedDecl {
-        id: id.to_string(),
-        source: "made at run time".to_string(),
-        inputs: inputs.iter().map(|name| text_port(name)).collect(),
-        outputs: outputs.iter().map(|name| text_port(name)).collect(),
-        body: OwnedBody::code("cpu", id, Arc::new(CpuStepBody::new(move |_| Ok(make())))),
-        conversion: None,
-    }
+    OwnedDecl::new(
+        id,
+        "made at run time",
+        inputs.iter().map(|name| text_port(name)).collect(),
+        outputs.iter().map(|name| text_port(name)).collect(),
+        OwnedBody::code("cpu", id, Arc::new(CpuStepBody::new(move |_| Ok(make())))),
+    )
 }
 
 fn wire(from: u32, from_port: &str, to: u32, to_port: &str) -> EdgeDoc {
@@ -173,14 +168,13 @@ fn nodes_declared_at_run_time_with_closures_plan_and_run() {
 fn a_body_with_no_code_is_still_refused_by_the_cpu_backend() {
     let mut registry = Registry::new();
     registry
-        .register_owned(OwnedDecl {
-            id: "rt.text_only".to_string(),
-            source: "made at run time".to_string(),
-            inputs: Vec::new(),
-            outputs: vec![text_port("text")],
-            body: OwnedBody::text("cpu", "rt.text_only"),
-            conversion: None,
-        })
+        .register_owned(OwnedDecl::new(
+            "rt.text_only",
+            "made at run time",
+            Vec::new(),
+            vec![text_port("text")],
+            OwnedBody::text("cpu", "rt.text_only"),
+        ))
         .expect("registers");
     let graph = GraphBody {
         nodes: vec![NodeDoc::new("rt.text_only")],

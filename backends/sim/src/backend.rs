@@ -99,6 +99,7 @@ impl SimBackend {
             absorbed,
             may_pend: self.config.pending,
             decodes: Vec::new(),
+            ..Default::default()
         }
     }
 

@@ -89,6 +89,12 @@ pub fn read<'a, T: 'static, C: ConstTable>(
     } else {
         consts.slot(at)?
     };
+    // A value held by a foreign handle is read as another count on it, kept for the call, wherever
+    // it came from: it has no wire form, and crosses a plugin's boundary as it is.
+    if let Some(foreign) = kind.foreign {
+        *hold = daedalus_runner::share_foreign(slot).map(foreign.from_shared);
+        return hold.as_ref();
+    }
     // A constant is never a wire form.
     if wired(wire, at) && is_full(cell) {
         *hold = read_wire(slot, kind);
@@ -203,6 +209,14 @@ pub fn take<T: 'static, C: ConstTable>(
     kind: Kind<T>,
     wire: u32,
 ) -> Option<T> {
+    // A foreign handle's count is taken as it is, or shared from a cell that keeps it.
+    if let Some(foreign) = kind.foreign {
+        let shared = match is_full(cell) {
+            true => daedalus_runner::take_foreign(cell),
+            false => daedalus_runner::share_foreign(consts.slot(at)?),
+        };
+        return shared.map(foreign.from_shared);
+    }
     if is_full(cell) && wired(wire, at) {
         return read_wire(cell, kind);
     }
@@ -274,11 +288,16 @@ pub fn encode<T: Send + Sync + 'static, S: Keeper<T>>(
     cx: &mut daedalus_abi::StepCx,
     at: usize,
 ) {
+    // A value held by a foreign handle goes out as the handle, whoever reads it.
+    if let Some(foreign) = kind.foreign {
+        return put_foreign((foreign.into_shared)(value), slot, cx, at);
+    }
     #[cfg(feature = "alloc")]
-    if keep == Keep::Wire
+    if keep.wire()
         && let Some(wire) = kind.wire
     {
-        return write_wire(&value, wire, held.wire_buffers(), buf, slot);
+        let crossing = (keep == Keep::Crossing).then_some((cx, at));
+        return write_wire(&value, wire, held.wire_buffers(), buf, slot, crossing);
     }
     // A value written in its cell is the same in any build. Anything else a node of this plugin
     // reads goes in a box of this build's, a handle too: the host releases the box through the
@@ -290,7 +309,7 @@ pub fn encode<T: Send + Sync + 'static, S: Keeper<T>>(
         if let Some(wire) = kind.wire
             && (wire.len)(&value) <= buf.len()
         {
-            return write_wire(&value, wire, None, buf, slot);
+            return write_wire(&value, wire, None, buf, slot, None);
         }
         match daedalus_runner::hand_inside(value, held.inside_shelf(), cx, at, slot) {
             Ok(()) => return,
@@ -310,10 +329,39 @@ pub fn encode<T: Send + Sync + 'static, S: Keeper<T>>(
     }
 }
 
+/// Writes a foreign value as output `at`. One whose record this build made goes through the room
+/// its host lent, when there is one: so a plugin's value reaches its host as a handle, and the host
+/// keeps the plugin loaded while it holds it. Any other moves its count into the cell: in a host,
+/// or in a plugin handing on a value its host gave it.
+fn put_foreign(
+    shared: daedalus_abi::SharedForeign,
+    slot: &mut Slot,
+    cx: &mut daedalus_abi::StepCx,
+    at: usize,
+) {
+    if daedalus_abi::foreign_made_here(&shared) && cx.foreign_room(at).is_some() {
+        let handle = shared.handle().clone();
+        drop(shared);
+        daedalus_runner::put(slot, Slot::EMPTY);
+        // The room was there a moment ago, and nothing took it.
+        let _ = daedalus_abi::output_foreign(cx, slot, at, handle);
+        return;
+    }
+    // The unstamped indexes, as for handed bytes: the value keeps the type and space its producer
+    // gave it.
+    daedalus_runner::put_foreign(
+        slot,
+        daedalus_types::TypeIndex(0),
+        daedalus_types::SpaceIndex(0),
+        shared,
+    );
+}
+
 /// Writes `value`'s wire form, for an output placed in `cpu.wire`: in the cell's own bytes when it
-/// fits, and in shared bytes otherwise. Shared bytes come from `buffers` when one of the same
-/// length is no longer read by anyone, so a stream of values of one size allocates nothing once
-/// warm. Otherwise they are allocated once, and kept.
+/// fits, and otherwise in bytes kept in `buffers`, reused once no one reads them, so a stream of
+/// values of one size allocates nothing once warm. Bytes read in this build go in the cell as
+/// shared bytes. Bytes read past this plugin's boundary, output `at` of the step `crossing` names,
+/// are handed over, so the host lets go of them through this build's code.
 #[cfg(feature = "alloc")]
 fn write_wire<T>(
     value: &T,
@@ -321,6 +369,7 @@ fn write_wire<T>(
     mut buffers: Option<&mut super::keep::WireBuffers>,
     buf: &mut InlineCell,
     slot: &mut Slot,
+    crossing: Option<(&mut daedalus_abi::StepCx, usize)>,
 ) {
     let len = (wire.len)(value);
     if let Some(room) = buf.get_mut(..len) {
@@ -328,11 +377,16 @@ fn write_wire<T>(
         let _ = daedalus_runner::put_inline(slot, UNSTAMPED.0, UNSTAMPED.1, &buf[..written]);
         return;
     }
+    if let Some((cx, at)) = crossing {
+        let pool = buffers.map(|buffers| &mut buffers.handed);
+        return hand_wire(pool, len, |room| (wire.write)(value, room), cx, at, slot);
+    }
     let free = buffers.as_deref_mut().and_then(|buffers| {
         let at = buffers
+            .shared
             .iter()
             .position(|held| held.len() == len && Arc::strong_count(held) == 1)?;
-        Some(buffers.swap_remove(at))
+        Some(buffers.shared.swap_remove(at))
     });
     let mut bytes: Arc<[u8]> = free.unwrap_or_else(|| core::iter::repeat_n(0, len).collect());
     let Some(room) = Arc::get_mut(&mut bytes) else {
@@ -344,12 +398,48 @@ fn write_wire<T>(
         bytes = Arc::from(&room[..written]);
     }
     if let Some(buffers) = buffers {
-        buffers.push(bytes.clone());
-        if buffers.len() > super::keep::POOL_LIMIT {
-            buffers.swap_remove(0);
+        buffers.shared.push(bytes.clone());
+        if buffers.shared.len() > super::keep::POOL_LIMIT {
+            buffers.shared.swap_remove(0);
         }
     }
     daedalus_runner::put_shared(slot, UNSTAMPED.0, UNSTAMPED.1, bytes);
+}
+
+/// Hands `len` bytes `write` fills over as output `at`, for a reader past this plugin's boundary,
+/// in a buffer from `pool` no one reads any more, or one made now and kept there. A host that lent
+/// no room for output `at`, one built before the room, is given them as shared bytes.
+#[cfg(feature = "alloc")]
+pub(crate) fn hand_wire(
+    mut pool: Option<&mut alloc::vec::Vec<Arc<alloc::vec::Vec<u8>>>>,
+    len: usize,
+    write: impl FnOnce(&mut [u8]) -> usize,
+    cx: &mut daedalus_abi::StepCx,
+    at: usize,
+    slot: &mut Slot,
+) {
+    let free = pool.as_deref_mut().and_then(|pool| {
+        let at = pool
+            .iter()
+            .position(|held| held.len() == len && Arc::strong_count(held) == 1)?;
+        Some(pool.swap_remove(at))
+    });
+    let mut bytes = free.unwrap_or_else(|| Arc::new(alloc::vec![0; len]));
+    let Some(room) = Arc::get_mut(&mut bytes) else {
+        return;
+    };
+    room.resize(len, 0);
+    let written = write(room);
+    room.truncate(written);
+    if let Some(pool) = pool {
+        pool.push(bytes.clone());
+        if pool.len() > super::keep::POOL_LIMIT {
+            pool.swap_remove(0);
+        }
+    }
+    if let Err(bytes) = daedalus_runner::hand_bytes(bytes, cx, at, slot) {
+        daedalus_runner::put_shared(slot, UNSTAMPED.0, UNSTAMPED.1, Arc::from(bytes.as_slice()));
+    }
 }
 
 /// Takes the handle a cell holds. A value kept in a carrier is moved into a new handle.
@@ -475,19 +565,29 @@ mod tests {
     fn a_wire_buffer_is_written_over_once_nobody_reads_it() {
         let wire = WireOf::<Vec<f32>>::WIRE.expect("a list has a wire form");
         let value = alloc::vec![1.5f32; 64];
-        let (mut buffers, mut buf) = (Vec::new(), [0u8; daedalus_runner::INLINE_BYTES]);
+        let (mut buffers, mut buf) = (
+            super::super::keep::WireBuffers::default(),
+            [0u8; daedalus_runner::INLINE_BYTES],
+        );
         let mut first = Slot::EMPTY;
-        write_wire(&value, wire, Some(&mut buffers), &mut buf, &mut first);
+        write_wire(&value, wire, Some(&mut buffers), &mut buf, &mut first, None);
         assert_eq!(first.bytes().map(<[u8]>::len), Some(4 + 64 * 4));
         // Still read: the next value gets a buffer of its own.
         let mut second = Slot::EMPTY;
-        write_wire(&value, wire, Some(&mut buffers), &mut buf, &mut second);
+        write_wire(
+            &value,
+            wire,
+            Some(&mut buffers),
+            &mut buf,
+            &mut second,
+            None,
+        );
         assert_ne!(first.data, second.data);
         // Let go of: the next value is written over it.
         let at = first.data;
         daedalus_runner::drop_owned(first);
         let mut third = Slot::EMPTY;
-        write_wire(&value, wire, Some(&mut buffers), &mut buf, &mut third);
+        write_wire(&value, wire, Some(&mut buffers), &mut buf, &mut third, None);
         assert_eq!(third.data, at);
         assert_eq!(third.bytes(), second.bytes());
         // A value of another length gets a buffer of its own.
@@ -498,6 +598,7 @@ mod tests {
             Some(&mut buffers),
             &mut buf,
             &mut other,
+            None,
         );
         assert_eq!(other.bytes().map(<[u8]>::len), Some(4 + 65 * 4));
         for slot in [second, third, other] {

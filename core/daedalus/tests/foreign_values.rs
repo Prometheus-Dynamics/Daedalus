@@ -7,7 +7,7 @@
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::Arc;
 
-use daedalus::layers::types::{SpaceIndex, TypeExpr, TypeIndex, TypeKey, Typed};
+use daedalus::layers::types::{CopyRule, SpaceIndex, TypeExpr, TypeIndex, TypeKey, Typed};
 use daedalus::layers::value::{Owner, Value};
 
 struct Buffer {
@@ -70,4 +70,21 @@ fn dropping_the_last_holder_drops_the_buffer() {
     };
     drop(value);
     assert_eq!(Arc::strong_count(&kept), 1);
+}
+
+#[allow(dead_code)]
+struct Ticket {
+    fd: OwnedFd,
+}
+
+impl Typed for Ticket {
+    const KEY: TypeKey = TypeKey::new("acme:ticket");
+    const EXPR: TypeExpr = TypeExpr::Opaque(Self::KEY);
+    const COPY: CopyRule = CopyRule::Refused;
+}
+
+#[test]
+fn a_ticket_declares_that_it_refuses_a_copy() {
+    assert_eq!(Ticket::COPY, CopyRule::Refused);
+    assert_eq!(<Buffer as Typed>::COPY, CopyRule::Allowed);
 }

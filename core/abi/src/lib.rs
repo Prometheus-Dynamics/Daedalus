@@ -19,6 +19,7 @@ pub mod counting;
 mod features;
 mod fence;
 mod foreign;
+mod foreign_cell;
 mod guard;
 mod handed;
 mod handle;
@@ -30,6 +31,7 @@ mod kept;
 mod layout;
 mod message;
 mod out;
+mod patch;
 mod plain;
 mod shape;
 mod slots;
@@ -43,16 +45,28 @@ pub use kept::{KeptDetail, keep_detail};
 mod version;
 mod word;
 
+#[cfg(not(daedalus_abi_baseline))]
+pub use backend::TypeRuleC;
 pub use backend::{
     BackendTable, BoundaryPort, ByteCodecFn, BytesC, BytesReleaseFn, CanTakeFn, CodecC, CompileFn,
-    ConstC, ENTRY_SYMBOL, EntryFn, InnerEdgeC, NO_BYTES, NodeC, OLD_ENTRY_SYMBOL, PluginEntry,
-    PortC, ProduceBytesFn, RegionView, ReleaseEntryFn, SHAPES_SYMBOL, ShapesFn, Text, UnitOut,
+    ConstC, DecodeC, ENTRY_SYMBOL, EntryFn, InnerEdgeC, NO_BYTES, NodeC, OLD_ENTRY_SYMBOL,
+    PluginEntry, PortC, ProduceBytesFn, RULE_ALLOWED, RULE_REFUSED, RegionView, ReleaseEntryFn,
+    SHAPES_SYMBOL, ShapesFn, Text, UnitOut,
 };
 pub use features::Features;
 pub use fence::{Fence, FencePoll, FenceWord};
+#[cfg(not(daedalus_abi_baseline))]
+pub use foreign::{ForeignEntry, ForeignInterfaces, ForeignInterfacesTable, ProvideForeignSet};
 pub use foreign::{
     ForeignHandle, ForeignInterface, ForeignInterfaceInfo, ForeignInterfaceMismatch, ForeignOwner,
     ForeignRef, ProvideForeign, foreign_layout_hash,
+};
+#[cfg(feature = "std")]
+pub use foreign_cell::foreign_records_made;
+pub use foreign_cell::{
+    FOREIGN_PENDING, ForeignRecord, ForeignRoom, ForeignTyped, OWNER_FOREIGN, SharedForeign,
+    foreign_made_here, foreign_release, foreign_retain, input_foreign, output_foreign,
+    retain_foreign,
 };
 #[cfg(feature = "std")]
 pub use guard::panic_message;
@@ -68,6 +82,7 @@ pub use items::{LeItem, le_items, le_items_mut};
 pub use layout::{DESCRIPTORS, FROZEN_HASH, SHAPES, abi_desc, layout_hash};
 pub use message::MessageSink;
 pub use out::{Written, write_out, write_text};
+pub use patch::{PatchC, PatchOfferFn, PatchReadsFn, PatchReleaseFn};
 pub use plain::PlainData;
 pub use shape::{
     AbiDesc, FieldInfo, Grown, Mismatch, ShapeDesc, ShapeInfo, find, fits, read_grown,

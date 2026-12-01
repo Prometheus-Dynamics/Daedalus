@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use daedalus_abi::{foreign_interface, provide_foreign};
+use daedalus_abi::{ForeignInterfaces, foreign_interface, provide_foreign};
 use daedalus_types::{SpaceIndex, TypeIndex};
 use daedalus_value::Value;
 use daedalus_value::foreign::*;
@@ -109,4 +109,99 @@ fn a_plain_value_has_no_handle() {
         owner: daedalus_value::Owner::Static(b"x"),
     };
     assert!(v.foreign_handle().is_none());
+}
+
+#[test]
+fn the_cell_owner_words_are_the_abi_s() {
+    use daedalus_value::OwnerKind;
+    assert_eq!(OwnerKind::Handed as u32, daedalus_abi::OWNER_HANDED);
+    assert_eq!(OwnerKind::Foreign as u32, daedalus_abi::OWNER_FOREIGN);
+}
+
+#[test]
+fn a_foreign_value_is_its_own_kind_of_cell() {
+    let (handle, _) = thing();
+    let value = Value::foreign(TypeIndex(1), SpaceIndex(2), handle);
+    assert_eq!(value.owner.kind(), daedalus_value::OwnerKind::Foreign);
+}
+
+foreign_interface! {
+    interface Third("test:third", version = 1);
+    struct ThirdTable {
+        size: extern "C" fn(*const core::ffi::c_void) -> u32,
+    }
+}
+
+/// What a handle of several interfaces owns.
+struct Many {
+    drops: Arc<AtomicUsize>,
+}
+
+impl Drop for Many {
+    fn drop(&mut self) {
+        self.drops.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+extern "C" fn many_other(_: *const core::ffi::c_void) -> u32 {
+    5
+}
+
+/// Named as the macro's own statics could be: a caller's table is its own, whatever its name
+/// (the set's `Sized32` table is the one-interface handle's `TABLE`).
+static ENTRIES: OtherTable = OtherTable { size: many_other };
+
+daedalus_abi::provide_foreign_set!(Many: [Sized32 = &TABLE, Other = &ENTRIES]);
+
+fn many() -> (ForeignHandle, Arc<AtomicUsize>) {
+    let drops = Arc::new(AtomicUsize::new(0));
+    let handle = ForeignHandle::from_arc_set(Arc::new(Many {
+        drops: drops.clone(),
+    }));
+    (handle, drops)
+}
+
+#[test]
+fn one_handle_offers_several_interfaces_and_views_each() {
+    let (handle, _) = many();
+    assert_eq!(handle.interface().key(), "daedalus:interfaces");
+    let sized = handle.view::<Sized32>().expect("the first it offers");
+    assert_eq!((sized.vtable().size)(sized.data()), 77);
+    let other = handle.view::<Other>().expect("the second it offers");
+    assert_eq!((other.vtable().size)(other.data()), 5);
+    assert_eq!(sized.data(), other.data(), "one value behind both");
+    assert!(
+        handle.view::<ForeignInterfaces>().is_ok(),
+        "its own interface, first"
+    );
+}
+
+#[test]
+fn an_interface_a_set_does_not_offer_is_refused_naming_both() {
+    let (handle, _) = many();
+    let words = handle.view::<Third>().expect_err("not offered").to_string();
+    assert!(
+        words.contains("test:third") && words.contains("daedalus:interfaces"),
+        "{words}"
+    );
+}
+
+#[test]
+fn a_handle_of_several_interfaces_is_one_owner_released_once() {
+    let (handle, drops) = many();
+    let copy = handle.clone();
+    drop(handle);
+    assert_eq!(drops.load(Ordering::SeqCst), 0);
+    drop(copy);
+    assert_eq!(drops.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_handle_of_one_interface_offers_no_other() {
+    let (handle, _) = thing();
+    assert!(handle.view::<Sized32>().is_ok());
+    assert!(
+        handle.view::<Other>().is_err(),
+        "a lone interface is not a set"
+    );
 }

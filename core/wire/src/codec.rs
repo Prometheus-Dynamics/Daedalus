@@ -47,7 +47,12 @@ impl Writer {
         self.buf.extend(std::iter::repeat_n(0xA5, self.pad));
         let len = self.buf.len() - at - 4;
         let len32 = u32::try_from(len).map_err(|_| WireError::TooLong(len))?;
-        self.buf[at..at + 4].copy_from_slice(&len32.to_le_bytes());
+        let slot = self
+            .buf
+            .get_mut(at..)
+            .and_then(|record| record.get_mut(..4))
+            .ok_or(WireError::TooLong(len))?;
+        slot.copy_from_slice(&len32.to_le_bytes());
         Ok(())
     }
 
@@ -125,7 +130,7 @@ impl<'a> Reader<'a> {
     }
 
     pub fn remaining(&self) -> usize {
-        self.buf.len() - self.pos
+        self.buf.len().saturating_sub(self.pos)
     }
 
     /// Whether anything is left. A field added to the end of a record is read only when this is
@@ -141,30 +146,44 @@ impl<'a> Reader<'a> {
         body: impl FnOnce(&mut Reader<'a>) -> Result<T, WireError>,
     ) -> Result<T, WireError> {
         let len = self.count()?;
-        let mut inner = Reader::new(self.take(len)?);
+        let mut inner = Reader::new(self.take_as(len, "record")?);
         body(&mut inner)
     }
 
+    /// The next `count` bytes. A count past the end is a [`WireError::Truncated`]: the read
+    /// position moves only when the bytes are there.
     pub fn take(&mut self, count: usize) -> Result<&'a [u8], WireError> {
-        if count > self.remaining() {
-            return Err(WireError::Truncated {
-                needed: count,
-                remaining: self.remaining(),
-            });
-        }
-        let out = &self.buf[self.pos..self.pos + count];
+        self.take_as(count, "bytes")
+    }
+
+    /// [`Reader::take`], naming the field in the error when the bytes run short.
+    fn take_as(&mut self, count: usize, what: &'static str) -> Result<&'a [u8], WireError> {
+        let rest = self.buf.get(self.pos..).unwrap_or_default();
+        let out = rest.get(..count).ok_or(WireError::Truncated {
+            what,
+            at: self.pos,
+            needed: count,
+            remaining: rest.len(),
+        })?;
+        // `count` is at most what is left, so the position stays within the input.
         self.pos += count;
         Ok(out)
     }
 
-    fn array<const N: usize>(&mut self) -> Result<[u8; N], WireError> {
-        let mut out = [0u8; N];
-        out.copy_from_slice(self.take(N)?);
-        Ok(out)
+    fn array<const N: usize>(&mut self, what: &'static str) -> Result<[u8; N], WireError> {
+        let at = self.pos;
+        let raw = self.take_as(N, what)?;
+        <[u8; N]>::try_from(raw).map_err(|_| WireError::Truncated {
+            what,
+            at,
+            needed: N,
+            remaining: raw.len(),
+        })
     }
 
     pub fn u8(&mut self) -> Result<u8, WireError> {
-        Ok(self.array::<1>()?[0])
+        let [byte] = self.array::<1>("u8")?;
+        Ok(byte)
     }
 
     pub fn bool(&mut self) -> Result<bool, WireError> {
@@ -179,15 +198,15 @@ impl<'a> Reader<'a> {
     }
 
     pub fn u16(&mut self) -> Result<u16, WireError> {
-        Ok(u16::from_le_bytes(self.array()?))
+        Ok(u16::from_le_bytes(self.array("u16")?))
     }
 
     pub fn u32(&mut self) -> Result<u32, WireError> {
-        Ok(u32::from_le_bytes(self.array()?))
+        Ok(u32::from_le_bytes(self.array("u32")?))
     }
 
     pub fn u64(&mut self) -> Result<u64, WireError> {
-        Ok(u64::from_le_bytes(self.array()?))
+        Ok(u64::from_le_bytes(self.array("u64")?))
     }
 
     pub fn i8(&mut self) -> Result<i8, WireError> {
@@ -229,19 +248,21 @@ impl<'a> Reader<'a> {
 
     pub fn bytes(&mut self) -> Result<Vec<u8>, WireError> {
         let len = self.count()?;
-        Ok(self.take(len)?.to_vec())
+        Ok(self.take_as(len, "bytes")?.to_vec())
     }
 
     /// A string read in place: a slice of the input, copied nowhere.
     pub fn str_ref(&mut self) -> Result<&'a str, WireError> {
         let len = self.count()?;
-        let raw = self.take(len)?;
+        let raw = self.take_as(len, "string")?;
         core::str::from_utf8(raw).map_err(|_| WireError::InvalidUtf8)
     }
 
     /// The next byte, left unread.
     pub fn peek_u8(&self) -> Result<u8, WireError> {
         self.buf.get(self.pos).copied().ok_or(WireError::Truncated {
+            what: "u8",
+            at: self.pos,
             needed: 1,
             remaining: 0,
         })
@@ -249,7 +270,7 @@ impl<'a> Reader<'a> {
 
     pub fn str(&mut self) -> Result<String, WireError> {
         let len = self.count()?;
-        let raw = self.take(len)?;
+        let raw = self.take_as(len, "string")?;
         core::str::from_utf8(raw)
             .map(str::to_owned)
             .map_err(|_| WireError::InvalidUtf8)
@@ -262,13 +283,13 @@ impl<'a> Reader<'a> {
 
     /// The bytes read since `from`, a position from [`Reader::pos`].
     pub fn span(&self, from: usize) -> &'a [u8] {
-        &self.buf[from..self.pos]
+        self.buf.get(from..self.pos).unwrap_or_default()
     }
 
     /// A string field, borrowed from the input: no allocation.
     pub fn text(&mut self) -> Result<&'a str, WireError> {
         let len = self.count()?;
-        let raw = self.take(len)?;
+        let raw = self.take_as(len, "string")?;
         core::str::from_utf8(raw).map_err(|_| WireError::InvalidUtf8)
     }
 

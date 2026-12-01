@@ -1,6 +1,6 @@
 //! What a client asks for. An op is one kind byte, then its fields in fixed order.
 
-use super::fields::{TypedValue, bad, flag, get_strs, put_strs};
+use super::fields::{TypedValue, bad, flag, get_opt_str, get_strs, put_opt_str, put_strs};
 use crate::codec::{Reader, Writer};
 use crate::{Schema, WireError};
 
@@ -116,6 +116,14 @@ pub struct StartConfig {
     pub unmerged: bool,
     /// Backend ids in the order ties go to. Empty leaves the host's own order.
     pub priority: Vec<String>,
+    /// Keep what the nodes' bodies report as their metrics, for the run's telemetry at the
+    /// detailed level and above. Off unless asked: a client built before this field sends none,
+    /// which is off.
+    pub node_metrics: bool,
+    /// How many ticks of overhead the run keeps, each step timed. Zero leaves the probe off, and
+    /// it is the default: a client built before this field sends none, which is zero. A host
+    /// refuses a value above its cap, naming both (see the host's `OVERHEAD_WINDOW_CAP`).
+    pub overhead_window: u32,
 }
 
 impl StartConfig {
@@ -125,19 +133,31 @@ impl StartConfig {
             out.u32(self.fault_reports);
             out.u8(self.telemetry as u8);
             out.bool(self.unmerged);
-            put_strs(out, &self.priority)
+            put_strs(out, &self.priority)?;
+            // Added after the first version: always written, so a later field at the end of this
+            // record is read after them. A server built before them reads the record without.
+            out.bool(self.node_metrics);
+            out.u32(self.overhead_window);
+            Ok(())
         })
     }
 
     fn decode(input: &mut Reader<'_>) -> Result<StartConfig, WireError> {
         input.record(|input| {
-            Ok(StartConfig {
+            let mut config = StartConfig {
                 fifo_capacity: input.u32()?,
                 fault_reports: input.u32()?,
                 telemetry: TelemetryLevel::decode(input)?,
                 unmerged: flag(input, "unmerged flag")?,
                 priority: get_strs(input)?,
-            })
+                ..StartConfig::default()
+            };
+            // Added together: both are there, or neither is, and neither is a client built before.
+            if input.more() {
+                config.node_metrics = flag(input, "node metrics flag")?;
+                config.overhead_window = input.u32()?;
+            }
+            Ok(config)
         })
     }
 }
@@ -177,8 +197,13 @@ pub enum StopMode {
     Immediate,
 }
 
-/// What an inspect looks at.
+/// What an inspect looks at. A later build may add targets, so a match needs a wildcard arm.
+///
+/// A host built before a target reads the request as one it can't: it answers
+/// `invalid_request` with the words `unknown inspect target tag N`, under the request's id, and
+/// the session goes on.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum InspectTarget {
     Run(RunId),
     /// A stored graph, by name, in the request's session.
@@ -189,6 +214,27 @@ pub enum InspectTarget {
     Telemetry(RunId),
     /// The host as a whole: its sessions, graphs, runs and plugins.
     Host,
+    /// The nodes the host can run, with their ports, one page at a time, sorted by id. Added
+    /// after the first version, as target 5: a host built before it answers as for any target it
+    /// doesn't have.
+    ///
+    /// Paging is by id: a page starts after the id `after` names (from the start when `None`),
+    /// so each page is consistent on its own, while the whole listing is not a snapshot: a plugin
+    /// loaded or taken out between two pages shows in the pages after it, and never repeats or
+    /// skips a node that stays.
+    Nodes {
+        /// Only the nodes of the loaded plugin of this name: the ones with a body on one of its
+        /// backends. On the first page (`after` is `None`), a name no loaded plugin has is refused
+        /// as `invalid_request`, naming it and listing the loaded plugins. On a later page it lists
+        /// none, with no next page: the plugin may have been taken out between two pages.
+        plugin: Option<String>,
+        /// Only the nodes whose id starts with this.
+        prefix: Option<String>,
+        /// The last id of the page before, as its answer's `next` gave it.
+        after: Option<String>,
+        /// Most nodes on the page. Zero is as many as fit the host's page size.
+        limit: u32,
+    },
 }
 
 /// What a cache request does. Looking at the cache is an inspect.
@@ -197,8 +243,9 @@ pub enum CacheAction {
     Clear,
 }
 
-/// One request.
+/// One request. A later build may add variants, so a match needs a wildcard arm.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Op {
     LoadPlugin {
         path: String,
@@ -272,6 +319,11 @@ pub enum Op {
         name: String,
         bytes: Vec<u8>,
     },
+    /// Takes a loaded plugin out, by its name: its nodes leave the registry and its backends the
+    /// host. Refused while a run uses it. A host that loads no plugins doesn't offer it.
+    TakeOutPlugin {
+        name: String,
+    },
 }
 
 /// Which op a request is, without its fields. The discriminant is the op's kind byte.
@@ -297,13 +349,14 @@ pub enum OpKind {
     Ping = 17,
     MakePlan = 18,
     PutPlan = 19,
+    TakeOutPlugin = 20,
     /// An op a newer side has and this one doesn't, where one is only named: in what a server
     /// says it serves, and in a trace. It is never sent, and a request for it is refused.
     Other = 255,
 }
 
 impl OpKind {
-    pub const ALL: [OpKind; 19] = [
+    pub const ALL: [OpKind; 20] = [
         OpKind::LoadPlugin,
         OpKind::PutGraph,
         OpKind::PatchGraph,
@@ -323,6 +376,7 @@ impl OpKind {
         OpKind::Ping,
         OpKind::MakePlan,
         OpKind::PutPlan,
+        OpKind::TakeOutPlugin,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -346,6 +400,7 @@ impl OpKind {
             OpKind::Ping => "ping",
             OpKind::MakePlan => "make_plan",
             OpKind::PutPlan => "put_plan",
+            OpKind::TakeOutPlugin => "take_out_plugin",
             OpKind::Other => "other",
         }
     }
@@ -397,6 +452,7 @@ impl Op {
             Op::Ping => OpKind::Ping,
             Op::MakePlan { .. } => OpKind::MakePlan,
             Op::PutPlan { .. } => OpKind::PutPlan,
+            Op::TakeOutPlugin { .. } => OpKind::TakeOutPlugin,
         }
     }
 
@@ -422,9 +478,12 @@ impl Op {
                 InspectTarget::Cache => "cache".to_owned(),
                 InspectTarget::Telemetry(run) => format!("telemetry:{run}"),
                 InspectTarget::Host => "host".to_owned(),
+                InspectTarget::Nodes { after, .. } => {
+                    format!("nodes:{}", after.as_deref().unwrap_or(""))
+                }
             },
             Op::MakePlan { graph, .. } => graph.clone(),
-            Op::PutPlan { name, .. } => name.clone(),
+            Op::PutPlan { name, .. } | Op::TakeOutPlugin { name } => name.clone(),
             Op::Cache { .. } | Op::Trace { .. } | Op::Ping => String::new(),
         }
     }
@@ -433,6 +492,7 @@ impl Op {
         out.u8(self.kind() as u8);
         match self {
             Op::LoadPlugin { path } => out.str(path)?,
+            Op::TakeOutPlugin { name } => out.str(name)?,
             Op::PutGraph { name, json } => {
                 out.str(name)?;
                 out.str(json)?;
@@ -508,6 +568,21 @@ impl Op {
                     out.u64(*run);
                 }
                 InspectTarget::Host => out.u8(4),
+                InspectTarget::Nodes {
+                    plugin,
+                    prefix,
+                    after,
+                    limit,
+                } => {
+                    out.u8(5);
+                    out.record(|out| {
+                        put_opt_str(out, plugin)?;
+                        put_opt_str(out, prefix)?;
+                        put_opt_str(out, after)?;
+                        out.u32(*limit);
+                        Ok(())
+                    })?;
+                }
             },
             Op::Cache { action } => out.u8(match action {
                 CacheAction::Clear => 0,
@@ -521,6 +596,7 @@ impl Op {
     pub(crate) fn decode(input: &mut Reader<'_>, codecs: &Schema) -> Result<Op, WireError> {
         Ok(match OpKind::from_byte(input.u8()?)? {
             OpKind::LoadPlugin => Op::LoadPlugin { path: input.str()? },
+            OpKind::TakeOutPlugin => Op::TakeOutPlugin { name: input.str()? },
             OpKind::PutGraph => Op::PutGraph {
                 name: input.str()?,
                 json: input.str()?,
@@ -586,6 +662,14 @@ impl Op {
                     2 => InspectTarget::Cache,
                     3 => InspectTarget::Telemetry(input.u64()?),
                     4 => InspectTarget::Host,
+                    5 => input.record(|input| {
+                        Ok(InspectTarget::Nodes {
+                            plugin: get_opt_str(input)?,
+                            prefix: get_opt_str(input)?,
+                            after: get_opt_str(input)?,
+                            limit: input.u32()?,
+                        })
+                    })?,
                     tag => return Err(bad("inspect target", u32::from(tag))),
                 },
             },

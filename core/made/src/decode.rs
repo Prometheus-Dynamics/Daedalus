@@ -478,6 +478,7 @@ fn read_unit_info(r: &mut Reader<'_>) -> Result<UnitInfo, WireError> {
         absorbed,
         may_pend,
         decodes,
+        ..Default::default()
     })
 }
 

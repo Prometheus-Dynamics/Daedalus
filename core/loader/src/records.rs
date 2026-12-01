@@ -61,20 +61,65 @@ unsafe fn copy_ports(
                 path: path.to_path_buf(),
                 what: "port type key",
             })?;
-            Ok(OwnedPort {
-                name,
-                ty: TypeRef::Key(key),
-                optional: port.optional,
-            })
+            let mut owned = OwnedPort::new(name, TypeRef::Key(key));
+            owned.optional = port.optional;
+            Ok(owned)
         })
         .collect()
 }
 
-/// Copies one node of the entry into an owned declaration.
+/// The words a graph that gives a node of a plugin built before declarations crossed anything
+/// beyond its ports is refused with.
+pub(crate) fn built_before(plugin: &str) -> String {
+    format!("`{plugin}` was built before node declarations crossed; build it again")
+}
+
+/// The bytes of a node's declaration, or `None` for a node with none: from a plugin built before
+/// declarations crossed, whose room for them reads as zero.
+///
+/// # Safety
+/// `node` must come from an entry whose library is loaded, and stay loaded for `'a`.
+#[cfg(not(daedalus_abi_baseline))]
+unsafe fn decl_bytes<'a>(
+    node: &NodeC,
+    path: &Path,
+    id: &str,
+) -> Result<Option<&'a [u8]>, LoadError> {
+    let bad = |why: String| LoadError::BadDecl {
+        path: path.to_path_buf(),
+        node: id.to_owned(),
+        why: crate::decl::DeclError(why),
+    };
+    if node.decl_len == 0 {
+        return Ok(None);
+    }
+    if node.decl_len > crate::decl::MAX_LEN {
+        return Err(bad(format!(
+            "the declaration is {} bytes, more than the {} a host reads",
+            node.decl_len,
+            crate::decl::MAX_LEN
+        )));
+    }
+    if node.decl.is_null() {
+        return Err(bad("the declaration has a length and no address".to_owned()));
+    }
+    // SAFETY: the entry declares `decl_len` bytes at `decl`, valid while the library is loaded,
+    // as this function's contract says; the length is capped above.
+    Ok(Some(unsafe {
+        std::slice::from_raw_parts(node.decl, node.decl_len)
+    }))
+}
+
+/// Copies one node of the entry into an owned declaration. A node with a declaration has every
+/// part of it; a node of a plugin built before declarations crossed has its ports alone.
 ///
 /// # Safety
 /// `node` must come from an entry whose library is loaded, and stay loaded during this call.
-pub(crate) unsafe fn read_node(node: &NodeC, path: &Path) -> Result<OwnedDecl, LoadError> {
+pub(crate) unsafe fn read_node(
+    node: &NodeC,
+    path: &Path,
+    plugin: &str,
+) -> Result<OwnedDecl, LoadError> {
     // SAFETY: as this function's contract says.
     let id = unsafe { copy_text(node.id, path, "node id")? };
     // SAFETY: as above.
@@ -87,14 +132,23 @@ pub(crate) unsafe fn read_node(node: &NodeC, path: &Path) -> Result<OwnedDecl, L
     let inputs = unsafe { copy_ports(node.inputs, node.input_count, path)? };
     // SAFETY: as above.
     let outputs = unsafe { copy_ports(node.outputs, node.output_count, path)? };
-    Ok(OwnedDecl {
-        id,
-        source,
-        inputs,
-        outputs,
-        body: OwnedBody::text(backend, text),
-        conversion: None,
-    })
+    #[cfg(not(daedalus_abi_baseline))]
+    // SAFETY: as above.
+    let bytes = unsafe { decl_bytes(node, path, &id)? };
+    #[cfg(daedalus_abi_baseline)]
+    let bytes: Option<&[u8]> = None;
+    let mut decl = OwnedDecl::new(id, source, inputs, outputs, OwnedBody::text(backend, text));
+    match bytes {
+        Some(bytes) => {
+            crate::decl::read_decl(bytes, &mut decl).map_err(|why| LoadError::BadDecl {
+                path: path.to_path_buf(),
+                node: decl.id.clone(),
+                why,
+            })?
+        }
+        None => decl.ports_only = Some(built_before(plugin)),
+    }
+    Ok(decl)
 }
 
 /// Joins a plugin's declarations into a registry. A record with an id already present must

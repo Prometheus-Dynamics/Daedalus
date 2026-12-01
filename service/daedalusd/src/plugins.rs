@@ -2,6 +2,7 @@
 //! planner can use it. A library that fails to load is tried again by the retry thread, and a
 //! plugin never stops the daemon.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, Weak};
@@ -9,9 +10,9 @@ use std::sync::{Arc, Mutex, Weak};
 use daedalus_backend::Backend;
 use daedalus_host::listen::{PluginLoader, ServiceHost};
 use daedalus_integrity::Integrity;
-use daedalus_loader::{Generation, LoadError, Loader, PluginBackend};
-use daedalus_registry::{RegError, Registry};
-use daedalus_wire::service::PluginInfo;
+use daedalus_loader::{Generation, LoadError, Loader, PluginSet};
+use daedalus_registry::Registry;
+use daedalus_wire::service::{PluginInfo, PluginOut};
 
 use crate::logging::{info, warning};
 use crate::retry::{Attempt, Note};
@@ -22,6 +23,10 @@ pub(crate) type Probes = Arc<Mutex<Vec<(String, Weak<Generation>)>>>;
 /// Loads plugins for the host.
 pub struct Plugins {
     loader: Loader,
+    /// The plugins loaded, by name: what a take-out takes.
+    set: PluginSet,
+    /// The path each plugin name was last asked for by, as a retry of it is keyed.
+    asked: BTreeMap<String, String>,
     probes: Probes,
     notes: Sender<Note>,
     /// The workers, when the daemon runs them: their state is listed beside the plugins.
@@ -33,6 +38,8 @@ impl Plugins {
     pub fn new(probes: Probes, integrity: Integrity, notes: Sender<Note>) -> Plugins {
         Plugins {
             loader: Loader::with_integrity(integrity),
+            set: PluginSet::new(),
+            asked: BTreeMap::new(),
             probes,
             notes,
             #[cfg(feature = "workers")]
@@ -69,17 +76,9 @@ impl PluginLoader for Plugins {
                 return Err(error.to_string());
             }
         };
-        // A node this plugin's earlier generation already registered is the same node: its body
-        // now runs from the new library. Anything else that does not join is an error.
-        // Its codecs' conversions join too: without them the planner has nothing to place
-        // between the plugin's own types and the rest.
-        for decl in plugin.nodes().iter().chain(plugin.conversions()) {
-            match registry.register_owned(decl.clone()) {
-                Ok(()) | Err(RegError::DuplicateBody { .. }) => {}
-                Err(error) => return Err(format!("{path}: node `{}`: {error}", decl.id)),
-            }
-        }
-        let plugin = Arc::new(plugin);
+        // The set joins its nodes and conversions, and puts its backends in place of any of the
+        // same id: see `PluginSet::add`.
+        let plugin = self.set.add(plugin, registry, backends)?;
         let info = PluginInfo {
             name: plugin.name().to_owned(),
             generation: u32::try_from(plugin.generation().number()).unwrap_or(u32::MAX),
@@ -90,14 +89,6 @@ impl PluginLoader for Plugins {
                 .map(|backend| backend.id().to_owned())
                 .collect(),
         };
-        for index in 0..plugin.backends().len() {
-            let wrapped: Arc<dyn Backend> =
-                Arc::new(PluginBackend::new(Arc::clone(&plugin), index));
-            // The new generation's backend replaces the old one of the same id. The old library
-            // stays open until the last step compiled from it is released.
-            backends.retain(|known| known.id() != wrapped.id());
-            backends.push(wrapped);
-        }
         self.probes
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -105,8 +96,44 @@ impl PluginLoader for Plugins {
                 format!("{} generation {}", info.name, info.generation),
                 plugin.generation_probe(),
             ));
+        self.asked.insert(info.name.clone(), path.to_owned());
         let _ = self.notes.send(Note::Loaded(path.to_owned()));
         Ok(info)
+    }
+
+    fn plugin_backends(&self, name: &str) -> Option<Vec<String>> {
+        self.set.backends_of(name).map(<[String]>::to_vec)
+    }
+
+    fn take_out(
+        &mut self,
+        name: &str,
+        registry: &mut Registry,
+        backends: &mut Vec<Arc<dyn Backend>>,
+    ) -> Option<PluginOut> {
+        let taken = self.set.take_out(name, registry, backends)?;
+        // A retry of the file it came from, waiting after a refused load, would bring it back.
+        if let Some(path) = self.asked.remove(name) {
+            let _ = self.notes.send(Note::TakenOut(path));
+        }
+        info!(
+            "took plugin {name} generation {} out: {} nodes, {} backends; library {}",
+            taken.generation,
+            taken.nodes.len(),
+            taken.backends.len(),
+            match taken.library_closed {
+                true => "closed",
+                false => "still open: a value of it is held",
+            }
+        );
+        let mut out = PluginOut::new(
+            taken.name,
+            u32::try_from(taken.generation).unwrap_or(u32::MAX),
+        );
+        out.nodes = taken.nodes;
+        out.backends = taken.backends;
+        out.library_closed = taken.library_closed;
+        Some(out)
     }
 
     fn listing(&self) -> Vec<String> {

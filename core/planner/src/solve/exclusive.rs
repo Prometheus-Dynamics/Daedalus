@@ -11,6 +11,7 @@ use daedalus_value::Access;
 use super::Work;
 use super::convert::key_of;
 use super::port_types::display;
+use crate::copy::{CopyKind, refusal};
 use crate::pipeline::SolveError;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,12 +89,29 @@ pub fn run(work: &mut Work<'_>) {
         let copy = key_of(&ty).and_then(|key| copy_for(&table, &key));
         let Some(index) = copy.and_then(|copy| work.insert_node(copy.id)) else {
             let node = work.graph.nodes[edge.to.node as usize].doc.id.clone();
-            work.errors
-                .push(SolveError::Exclusive(ExclusiveError::CopyMissing {
+            let error = match work.catalog.refused_key(&ty) {
+                // The copy is refused by the type, not missing: say so, and what would do instead.
+                Some(key) => SolveError::Copy(Box::new(refusal(
+                    CopyKind::ExclusiveTake,
+                    &node,
+                    &edge.to.port,
+                    &key,
+                    format!(
+                        "`{node}`.{} takes it by value from a shared source, which copies it",
+                        edge.to.port
+                    ),
+                    Some(format!(
+                        "read `{node}`.{} by reference, or give the source one reader",
+                        edge.to.port
+                    )),
+                ))),
+                None => SolveError::Exclusive(ExclusiveError::CopyMissing {
                     node,
                     port: edge.to.port.clone(),
                     ty: display(&ty),
-                }));
+                }),
+            };
+            work.errors.push(error);
             out.push(edge.clone());
             continue;
         };

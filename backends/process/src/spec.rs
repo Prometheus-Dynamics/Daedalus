@@ -20,7 +20,8 @@ pub struct WorkerSpec {
     pub cwd: Option<PathBuf>,
     /// The longest a region may run. `None` means no deadline.
     pub deadline: Option<Duration>,
-    /// How long a worker has to send its hello.
+    /// The backstop on a worker's hello. The wait ends when the hello comes or the worker exits;
+    /// this bounds only a worker that is alive and silent, so it is far past any cold start.
     pub startup: Duration,
     /// How long a worker has to answer a cancel, or to exit after shutdown, before it is killed.
     pub grace: Duration,
@@ -39,6 +40,10 @@ pub struct WorkerSpec {
     pub checked_files: Vec<PathBuf>,
 }
 
+/// The default [`WorkerSpec::startup`]: long enough for an interpreter's cold start beside
+/// others starting on a loaded machine, which once passed five seconds.
+pub const STARTUP_BACKSTOP: Duration = Duration::from_secs(60);
+
 impl WorkerSpec {
     pub fn new(program: impl Into<PathBuf>) -> WorkerSpec {
         WorkerSpec {
@@ -49,7 +54,7 @@ impl WorkerSpec {
             env_remove: Vec::new(),
             cwd: None,
             deadline: None,
-            startup: Duration::from_secs(5),
+            startup: STARTUP_BACKSTOP,
             grace: Duration::from_millis(500),
             packet_cap: DEFAULT_CAP,
             launch: None,

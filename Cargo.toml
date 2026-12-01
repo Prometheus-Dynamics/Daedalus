@@ -22,6 +22,7 @@ homepage = "https://github.com/Prometheus-Dynamics/Daedalus"
 
 [workspace.dependencies]
 ash = { version = "0.38", default-features = false, features = ["std"] }
+bumpalo = { version = "=3.20.3", default-features = false }
 naga = { version = "30.0.1", default-features = false, features = ["wgsl-in", "spv-out"] }
 criterion = "0.8.2"
 cortex-m = { version = "0.7.9", features = ["critical-section-single-core"] }

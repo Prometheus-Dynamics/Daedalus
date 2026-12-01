@@ -26,8 +26,21 @@ pub enum LoadError {
     Older { path: PathBuf },
     /// The entry point refused for another reason.
     Refused { path: PathBuf, status: Status },
+    /// The plugin refused to describe itself, and said why: a node it can't declare, say.
+    Declined {
+        path: PathBuf,
+        status: Status,
+        reason: String,
+    },
     /// A string in the entry is not UTF-8, or a port type key is not valid.
     BadText { path: PathBuf, what: &'static str },
+    /// A node's declaration in the entry can't be read: it is malformed, or too long, or too
+    /// deep. The node is named, and the field.
+    BadDecl {
+        path: PathBuf,
+        node: String,
+        why: crate::decl::DeclError,
+    },
     /// A node could not join the registry.
     Register {
         path: PathBuf,
@@ -72,9 +85,21 @@ impl fmt::Display for LoadError {
                     status.0
                 )
             }
+            LoadError::Declined { path, reason, .. } => {
+                write!(
+                    f,
+                    "{}: the plugin refused to load: {reason}",
+                    path.display()
+                )
+            }
             LoadError::BadText { path, what } => {
                 write!(f, "{}: {what} is not valid text", path.display())
             }
+            LoadError::BadDecl { path, node, why } => write!(
+                f,
+                "{}: the declaration of node `{node}` can't be read: {why}",
+                path.display()
+            ),
             LoadError::Register { path, error } => write!(f, "{}: {error}", path.display()),
             LoadError::Stopped { path } => write!(f, "{}: loading was stopped", path.display()),
             LoadError::Compile { backend, status } => {
@@ -191,6 +216,16 @@ pub(crate) unsafe fn open_library(
         unsafe { (*entry)(out.as_mut_ptr(), size_of::<PluginEntry>()) }
     };
     if status != Status::OK {
+        // SAFETY: the room was zeroed, a valid entry with every field absent, and the plugin
+        // writes at most its own fields; a refusal's words are in the library, still held.
+        let reason = unsafe { refusal(&out.assume_init()) };
+        if !reason.is_empty() {
+            return Err(LoadError::Declined {
+                path: path.to_path_buf(),
+                status,
+                reason,
+            });
+        }
         return Err(LoadError::Refused {
             path: path.to_path_buf(),
             status,
@@ -204,6 +239,22 @@ pub(crate) unsafe fn open_library(
         entry,
         shapes,
     })
+}
+
+/// The words a refused entry gives, copied; empty for none, and for a plugin from before them.
+///
+/// # Safety
+/// The entry's `refusal`, when set, must be `len` bytes in a library that is still loaded.
+#[cfg_attr(daedalus_abi_baseline, allow(unused_variables))]
+unsafe fn refusal(entry: &PluginEntry) -> String {
+    #[cfg(not(daedalus_abi_baseline))]
+    if !entry.refusal.ptr.is_null() && entry.refusal.len > 0 {
+        // SAFETY: as the caller promises. The words are a plugin's, so bytes that aren't UTF-8
+        // are replaced, not trusted.
+        let bytes = unsafe { std::slice::from_raw_parts(entry.refusal.ptr, entry.refusal.len) };
+        return String::from_utf8_lossy(bytes).into_owned();
+    }
+    String::new()
 }
 
 /// A plugin's table of `count` `T`s at `table`, each read at the plugin's own stride.

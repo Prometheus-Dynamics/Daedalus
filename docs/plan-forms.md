@@ -75,6 +75,39 @@ the move. The same plan still explains, and runs as steps.
   fixed-size records as a `ListView`, which it reads where the bytes are. The list is left out of the JSON when it is empty.
 - An output a CPU node writes into a worker's lent memory (an `OutView`) has `written_in` set to
   `process.lent` and no transfer: the worker reads it where it was written.
+- `concerns` lists what the explanation raises, each with its `rule`, the nodes and edges it
+  involves, and one line of `why`. It is left out when there are none. Two rules:
+  - `round_trip`: a value leaves a memory space through planner transfers and comes back to it.
+    A round trip is a chain of two or more explained edges, each carrying the value through
+    transfers (`transfer` is not empty) out of the space the edge before it left it in, through
+    nodes that run on a backend. The last edge reads it in the space the first one wrote it in
+    (`written_in`). A one-way transfer, one that ends on the device, or one that ends at a host
+    port, is not a round trip. Each concern is the shortest such chain from its first edge, of at
+    most six transfers. `spaces` lists the spaces in order, from the space the value leaves back
+    to it, and `nodes` the producer, each node in between and the node it returns to.
+  - `boundary_copy`: a value a worker or plugin boundary copies in by a decode (an entry of
+    `decodes`), rather than reading it in place or by handle. `type_key` is the type copied, and
+    `edges` the edge into the copied input, when there is one.
+  `avoidable` is `true` when the planner's candidates show a way round it. For a round trip, every
+  node the value passes through could have run on a backend that has the space the value left (a
+  backend the registry has a body for there, and the planner offered it the node). For a copy,
+  the type has a handle or in-place crossing the planner knows (a transfer with cost `handoff` or
+  `import`). Otherwise it is `null`: the planner can't tell, and the explanation does not guess.
+  `false` is reserved for a planner that can show a crossing is needed; no rule reports it yet.
+  `daedalus-ctl plan GRAPH --inspect` prints a `concerns:` section, one line per concern, when
+  there are any.
 - `Config { lints: true, .. }` fills `planned.warnings`.
 - `PlanCache` keeps plans by a key made of the graph, the settings, and each backend's id and
   version. A plan is only reused under the same key.
+
+## A copy of a refused type
+
+A plan that would copy a value of a type that refuses a copy ([foreign-values.md](foreign-values.md))
+is refused, not made. The error is `CopyRefused { node, port, ty, copy, detail, instead }`, where
+`node` and `port` are the reader, `ty` the type's key, and `copy` one of `transfer`, `decode`,
+`exclusive_take`, `worker` or `service`. `detail` says where the value is and what copies it, and
+`instead`, where the planner can tell, what would be needed in its place. Its diagnostic code is
+`copy_refused`, and it names the same node and port. It is raised by the routing (a transfer or a
+worker), by the solve stage (an exclusive take), by the plan after compiling (a decode), and by a
+host at the start of a run (a service port). A plan with a refused decode is refused, so no
+`boundary_copy` concern on a refused type appears in an explanation.

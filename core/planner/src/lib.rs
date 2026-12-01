@@ -8,6 +8,7 @@ pub mod assign;
 pub mod cache;
 pub mod config;
 pub mod control;
+pub mod copy;
 pub mod debug;
 pub mod diagnostic;
 pub mod edit;

@@ -4,6 +4,8 @@ use super::errors::{Diagnostic, ErrorCode};
 use super::fields::{
     TypedValue, bad, flag, get_list, get_opt_str, get_strs, put_list, put_opt_str, put_strs,
 };
+use super::metrics::{MetricRow, decode_tail, encode_tail};
+use super::nodes::NodeInfo;
 use super::requests::{OpKind, PlanForm, RunId, SubId, TelemetryLevel};
 use crate::codec::{Reader, Writer};
 use crate::{Schema, WireError};
@@ -41,6 +43,35 @@ pub struct PluginInfo {
     pub generation: u32,
     pub nodes: Vec<String>,
     pub backends: Vec<String>,
+}
+
+/// What taking a plugin out took, and whether its library closed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PluginOut {
+    pub name: String,
+    /// The generation taken out: the load of the name it was.
+    pub generation: u32,
+    /// The nodes that left the registry with it, conversions among them.
+    pub nodes: Vec<String>,
+    /// The backends that left the host with it.
+    pub backends: Vec<String>,
+    /// True when the library was closed once the host let go of everything of it. False while a
+    /// value from it is still held somewhere (bytes it made, a handle, a value a run took out):
+    /// the library closes when the last one is dropped.
+    pub library_closed: bool,
+}
+
+impl PluginOut {
+    /// What taking out `name` at `generation` took, with nothing listed and the library open;
+    /// the fields are set after.
+    pub fn new(name: impl Into<String>, generation: u32) -> PluginOut {
+        PluginOut {
+            name: name.into(),
+            generation,
+            ..PluginOut::default()
+        }
+    }
 }
 
 /// What planning a graph gave.
@@ -221,6 +252,15 @@ pub struct TelemetryInfo {
     pub skipped: u64,
     /// One row per step. Empty below the detailed level.
     pub rows: Vec<TelemetryRow>,
+    /// The metrics the run's nodes reported: one row per metric, in node order. Empty below the
+    /// detailed level, and for a run started without node metrics. A server built before metrics
+    /// sends none. Fills up to the reply's byte budget, and the rest are counted in
+    /// `metrics_omitted`.
+    pub metrics: Vec<MetricRow>,
+    /// How many metric rows were left out of this reply because the rest would not fit its byte
+    /// budget. The rows sent and this count add up to every metric row the run has. Zero when
+    /// nothing was left out, and always zero from a server built before metrics.
+    pub metrics_omitted: u32,
 }
 
 /// The host as a whole.
@@ -243,14 +283,24 @@ pub struct RunBrief {
     pub state: RunState,
 }
 
-/// What an inspect found.
+/// What an inspect found. A later build may add kinds, so a match needs a wildcard arm.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Inspection {
     Run(RunInfo),
-    Graph { name: String, json: String },
+    Graph {
+        name: String,
+        json: String,
+    },
     Cache(CacheInfo),
     Telemetry(TelemetryInfo),
     Host(HostInfo),
+    /// One page of the nodes the host can run, sorted by id. `next` is the last id on the page
+    /// when more follow it, to send as the next request's `after`, and `None` on the last page.
+    Nodes {
+        nodes: Vec<NodeInfo>,
+        next: Option<String>,
+    },
 }
 
 impl Inspection {
@@ -294,6 +344,7 @@ impl Inspection {
                         Ok(())
                     })
                 })?;
+                encode_tail(info, out)?;
             }
             Inspection::Host(info) => {
                 out.u8(4);
@@ -309,6 +360,10 @@ impl Inspection {
                     })
                 })?;
                 put_strs(out, &info.plugins)?;
+            }
+            Inspection::Nodes { nodes, next } => {
+                out.u8(5);
+                super::nodes::encode_page(out, nodes, next)?;
             }
         }
         Ok(())
@@ -326,35 +381,40 @@ impl Inspection {
                 hits: input.u64()?,
                 misses: input.u64()?,
             }),
-            3 => Inspection::Telemetry(TelemetryInfo {
-                run: input.u64()?,
-                level: TelemetryLevel::decode(input)?,
-                tick: input.u64()?,
-                step_calls: input.u64()?,
-                faults: input.u64()?,
-                skipped: input.u64()?,
-                rows: get_list(input, |input| {
-                    input.record(|input| {
-                        let mut row = TelemetryRow {
-                            step: input.u32()?,
-                            nodes: get_strs(input)?,
-                            calls: input.u32()?,
-                            failures: input.u32()?,
-                            backing_off: flag(input, "backing off")?,
-                            disabled: flag(input, "disabled")?,
-                            auto_off: flag(input, "auto off")?,
-                            ..TelemetryRow::default()
-                        };
-                        // Added together: all three are there, or none is.
-                        if input.more() {
-                            row.timed_runs = input.u32()?;
-                            row.time_ns = input.u64()?;
-                            row.bytes = input.u64()?;
-                        }
-                        Ok(row)
-                    })
-                })?,
-            }),
+            3 => {
+                let mut info = TelemetryInfo {
+                    run: input.u64()?,
+                    level: TelemetryLevel::decode(input)?,
+                    tick: input.u64()?,
+                    step_calls: input.u64()?,
+                    faults: input.u64()?,
+                    skipped: input.u64()?,
+                    rows: get_list(input, |input| {
+                        input.record(|input| {
+                            let mut row = TelemetryRow {
+                                step: input.u32()?,
+                                nodes: get_strs(input)?,
+                                calls: input.u32()?,
+                                failures: input.u32()?,
+                                backing_off: flag(input, "backing off")?,
+                                disabled: flag(input, "disabled")?,
+                                auto_off: flag(input, "auto off")?,
+                                ..TelemetryRow::default()
+                            };
+                            // Added together: all three are there, or none is.
+                            if input.more() {
+                                row.timed_runs = input.u32()?;
+                                row.time_ns = input.u64()?;
+                                row.bytes = input.u64()?;
+                            }
+                            Ok(row)
+                        })
+                    })?,
+                    ..TelemetryInfo::default()
+                };
+                decode_tail(input, &mut info)?;
+                Inspection::Telemetry(info)
+            }
             4 => Inspection::Host(HostInfo {
                 sessions: get_strs(input)?,
                 graphs: get_strs(input)?,
@@ -370,6 +430,10 @@ impl Inspection {
                 })?,
                 plugins: get_strs(input)?,
             }),
+            5 => {
+                let (nodes, next) = super::nodes::decode_page(input)?;
+                Inspection::Nodes { nodes, next }
+            }
             tag => return Err(bad("inspection", u32::from(tag))),
         })
     }
@@ -419,8 +483,9 @@ impl TraceEntry {
     }
 }
 
-/// A successful answer.
+/// A successful answer. A later build may add variants, so a match needs a wildcard arm.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Reply {
     Pong {
         version: u32,
@@ -462,6 +527,8 @@ pub enum Reply {
         hash: u64,
         bytes: Vec<u8>,
     },
+    /// A plugin was taken out.
+    PluginOut(PluginOut),
 }
 
 fn put_diagnostics(out: &mut Writer, items: &[Diagnostic]) -> Result<(), WireError> {
@@ -565,6 +632,14 @@ impl Reply {
                 out.u64(*hash);
                 out.bytes(bytes)?;
             }
+            Reply::PluginOut(taken) => {
+                out.u8(15);
+                out.str(&taken.name)?;
+                out.u32(taken.generation);
+                put_strs(out, &taken.nodes)?;
+                put_strs(out, &taken.backends)?;
+                out.bool(taken.library_closed);
+            }
         }
         Ok(())
     }
@@ -634,6 +709,13 @@ impl Reply {
                 hash: input.u64()?,
                 bytes: input.bytes()?,
             },
+            15 => Reply::PluginOut(PluginOut {
+                name: input.str()?,
+                generation: input.u32()?,
+                nodes: get_strs(input)?,
+                backends: get_strs(input)?,
+                library_closed: flag(input, "library closed flag")?,
+            }),
             tag => return Err(bad("reply", u32::from(tag))),
         })
     }

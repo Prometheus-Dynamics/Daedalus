@@ -12,7 +12,7 @@ use daedalus_wire::service::{
     StartConfig, StepSummary, StopMode, TelemetryEvent, TypedValue,
 };
 
-use super::runs::RunEntry;
+use super::runs::{OVERHEAD_WINDOW_CAP, RunEntry};
 use super::session::Session;
 use super::values::FeedRefusal;
 use super::{Engine, ServiceHost, lock};
@@ -20,6 +20,25 @@ use crate::report::BoundedNames;
 use crate::{HostError, LoadOptions, LoadedHost, ReloadError, ReloadReport};
 
 type Answer = Result<Reply, ServiceError>;
+
+/// The first host port of a run whose type refuses a copy, in the planner's words for it. The
+/// listener is built with and without the planner, so the words are written here.
+fn wire_copy_refusal(
+    registry: &daedalus_registry::Registry,
+    host: &crate::Host<'_>,
+) -> Option<String> {
+    host.port_infos().find_map(|info| {
+        let key = daedalus_types::TypeKey::shared(info.type_key).ok()?;
+        (registry.copy_rule(&key) == daedalus_types::CopyRule::Refused).then(|| {
+            std::format!(
+                "`{}` refuses a copy: the host port `{}` is fed or taken over the service wire, \
+                 which copies it",
+                key.as_str(),
+                info.name
+            )
+        })
+    })
+}
 
 fn refuse(code: ErrorCode, message: impl Into<String>) -> ServiceError {
     ServiceError::new(code, message)
@@ -99,11 +118,15 @@ impl ServiceHost {
             OpRef::Take { run, port } => return self.take(&self.run(*run)?, port),
             OpRef::Owned(op) => op,
         };
+        // Every op the wire knows is handled above the wildcard arm. A new op fails this until
+        // its arm is added and the count moved with it.
+        const _: () = assert!(daedalus_wire::service::OpKind::ALL.len() == 20);
         match op {
             Op::Ping => Ok(Reply::Pong {
                 version: daedalus_wire::service::SERVICE_VERSION,
             }),
             Op::LoadPlugin { path } => self.load_plugin(path).map(Reply::Plugin),
+            Op::TakeOutPlugin { name } => self.take_out_plugin(name).map(Reply::PluginOut),
             Op::PutGraph { name, json } => self.put_graph(space, name, json),
             Op::PatchGraph { graph, patch } => self.patch_graph(space, graph, patch),
             Op::Plan { graph, options } => self.plan(space, graph, options),
@@ -135,11 +158,19 @@ impl ServiceHost {
                 Ok(Reply::Ack)
             }
             Op::Stop { run, mode } => self.stop(&self.run(*run)?, *mode),
-            Op::Inspect { target } => self.inspect(space, target).map(Reply::Inspection),
+            Op::Inspect { target } => self
+                .inspect(space, target, session.cap)
+                .map(Reply::Inspection),
             Op::Cache {
                 action: CacheAction::Clear,
             } => self.clear_cache(),
             Op::Trace { limit } => Ok(Reply::Trace(lock(&self.trace).recent(*limit))),
+            // `Op` is non_exhaustive for consumers; this host handles every op its wire knows,
+            // which the count below holds it to.
+            other => Err(refuse(
+                ErrorCode::Unsupported,
+                std::format!("this host has no handler for op {:?}", other.kind()),
+            )),
         }
     }
 
@@ -152,14 +183,14 @@ impl ServiceHost {
             backends,
             plugins,
             loaded,
+            taken_out,
             ..
         } = &mut *engine;
-        let Some(loader) = plugins else {
-            return Err(refuse(ErrorCode::Unsupported, "this host loads no plugins"));
-        };
+        let loader = super::loader(plugins)?;
         let info = loader
             .load(path, registry, backends)
             .map_err(|reason| refuse(ErrorCode::PluginError, reason))?;
+        taken_out.remove(&info.name);
         if !loaded.contains(&info.name) {
             loaded.push(info.name.clone());
         }
@@ -177,13 +208,25 @@ impl ServiceHost {
                 0 => defaults.fault_reports,
                 reports => reports as usize,
             },
-            overhead_window: 0,
+            overhead_window: config.overhead_window as usize,
             fault_detail_bytes: defaults.fault_detail_bytes,
-            node_metrics: false,
+            node_metrics: config.node_metrics,
+            // The service has no wire field for the metric trace, so it keeps the default bound.
+            metric_trace: defaults.metric_trace,
         }
     }
 
     fn start(&self, session: &str, name: &str, config: &StartConfig) -> Answer {
+        if config.overhead_window > OVERHEAD_WINDOW_CAP {
+            return Err(refuse(
+                ErrorCode::InvalidRequest,
+                std::format!(
+                    "overhead_window {} is over the cap of {OVERHEAD_WINDOW_CAP} ticks, which \
+                     this host keeps for a run: a larger window is refused",
+                    config.overhead_window
+                ),
+            ));
+        }
         let limit = self.options().max_runs as usize;
         if limit > 0 && lock(&self.runs).len() >= limit {
             return Err(refuse(
@@ -191,12 +234,29 @@ impl ServiceHost {
                 std::format!("the host holds {limit} runs at once"),
             ));
         }
-        let bound = lock(&self.engine).bound(session, name, config)?;
-        let host = LoadedHost::load(bound, Self::load_options(config))
+        // The engine stays locked until the run is listed, so a plugin's take-out either sees
+        // the run and is refused, or comes first and this start finds its nodes gone.
+        let engine = lock(&self.engine);
+        let bound = engine.bound(session, name, config)?;
+        let uses = super::take_out::uses(&bound);
+        let mut host = LoadedHost::load(bound, Self::load_options(config))
             .map_err(|error| ServiceError::planning(error.to_string(), Vec::new()))?;
+        // A host port the service feeds or takes is copied over the wire: a type that refuses
+        // that is refused here, at plan, rather than at its first value.
+        if let Some(refused) = wire_copy_refusal(&engine.registry, host.host()) {
+            return Err(refuse(ErrorCode::Unsupported, refused));
+        }
         let run = self.next_run();
-        let entry = Arc::new(RunEntry::new(run, session, name, host, config.clone()));
+        let entry = Arc::new(RunEntry::new(
+            run,
+            session,
+            name,
+            host,
+            config.clone(),
+            uses,
+        ));
         lock(&self.runs).insert(run, entry);
+        drop(engine);
         Ok(Reply::Started { run })
     }
 
@@ -318,18 +378,24 @@ impl ServiceHost {
 
     fn reload(&self, session: &str, entry: &Arc<RunEntry>, name: &str) -> Answer {
         entry.live()?;
-        let config = lock(&entry.run).config.clone();
-        let bound = lock(&self.engine).bound(session, name, &config)?;
-        let report = lock(&entry.run)
-            .host
-            .reload(bound)
-            .map_err(|error| match error {
-                ReloadError::OtherBridges { .. } => {
-                    refuse(ErrorCode::InvalidRequest, error.to_string())
-                }
-                ReloadError::Load(_) => ServiceError::planning(error.to_string(), Vec::new()),
-            })?;
+        // The run first, then the engine, held through the reload as a start holds it, so a
+        // take-out never races the new steps in. Not the other way round: a tick holds the run,
+        // and the engine would wait on it for every session.
+        let mut run = lock(&entry.run);
+        let config = run.config.clone();
+        let engine = lock(&self.engine);
+        let bound = engine.bound(session, name, &config)?;
+        let uses = super::take_out::uses(&bound);
+        let report = run.host.reload(bound).map_err(|error| match error {
+            ReloadError::OtherBridges { .. } => {
+                refuse(ErrorCode::InvalidRequest, error.to_string())
+            }
+            ReloadError::Load(_) => ServiceError::planning(error.to_string(), Vec::new()),
+        })?;
+        drop(run);
         *lock(&entry.graph) = String::from(name);
+        *lock(&entry.uses) = uses;
+        drop(engine);
         Ok(Reply::Reloaded(carry(&report)))
     }
 
@@ -364,10 +430,21 @@ impl ServiceHost {
         })
     }
 
-    fn inspect(&self, session: &str, target: &InspectTarget) -> Result<Inspection, ServiceError> {
+    /// `cap` is the packet cap of the client that asks: an answer is kept under it.
+    fn inspect(
+        &self,
+        session: &str,
+        target: &InspectTarget,
+        cap: u32,
+    ) -> Result<Inspection, ServiceError> {
         Ok(match target {
             InspectTarget::Run(run) => Inspection::Run(self.run(*run)?.info()),
-            InspectTarget::Telemetry(run) => Inspection::Telemetry(self.run(*run)?.telemetry()),
+            InspectTarget::Telemetry(run) => {
+                // The answer is kept under the packet cap of the client that asks, and under the
+                // host's own bound when that is smaller.
+                let budget = self.telemetry_bytes.min(cap as usize);
+                Inspection::Telemetry(self.run(*run)?.telemetry(budget)?)
+            }
             InspectTarget::Graph(name) => self.inspect_graph(session, name)?,
             InspectTarget::Cache => self.inspect_cache()?,
             InspectTarget::Host => {
@@ -389,6 +466,28 @@ impl ServiceHost {
                         )
                         .collect(),
                 })
+            }
+            InspectTarget::Nodes {
+                plugin,
+                prefix,
+                after,
+                limit,
+            } => {
+                let query = super::nodes::NodeQuery {
+                    plugin: plugin.as_deref(),
+                    prefix: prefix.as_deref(),
+                    after: after.as_deref(),
+                    limit: *limit,
+                };
+                let budget = self.node_page_bytes.min(cap as usize);
+                let (nodes, next) = lock(&self.engine).node_page(&query, budget)?;
+                Inspection::Nodes { nodes, next }
+            }
+            other => {
+                return Err(refuse(
+                    ErrorCode::Unsupported,
+                    std::format!("this host has no answer for inspect target {other:?}"),
+                ));
             }
         })
     }

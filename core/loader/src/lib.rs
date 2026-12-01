@@ -10,14 +10,22 @@ mod adapter;
 mod bytes_move;
 mod codec;
 mod convert;
+mod copies;
+pub mod decl;
 mod entry;
 pub mod export;
+mod export_macros;
+#[cfg(not(daedalus_abi_baseline))]
+mod foreign;
 mod generation;
 mod open;
 mod owned;
+mod patch;
+mod pinned;
 mod pod;
 mod records;
 mod retry;
+mod set;
 
 pub use adapter::{CPU_WIRE, FROM_PLUGIN, PLUGIN_SPACE, PluginBackend, TO_PLUGIN};
 #[cfg(not(daedalus_abi_baseline))]
@@ -44,3 +52,4 @@ pub use open::LoadError;
 pub use owned::{bytes_copied, bytes_released};
 pub use pod::{PodBlock, PodError};
 pub use retry::{Retry, load_with_retry};
+pub use set::{PluginSet, TakenPlugin};

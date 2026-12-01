@@ -35,7 +35,7 @@ pub(crate) fn derive(input: DeriveInput) -> Result<TokenStream> {
     });
     Ok(quote! {
         impl #p::FromLiteral for #name {
-            fn from_literal(value: &#p::Literal) -> ::core::result::Result<Self, #p::Error> {
+            fn from_literal(value: &#p::Literal<'_>) -> ::core::result::Result<Self, #p::Error> {
                 let #p::Literal::Struct(fields) = value else {
                     return ::core::result::Result::Err(#p::Error::new(
                         #p::Code::InvalidLiteral,

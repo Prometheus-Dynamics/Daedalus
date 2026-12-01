@@ -246,26 +246,15 @@ fn conversion(
     meta: Conversion,
     path: &Path,
 ) -> Result<OwnedDecl, LoadError> {
-    Ok(OwnedDecl {
+    let mut decl = OwnedDecl::new(
         id,
-        source: path.display().to_string(),
-        inputs: vec![OwnedPort {
-            name: "in".to_owned(),
-            ty: TypeRef::Key(type_key(input, path)?),
-            optional: false,
-        }],
-        outputs: vec![OwnedPort {
-            name: "out".to_owned(),
-            ty: TypeRef::Key(type_key(output, path)?),
-            optional: false,
-        }],
-        body: OwnedBody {
-            backend: backend.to_owned(),
-            text: text.to_owned(),
-            code: None,
-        },
-        conversion: Some(meta),
-    })
+        path.display().to_string(),
+        vec![OwnedPort::new("in", TypeRef::Key(type_key(input, path)?))],
+        vec![OwnedPort::new("out", TypeRef::Key(type_key(output, path)?))],
+        OwnedBody::text(backend, text),
+    );
+    decl.conversion = Some(meta);
+    Ok(decl)
 }
 
 fn type_key(text: &str, path: &Path) -> Result<TypeKey, LoadError> {

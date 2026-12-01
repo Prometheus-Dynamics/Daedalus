@@ -1,5 +1,5 @@
 pong version=1
-plugin name="dylib-fixture" generation=1 nodes=["fixture.pass","fixture.boom","fixture.abort","fixture.handover","fixture.pass_bytes","fixture.copy_cell","fixture.gated","fixture.chatty"] backends=["fixture.cpu"]
+plugin name="dylib-fixture" generation=1 nodes=["fixture.pass","fixture.boom","fixture.abort","fixture.handover","fixture.pass_bytes","fixture.copy_cell","fixture.gated","fixture.chatty","fixture.ticket_handover","fixture.ticket_pass","fixture.number_pass"] backends=["fixture.cpu"]
 graph name="boom" diagnostics=[]
 watching 1
 started run=1

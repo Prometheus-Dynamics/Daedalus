@@ -9,12 +9,23 @@ use std::vec::Vec;
 use daedalus_runner::owned_run::CancelHandle;
 use daedalus_runner::{RunError, TickReport};
 use daedalus_wire::service::{
-    ErrorCode, FaultEvent, PortInfo, RunBrief, RunId, RunInfo, RunState, ServiceError, StartConfig,
-    TelemetryInfo, TelemetryLevel, TelemetryRow,
+    ErrorCode, FaultEvent, MetricRow, PortInfo, RunBrief, RunId, RunInfo, RunState, ServiceError,
+    StartConfig, TelemetryInfo, TelemetryLevel, TelemetryRow, telemetry_answer_len,
 };
 
 use super::lock;
 use crate::{Dir, HostError, Level, LoadedHost, Telemetry};
+
+/// The most ticks of overhead a run may keep, `StartConfig::overhead_window`. A window keeps one
+/// sample a tick, of `TickSample` (24 bytes), and is sized once when the plan loads, so this
+/// cap bounds it at 1.5 MiB a run: the most a client can ask one run to hold. A larger value is
+/// refused when the run starts, and the refusal names the value and this cap.
+pub const OVERHEAD_WINDOW_CAP: u32 = 65_536;
+
+/// Most bytes a telemetry answer takes as a packet, unless the host is built with another bound.
+/// The answer is kept under the packet cap of the client that asks too. The metric rows fill
+/// it up to this; the rest are counted in `metrics_omitted`.
+pub const TELEMETRY_BYTES: usize = 1024 * 1024;
 
 /// The graph and the totals of one run.
 pub(crate) struct Run {
@@ -31,6 +42,9 @@ pub(crate) struct RunEntry {
     pub(crate) id: RunId,
     pub(crate) session: String,
     pub(crate) graph: Mutex<String>,
+    /// The backends the run's steps were compiled by, sorted: what a plugin's take-out is
+    /// refused over. Set under the engine's lock, where the run starts and reloads.
+    pub(crate) uses: Mutex<Vec<String>>,
     cancel: CancelHandle,
     cancelled: AtomicBool,
     stopped: AtomicBool,
@@ -59,11 +73,13 @@ impl RunEntry {
         graph: &str,
         host: LoadedHost,
         config: StartConfig,
+        uses: Vec<String>,
     ) -> RunEntry {
         RunEntry {
             id,
             session: String::from(session),
             graph: Mutex::new(String::from(graph)),
+            uses: Mutex::new(uses),
             cancel: host.cancel_handle(),
             cancelled: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
@@ -76,6 +92,17 @@ impl RunEntry {
                 skipped: 0,
             }),
         }
+    }
+
+    /// The words a refused take-out names the run with: its graph, number and state.
+    pub(crate) fn named(&self) -> String {
+        let state = match self.state() {
+            RunState::Running => "running",
+            // Cancelled and not stopped: no longer stepped, and still loaded.
+            RunState::Cancelled => "cancelled and still loaded",
+            RunState::Stopped => "stopping",
+        };
+        std::format!("`{}` (run {}, {state})", lock(&self.graph), self.id)
     }
 
     pub(crate) fn state(&self) -> RunState {
@@ -221,7 +248,9 @@ impl RunEntry {
         }
     }
 
-    pub(crate) fn telemetry(&self) -> TelemetryInfo {
+    /// The run's telemetry, at most `budget` bytes as an answer: the metric rows fill up to it,
+    /// and the rest are counted in `metrics_omitted`. See [`TELEMETRY_BYTES`].
+    pub(crate) fn telemetry(&self, budget: usize) -> Result<TelemetryInfo, ServiceError> {
         let mut run = lock(&self.run);
         let wanted = run.config.telemetry;
         let covers: Vec<Vec<String>> = run
@@ -247,7 +276,7 @@ impl RunEntry {
                 bytes: row.bytes,
             })
             .collect();
-        TelemetryInfo {
+        let mut info = TelemetryInfo {
             run: self.id,
             level: wanted,
             tick: run.tick,
@@ -255,7 +284,15 @@ impl RunEntry {
             faults: run.faults,
             skipped: run.skipped,
             rows,
+            ..TelemetryInfo::default()
+        };
+        // Metrics come at the detailed level and above, and only for a run loaded to keep them.
+        let detailed = matches!(wanted, TelemetryLevel::Detailed | TelemetryLevel::Trace);
+        if detailed && run.config.node_metrics {
+            let rows = run.host.metric_rows();
+            fill_metrics(&mut info, rows, budget)?;
         }
+        Ok(info)
     }
 
     /// How many values wait in the run's host ports.
@@ -263,4 +300,38 @@ impl RunEntry {
         let mut run = lock(&self.run);
         run.host.host().port_infos().map(|port| port.queued).sum()
     }
+}
+
+/// Fills `info`'s metric rows, in order, while the answer stays within `budget` bytes. A row
+/// that does not fit stops the fill: it and the rest are counted in `metrics_omitted`, so the
+/// rows sent and the count add up to every row the run has. Nothing is dropped silently, and the
+/// reply is never failed for its metrics.
+fn fill_metrics(
+    info: &mut TelemetryInfo,
+    rows: Vec<crate::MetricRow>,
+    budget: usize,
+) -> Result<(), ServiceError> {
+    let total = rows.len();
+    let mut used = telemetry_answer_len(info).map_err(|error| ServiceError::from_wire(&error))?;
+    for row in rows {
+        let wire = MetricRow::new(
+            row.node,
+            row.name,
+            row.unit.word(),
+            row.sum,
+            row.count,
+            row.max,
+        );
+        let len = wire
+            .wire_len()
+            .map_err(|error| ServiceError::from_wire(&error))?;
+        if used.saturating_add(len) > budget {
+            break;
+        }
+        used += len;
+        info.metrics.push(wire);
+    }
+    let omitted = total - info.metrics.len();
+    info.metrics_omitted = u32::try_from(omitted).unwrap_or(u32::MAX);
+    Ok(())
 }

@@ -44,6 +44,8 @@ pub enum PlanError {
         id: String,
         reason: String,
     },
+    /// The plan would copy a value of a type that refuses a copy.
+    Copy(Box<crate::copy::CopyError>),
     Encode(daedalus_plan::PlanError),
     Write(std::io::Error),
     /// The plan has a part a made plan doesn't carry.
@@ -71,6 +73,7 @@ impl fmt::Display for PlanError {
             PlanError::TransferUnavailable { id, reason } => {
                 write!(f, "transfer `{id}`: {reason}")
             }
+            PlanError::Copy(error) => error.fmt(f),
             PlanError::Encode(error) => write!(f, "couldn't encode the plan: {error:?}"),
             PlanError::Write(error) => write!(f, "couldn't write the plan: {error}"),
             PlanError::MadeUnavailable { node, reason } if node.is_empty() => {
@@ -103,6 +106,9 @@ pub struct Planned {
     pub(crate) backend_versions: Vec<u64>,
     /// What each backend declared when the plan was made, for a made plan to check on a host.
     pub(crate) backend_decls: Vec<u64>,
+    /// The readable memory spaces each backend declares, by backend rank, for an explanation's
+    /// concerns to say where a node could have run.
+    pub(crate) backend_spaces: Vec<Vec<String>>,
 }
 
 impl Planned {
@@ -349,6 +355,8 @@ pub fn plan(
         fifo_capacity: config.fifo_capacity,
     })
     .map_err(PlanError::Regions)?;
+    crate::copy::check_decodes(&solved, &regions, registry)
+        .map_err(|error| PlanError::Copy(Box::new(error)))?;
     let stitched = stitch(&regions, &types);
     let nested = control
         .as_ref()
@@ -368,6 +376,16 @@ pub fn plan(
         backend_decls: backends
             .iter()
             .map(|b| daedalus_made::declaration(*b))
+            .collect(),
+        backend_spaces: backends
+            .iter()
+            .map(|b| {
+                b.memory()
+                    .into_iter()
+                    .filter(|space| space.readable)
+                    .map(|space| space.id.into_owned())
+                    .collect()
+            })
             .collect(),
     };
     check_form(&planned.regions, &backends, config.form)?;

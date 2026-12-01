@@ -788,6 +788,7 @@ impl Backend for SourceBackend {
                 absorbed: Vec::new(),
                 may_pend: false,
                 decodes: Vec::new(),
+                ..Default::default()
             }],
         })
     }

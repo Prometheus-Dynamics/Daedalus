@@ -8,7 +8,8 @@
 use core::ptr::{self, NonNull};
 
 use daedalus_abi::{
-    HandedRecord, Handle, SharedBytes, Slot, SlotState, handed_release, handed_retain,
+    ForeignRecord, HandedRecord, Handle, SharedBytes, SharedForeign, Slot, SlotState,
+    foreign_release, foreign_retain, handed_release, handed_retain,
 };
 use daedalus_types::{SlotIndex, SpaceIndex, TypeIndex};
 use daedalus_value::{InlineBytes, Owner, OwnerKind, Value};
@@ -50,6 +51,17 @@ pub fn encode(value: Value, buf: &mut InlineCell) -> Result<Slot, Untyped> {
             (
                 fields.bytes.ptr.cast_mut(),
                 fields.bytes.len,
+                record.as_ptr().expose_provenance(),
+            )
+        }
+        Owner::Foreign(shared) => {
+            // The count moves into the cell: `data` is the handle's data, and `cap` the record.
+            let record = shared.into_record();
+            // SAFETY: the count just moved here keeps the record live.
+            let data = unsafe { record.as_ref() }.handle.data();
+            (
+                data.cast::<u8>().cast_mut(),
+                0,
                 record.as_ptr().expose_provenance(),
             )
         }
@@ -123,6 +135,15 @@ pub unsafe fn decode(slot: &Slot) -> Value {
             // SAFETY: the count `record` names moves from the cell into the value.
             Owner::Handed(unsafe { SharedBytes::from_record(record) })
         }
+        x if x == kind_word(OwnerKind::Foreign) => {
+            // SAFETY: a foreign cell's `cap` is the record it holds one count on, so it is
+            // non-null, and the cell's count moves into the returned value.
+            let record = unsafe {
+                NonNull::new_unchecked(ptr::with_exposed_provenance_mut::<ForeignRecord>(slot.cap))
+            };
+            // SAFETY: the count `record` names moves from the cell into the value.
+            Owner::Foreign(unsafe { SharedForeign::from_record(record) })
+        }
         x if x == kind_word(OwnerKind::Host) => {
             Owner::Host(Handle::new(slot.data.addr() as u32, slot.len as u32))
         }
@@ -145,13 +166,31 @@ pub unsafe fn decode(slot: &Slot) -> Value {
             // SAFETY: the caller's reference moves into the rebuilt `Arc`.
             Owner::Typed(unsafe { (ops.rebuild)(slot.data) })
         }
-        _ => Owner::Static(&[]),
+        // Every cell that reaches here was written by this build, or checked where it crossed in
+        // (a plugin's outputs are, by the loader). An owner word this build doesn't know would be
+        // read as nothing, so it stops here, named, instead.
+        word => unknown_owner(word),
     };
     Value {
         ty: TypeIndex(slot.type_index),
         space: SpaceIndex(slot.space as u16),
         owner,
     }
+}
+
+#[cold]
+#[inline(never)]
+fn unknown_owner(word: u32) -> ! {
+    panic!("a cell has owner word {word}, which this build does not know")
+}
+
+/// The owner word of a value behind an `Arc` of the build that wrote the cell: only that build
+/// can rebuild it, or drop it.
+pub const OWNER_TYPED: u32 = OwnerKind::Typed as u32;
+
+/// Whether an owner word is one this build knows.
+pub fn known_owner(word: u32) -> bool {
+    word <= OwnerKind::Foreign as u32
 }
 
 /// Whether a raw slot holds a typed payload.
@@ -167,6 +206,11 @@ pub(crate) fn is_typed(slot: &Slot) -> bool {
 /// `slot` must be a `Full` entry that owns its reference, and nothing else may release it.
 // SAFETY: the caller upholds the `# Safety` contract documented above.
 pub unsafe fn release(slot: &Slot) {
+    if slot.owner == kind_word(OwnerKind::Foreign) {
+        // SAFETY: the slot owns the count on its record, and the caller releases it only once.
+        unsafe { foreign_release(ptr::with_exposed_provenance_mut::<ForeignRecord>(slot.cap)) };
+        return;
+    }
     if slot.owner == kind_word(OwnerKind::Handed) {
         // SAFETY: the slot owns the count on its record, and the caller releases it only once.
         unsafe { handed_release(ptr::with_exposed_provenance_mut::<HandedRecord>(slot.cap)) };
@@ -299,6 +343,11 @@ mod typed {
 ///
 /// `slot` must be a `Full` queue entry or a cell the caller owns.
 pub unsafe fn retain(slot: &Slot) {
+    if slot.owner == kind_word(OwnerKind::Foreign) {
+        // SAFETY: the slot owns a count on a live record, and `retain` takes another.
+        unsafe { foreign_retain(ptr::with_exposed_provenance::<ForeignRecord>(slot.cap)) };
+        return;
+    }
     if slot.owner == kind_word(OwnerKind::Handed) {
         // SAFETY: the slot owns a count on a live record, and `retain` takes another.
         unsafe { handed_retain(ptr::with_exposed_provenance::<HandedRecord>(slot.cap)) };

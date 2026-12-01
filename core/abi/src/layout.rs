@@ -9,13 +9,18 @@
 
 use core::mem::{align_of, offset_of, size_of};
 
+#[cfg(not(daedalus_abi_baseline))]
+use crate::foreign::ForeignEntry;
 use crate::foreign::{ForeignHandle, ForeignInterfaceInfo, ForeignOwner};
+use crate::foreign_cell::ForeignRecord;
 use crate::shape::{AbiDesc, FieldInfo, ShapeDesc, ShapeInfo};
 use crate::{
     AbiVersion, BackendTable, BoundaryPort, BytesC, CodecC, ConstC, DetailSink, Fence, FencePoll,
     HandedRecord, Handle, InnerEdgeC, MetricCell, NodeC, PluginEntry, PortC, RegionView, Slot,
     Slots, Status, Step, StepCx, StepEnd, Text, UnitOut,
 };
+#[cfg(not(daedalus_abi_baseline))]
+use crate::{DecodeC, PatchC, TypeRuleC};
 
 /// FNV-1a over the words, each as little-endian bytes.
 pub const fn layout_hash(words: &[u64]) -> u64 {
@@ -93,7 +98,7 @@ pub const SHAPES: &[ShapeInfo] = shapes! {
     6 frozen Slots { cells, len, reserved }
     7 frozen DetailSink { context, write }
     #[cfg(not(daedalus_abi_baseline))]
-    8 growable StepCx { at, reason_len, reason, cancel, progress, flags, code, now_ns, handover | detail, step, metrics_len, metrics, handover_more, handover_more_len }
+    8 growable StepCx { at, reason_len, reason, cancel, progress, flags, code, now_ns, handover | detail, step, metrics_len, metrics, handover_more, handover_more_len, foreign_more, foreign_more_len }
     #[cfg(daedalus_abi_baseline)]
     8 growable StepCx { at, reason_len, reason, cancel, progress, flags, code, now_ns, handover }
     9 frozen StepEnd { }
@@ -104,10 +109,13 @@ pub const SHAPES: &[ShapeInfo] = shapes! {
     14 frozen ForeignHandle { data, vtable, interface, owner }
     15 frozen Text { ptr, len }
     16 frozen PortC { name, key, optional }
+    #[cfg(not(daedalus_abi_baseline))]
+    17 growable NodeC { id, source, backend, text, inputs, input_count, outputs, output_count | decl, decl_len }
+    #[cfg(daedalus_abi_baseline)]
     17 growable NodeC { id, source, backend, text, inputs, input_count, outputs, output_count }
     18 frozen BoundaryPort { node, port, reserved, type_index, slot }
     #[cfg(not(daedalus_abi_baseline))]
-    19 growable RegionView { nodes, node_count, inputs, input_count, outputs, output_count | consts, const_count, reason, reason_cap, reason_len, edges, edge_count }
+    19 growable RegionView { nodes, node_count, inputs, input_count, outputs, output_count | consts, const_count, reason, reason_cap, reason_len, edges, edge_count, decodes, decode_cap, decode_words, decode_words_cap, decode_len, patch }
     #[cfg(daedalus_abi_baseline)]
     19 growable RegionView { nodes, node_count, inputs, input_count, outputs, output_count }
     20 frozen UnitOut { step, node, reserved }
@@ -115,12 +123,24 @@ pub const SHAPES: &[ShapeInfo] = shapes! {
     22 growable CodecC { key, value_key, wire_key, backend, layout, cost, lossy, to_value, from_value, to_bytes, from_bytes }
     23 frozen BytesC { ptr, len, data, release }
     24 frozen HandedRecord { refs, bytes, keep, keep_drop, recycle, home }
+    #[cfg(not(daedalus_abi_baseline))]
+    25 growable PluginEntry { name, nodes, node_count, backends, backend_count, codecs, codec_count, produce, release | refusal, type_rules, type_rule_count }
+    #[cfg(daedalus_abi_baseline)]
     25 growable PluginEntry { name, nodes, node_count, backends, backend_count, codecs, codec_count, produce, release }
     26 frozen ShapeDesc { id, size, extent, fields, needs, hash }
     27 frozen AbiDesc { shapes, count, reserved }
     28 frozen MetricCell { sum, count, max }
     29 frozen ConstC { node, reserved, port, value, len }
     30 frozen InnerEdgeC { from_node, to_node, from_port, to_port, reserved }
+    31 frozen ForeignRecord { refs, handle, keep, keep_drop, recycle, home }
+    #[cfg(not(daedalus_abi_baseline))]
+    32 frozen ForeignEntry { info, vtable }
+    #[cfg(not(daedalus_abi_baseline))]
+    33 frozen DecodeC { node, port, ty, reason }
+    #[cfg(not(daedalus_abi_baseline))]
+    34 frozen PatchC { data, offer, reads, release }
+    #[cfg(not(daedalus_abi_baseline))]
+    35 frozen TypeRuleC { key, rule, reserved }
 };
 
 const COUNT: usize = SHAPES.len();

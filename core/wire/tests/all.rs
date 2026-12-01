@@ -9,12 +9,16 @@ mod alloc;
 mod any_type;
 #[path = "by_reference.rs"]
 mod by_reference;
+#[path = "checked_decode.rs"]
+mod checked_decode;
 #[path = "corpus.rs"]
 mod corpus;
 #[path = "service.rs"]
 mod service;
 #[path = "service_additive.rs"]
 mod service_additive;
+#[path = "service_nodes.rs"]
+mod service_nodes;
 mod service_support;
 #[path = "wire_form.rs"]
 mod wire_form;

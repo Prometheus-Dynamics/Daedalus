@@ -44,8 +44,12 @@ built as a `cdylib`, depends on `daedalus-cpu-plugin`, and adds one line:
 daedalus_cpu_plugin::export_nodes!("acme-nodes", NODES);
 ```
 
-`NODES` is the array of node records the crate registers when it is linked into a host. The
-plugin carries the CPU backend with it, as a backend of its own under the plugin's name, and
+`NODES` is the array of node records the crate registers when it is linked into a host, a
+`const`. An entry names a port's type by its key, so every port of an exported node needs a
+type with a key of its own: a list, an option, a tuple or a map has none, and `export_nodes!`
+fails the plugin's build on one. A plugin built some other way that can't declare a node
+refuses at load in words, which the host returns as `LoadError::Declined`; it never aborts the
+host. The plugin carries the CPU backend with it, as a backend of its own under the plugin's name, and
 builds each node's step itself. Nothing about the compiler that built the host has to match:
 the check at load is the one every plugin gets. `testing/crates/node-plugin` is such a crate,
 and its tests load it beside the same nodes linked in.
@@ -59,7 +63,9 @@ What such a node gets, and what it does not yet:
   anything else as its wire form. So a type on such a port needs `#[derive(WireForm)]`, and a
   node with one of a type that has none is refused in words: ``output `kept` of np.keep is read
   by a node outside this plugin: the edge crosses the plugin's boundary, but Kept has no
-  crossing form``.
+  crossing form``. The planner adds who reads it, which the plugin can't know: `; read by
+  t.weigh.kept`. Any backend's refusal that names an output as ``output `<port>` of <node>``
+  gets the readers of that output outside its region appended this way.
 - An edge between two nodes of the same plugin, whose value nothing outside the plugin reads,
   carries the Rust value as it is: both ends are the plugin's own code. The host hands the
   plugin these edges with the view it compiles. The value goes in a box of the plugin's own,
@@ -75,15 +81,41 @@ What such a node gets, and what it does not yet:
   of, a list or a tuple, has no name an entry can carry.
 - A constant the graph gives an input reaches the node: the host hands the plugin each
   constant of the region's nodes with the view it compiles, in the form a stored plan keeps it,
-  and the node's step decodes it as a linked step does. A config does not reach it yet: the
-  entry does not carry a config's fields, so the planner refuses a config for such a node.
-  A constant changed while the graph runs (`patch_const`) is not offered to the plugin yet, and
-  is refused as one no step reads.
+  and the node's step decodes it as a linked step does. A config reaches it as it reaches a
+  linked node: the planner folds the graph's config and each field set by its own name into
+  the node's `config` constant, with the declared defaults for the rest.
+- A constant changed while the graph runs (`LoadedHost::patch_const`) reaches the node as it
+  reaches the node linked. The node's step registers how each of its constants and its config
+  is decoded, as a linked step does, and the plugin's compile hands the host a `PatchC`
+  (`daedalus_abi`) in the view's `patch` room. The host offers the value through it in the form
+  a stored plan keeps it; the step decodes it there and then, so a value that doesn't fit is
+  refused in the node's own words and the old one stays; and the next tick sees it, with the
+  node's state kept. A config is patched whole. The offer may come from any host thread while
+  the step runs, and lands whole on a later tick. A panic decoding it is caught in the plugin
+  and refuses the value in words (`the plugin panicked taking the value: ...`); nothing unwinds
+  across. The host releases the `PatchC` once, and an offer after the step is gone finds no
+  reader. A plugin built before this has no `patch` in its view's shape, and a patch of its
+  node's constant is refused: `` `<plugin>` was built before constants could be patched
+  across; build it again ``.
 - A plugin that cannot build a node's step says why, and the words reach the host's refusal:
   `backend node-plugin refused: np.sum takes a fan-in, which a plugin's node cannot yet`.
-- The entry carries a node's id and its ports' names, type keys and whether each may stay
-  unwired. Labels, defaults, config fields and metrics are not declared, so a host lists no
-  metrics for such a node and the node's reports go nowhere.
+- The entry carries each node's whole declaration: its id, summary and description, when it
+  fires, whether it is reusable and shareable, its ports' names, type keys, labels, units,
+  groups, descriptions, defaults, rules (min, max, step, odd, policy), sources, access, and
+  whether each may stay unwired or give nothing, its config and the config's fields, its
+  fan-in and its metrics. The host registers it as it registers the same node linked, field
+  for field, so a host lists the node's metrics and gives the body its cells. It crosses as
+  tagged bytes beside the node's ports (`daedalus_loader::decl`): a tag the host does not know
+  is skipped, a tag absent is that field's empty value, and the host refuses malformed bytes
+  in words naming the node and the field. Where it is declared and who provides it are the
+  plugin's: its name, with no version. A config's own check (`#[validate]`) is code and does
+  not cross, but its result does: the entry runs each config's `self_check` as it is written,
+  and each fault crosses with the config, so `Registry::config_faults` reports a plugin's node
+  in the words it uses for the node linked. A plugin built before faults crossed sends none:
+  its configs read as having no fault, which means no check ran, not that one passed. A plugin
+  built before declarations crossed gives its nodes' ports alone, and a
+  graph that gives such a node a config is refused: `` `<plugin>` was built before node
+  declarations crossed; build it again ``.
 - No fan-in. No merging with other nodes, of the host or of the plugin: each node is a step.
   No blob or source form.
 - Cost, in instructions a tick (`testing/crates/node-plugin/examples/measure.rs`): one node
@@ -107,8 +139,9 @@ A shape is one of two kinds (`core/abi/src/layout.rs` lists them):
 
 - **Frozen**: passed by value, or in an array the other side walks with its own stride. `Slot`,
   `Slots`, `Step`, `Fence`, `Text`, `PortC`, `BoundaryPort`, `ConstC`, `UnitOut`, `BytesC`,
-  `HandedRecord`, `DetailSink`, `Status`, `Handle`, the foreign-value handles, and the
-  descriptors themselves. A frozen shape has to be the same on both sides.
+  `HandedRecord`, `DetailSink`, `Status`, `Handle`, the foreign-value handles and their
+  `ForeignRecord`, `TypeRuleC` (a type a plugin declares a copy rule for), and the descriptors
+  themselves. A frozen shape has to be the same on both sides.
 - **Growable**: a single value passed by pointer, or a table read through the size its maker
   declares. `StepCx`, `PluginEntry`, `RegionView`, and the plugin's `NodeC`, `BackendTable` and
   `CodecC` tables. A growable shape gains fields only at its end, and a field added later
@@ -135,14 +168,71 @@ A test pins every frozen shape and the required start of every growable one
 (`core/abi/tests/abi.rs`), so a change that would break plugins already built is a visible edit
 to that table, with the shape's name on the line.
 
+## What a plugin says about copies
+
+`PluginEntry` ends with two fields after its refusal words: `type_rules` and `type_rule_count`, a
+table of `TypeRuleC { key, rule, reserved }`. The `#[node]` export fills it with each type key that
+one of the plugin's ports refuses a copy of (`#[type_rules(copy = "refused")]`, [foreign-values.md](foreign-values.md#a-type-that-refuses-a-copy)),
+each key once. `rule` is `RULE_ALLOWED` (0) or `RULE_REFUSED` (1). A rule value the host doesn't
+know reads as refused, the stricter one, so a plugin built against a newer host can't be copied
+more freely than it declared. Only refused keys are listed.
+
+The loader reads the table when the entry has the fields, and calls `refuse_copy` on the registry
+each of the plugin's nodes joins into. The refusals are a union: a host's own refusal of a key
+stays, and a plugin that allows a key doesn't lift it. The plugin's key strings are its own static
+text; `release_entry` frees only the table, as it does the other tables.
+
+An entry that ends before these fields declares nothing, and loads as it did: a plugin built
+before the rule, and a C or C++ plugin, whose `PluginEntry` header has no such fields. A host that
+refuses a key a plugin doesn't declare refuses it by its own `refuse_copy`. The C header is not
+changed for these fields; that is the user's branch's to take.
+
+Where a plugin can't say how its port reads a value, the planner decides from the graph. A plugin
+built before decodes were reported says nothing of them, so a value of a refused type that reaches
+one of its ports in another form is refused at plan, named: a conversion of a refused value is a
+copy. A port the value reaches in its own form runs as before.
+
 ## What crosses the boundary
 
 - Only `repr(C)` data. A plugin's strings are copied into host storage at load.
 - A node's inputs and outputs are cells. Plain data of 16 bytes or less is in place, and anything
-  larger is bytes behind a shared handle. A plugin never hands the host memory to free.
+  larger is bytes the plugin hands over. A plugin never hands the host memory to free: see
+  "Who frees what" below.
 - A plugin's node can hand bytes to the host without a copy. See "Handing bytes over" below.
 - A panic in a plugin's node does not cross. It is a fault of that step: the tick goes on and the
   host keeps running.
+
+## Who frees what
+
+Two builds may lay a Rust value out differently, and each may have its own heap (a
+`#[global_allocator]`). So nothing the host frees, clones or drops is a plugin's `Arc`, `Vec`,
+`Box` or `String`: every value a plugin made goes back through a function of the plugin's own.
+These are all the places the host lets go of something a plugin made:
+
+| What the plugin made | How the host holds it | How it is let go of |
+|---|---|---|
+| Bytes a node hands over (`OWNER_HANDED`, see below), a `#[node]` output's wire form read past the plugin among them | a counted record of the host's | the plugin's `release`, once, from the record's last count |
+| A value two of the plugin's nodes pass between them | a counted record of the host's, around a box of the plugin's | the plugin's `release` |
+| A foreign handle (`OWNER_FOREIGN`, [foreign-values.md](foreign-values.md#across-a-plugin-boundary)) | a counted record of the host's | the release in the handle's own table |
+| A step's state | the `Step`'s `data` | the step's `release`, when the graph's step goes |
+| Bytes `produce` made | a counted record of the host's | the plugin's `release`, from the record's last count |
+| The entry: node and port lists, the copy rules, strings | read once at load; the strings are copied | `release_entry`, the plugin's |
+| A fault's words | copied out of the step's context | nothing to free |
+
+A codec conversion writes into memory the host lends it, and plain data in a cell (`OWNER_INLINE`)
+is copied out when the step returns: neither is the plugin's to free.
+A cell a plugin wrote with owner word 5, a value behind an `Arc` of its own build, is refused,
+named (`the plugin wrote owner word 5 on output 0, a value only the plugin's build can hold`):
+the host would rebuild it and drop it as its own. A cell with owner word 4, bytes behind an
+`Arc<[u8]>`, is what a plugin built before the hand-over of a wire form wrote, and what one
+writes for a host that lent it no room for that output: the host still frees it with its own
+`Arc`, which is sound only while both builds use the system allocator.
+
+`testing/crates/node-plugin` installs a heap that marks each block with the build that made it
+(`daedalus_abi::counting::OwnHeap`), so a block one build frees that another made is counted.
+`the_host_frees_nothing_the_plugin_made_and_the_plugin_nothing_the_host_made` runs every kind of
+output a plugin's node gives, to the host and inside the plugin, holds more of them than a node
+keeps, and checks that neither build freed a block of the other's.
 
 ## Handing an input on
 
@@ -169,6 +259,13 @@ When the step returns, the loader turns the cell into a counted record that the 
 record comes from a pool made when the backend loaded. When the pool has none to spare, the host
 copies the bytes, calls the plugin's `release` straight away, and counts the copy. Either way the
 host sees the bytes at the same address the plugin gave, and reads them without a copy.
+
+The one case that isn't copied is a value of a type that refuses a copy (see "What a plugin says
+about copies"). With the pool spent, the step faults, named, instead: the plugin's `release` is
+called once, straight away, nothing is copied, and the output cell is left empty. The words are
+`` `acme:ticket` refuses a copy: the hand-over pool is spent ``. The loader knows which outputs
+refuse from the entry's rules and the node's declared ports, so a plugin built before the rule
+copies every hand-over as it did.
 
 **The release may be called from any thread.** The host calls it once, on whichever thread drops
 the last count on the bytes: a graph's step, the host, or a backend's thread. A plugin's release
@@ -197,11 +294,47 @@ plugin.join(&mut registry)?;        // its nodes join the registry
 - A load that fails is a typed error. `load_with_retry` tries again with a delay that doubles
   from 250 ms and never exceeds 8 s, and stops only when it is told to.
 
+## Taking a plugin out
+
+A host that holds its plugins in a `PluginSet` takes one out by name:
+
+```rust
+let mut plugins = PluginSet::new();
+plugins.add(loader.open(path)?, &mut registry, &mut backends)?;
+// ...
+let taken = plugins.take_out("np", &mut registry, &mut backends);
+```
+
+- Every body on the plugin's backends leaves the registry (`Registry::take_out`), and with it
+  every node left with no body, the conversions its codecs made among them. A node that also has
+  a body of another backend stays, with that body.
+- Its backends leave the host's list, and the set lets go of it.
+- What stays: the declarations promoted when it loaded. They are text and constants, never the
+  plugin's code, kept by their content for the life of the process; the same plugin loaded again
+  finds them, so `promoted_declarations()` does not grow when it is taken out and loaded again.
+- The library closes when the last thing holding it is dropped. `library_closed` in the answer is
+  read once the host has let go of everything of it: false while a value of it is still held
+  somewhere (bytes it made, a handle it made, a value taken from one of its steps), and the
+  library then closes when that value is dropped.
+- It loads again afterwards as a new generation.
+
+A host takes a plugin out only while nothing it runs uses it: the service refuses a take-out while
+a run, going or cancelled and not yet stopped, holds a step of it, and names each one, for example
+"plugin `np` is in use by graphs `a` (run 1, running) and `b` (run 2, cancelled and still loaded):
+stop them first". A take-out never pulls a body out from under a graph. A start racing a take-out
+ends one of two ways: the start lists its run first and the take-out is refused naming it, or the
+take-out comes first and the start is refused naming the node that is gone.
+
 ## In the daemon
 
 `daedalusd` loads every library in its plugin directory at start, and `load_plugin` loads one
 on request. A library that fails to load is tried again in the background for as long as its
-file is there, and never stops the daemon. Every backend the daemon has comes from a plugin,
+file is there, and never stops the daemon. `take_out_plugin NAME` (`daedalus-ctl
+take-out-plugin NAME`) takes one out as above: the answer names its generation, the nodes and
+backends that went and whether the library closed; the plans the cache made with its backends go
+too, and a retry of the file it was loaded from stops. A name that is not loaded, or was taken
+out already, is refused as not loaded. A host that loads no plugins offers neither op and refuses
+both in the same words, and one built before the take-out answers it as an op it does not have. Every backend the daemon has comes from a plugin,
 except the process backend of a daemon built with the `workers` feature, which runs the worker
 programs its config names (see [ffi.md](ffi.md#workers-in-the-daemon)).
 A reload of a run after its plugin was loaded again moves the run onto the new generation, and

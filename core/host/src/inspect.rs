@@ -66,6 +66,7 @@ fn owner_name(owner: &Owner) -> &'static str {
         Owner::Shared(_) => "shared",
         Owner::Typed(_) => "typed",
         Owner::Handed(_) => "handed",
+        Owner::Foreign(_) => "foreign",
     }
 }
 

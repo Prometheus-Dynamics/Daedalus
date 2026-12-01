@@ -17,7 +17,7 @@ use daedalus_wire::service::{
     ServiceError, Severity, StartConfig,
 };
 
-use super::{Engine, ServiceHost, lock};
+use super::{CachedPlan, Engine, ServiceHost, lock};
 
 type Answer = Result<Reply, ServiceError>;
 
@@ -172,9 +172,9 @@ impl ServiceHost {
         };
         // An inspection is made from the plan itself, so it is planned again.
         if !options.inspect
-            && let Some(summary) = engine.cache.get(&key)
+            && let Some(cached) = engine.cache.get(&key)
         {
-            let mut summary = summary.clone();
+            let mut summary = cached.summary.clone();
             summary.graph = String::from(name);
             summary.cached = true;
             return Ok(Reply::Plan(summary));
@@ -207,21 +207,41 @@ impl ServiceHost {
                 false => None,
             },
         };
+        let mut used: Vec<String> = planned
+            .regions
+            .regions
+            .iter()
+            .filter_map(|region| planned.backend(region.formed.backend))
+            .map(|(id, _)| String::from(id))
+            .collect();
+        used.sort_unstable();
+        used.dedup();
         drop(planned);
         let mut stored = summary.clone();
         stored.explain = None;
-        engine.cache.insert(key, stored);
+        engine.cache.insert(
+            key,
+            CachedPlan {
+                summary: stored,
+                backends: used,
+            },
+        );
         Ok(Reply::Plan(summary))
     }
 
     pub(super) fn make_plan(&self, session: &str, name: &str, config: &StartConfig) -> Answer {
-        let planned = lock(&self.engine).plan_steps(session, name, config)?;
+        // Under the lock to the end, so a plugin is never taken out from under the steps
+        // planning compiled.
+        let engine = lock(&self.engine);
+        let planned = engine.plan_steps(session, name, config)?;
         let made = planned.made().map_err(|error| {
             ServiceError::planning(
-                lock(&self.engine).planning_text(error.to_string()),
+                engine.planning_text(error.to_string()),
                 diagnostics(&error.diagnostics()),
             )
         })?;
+        drop(planned);
+        drop(engine);
         let bytes =
             encode(&made).map_err(|error| refuse(ErrorCode::InvalidRequest, error.to_string()))?;
         Ok(Reply::Made {

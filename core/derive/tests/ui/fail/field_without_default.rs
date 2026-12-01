@@ -14,7 +14,7 @@ impl daedalus_registry::__private::Typed for NoDefault {
 }
 
 impl daedalus_types::FromLiteral for NoDefault {
-    fn from_literal(_: &daedalus_types::Literal) -> Result<Self, daedalus_types::Error> {
+    fn from_literal(_: &daedalus_types::Literal<'_>) -> Result<Self, daedalus_types::Error> {
         Ok(NoDefault)
     }
 }

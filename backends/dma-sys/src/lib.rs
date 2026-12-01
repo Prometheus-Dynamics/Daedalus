@@ -3,6 +3,7 @@
 #![cfg(target_os = "linux")]
 
 mod buf;
+mod foreign;
 mod heap;
 mod ident;
 mod pass;
@@ -12,6 +13,10 @@ mod uapi;
 use std::fmt;
 
 pub use buf::{Access, DmaBuf, DmaBufRef, Lent, Mapping};
+pub use foreign::{
+    BadDescriptor, BytesInterface, BytesTable, DmaBufInterface, DmaBufTable, LentDmaBuf,
+    LentMemory, NO_DMABUF, NotLent, lent_bytes, lent_dmabuf, lent_memory,
+};
 pub use heap::{DmaHeap, NoHeap};
 pub use ident::Identity;
 pub use pass::{MAX_FDS, recv_fds, send_fds};

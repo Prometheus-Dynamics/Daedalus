@@ -1,0 +1,5 @@
+error: cannot find attribute `r#type` in this scope
+ --> tests/ui/fail/copy_value_old_spelling.rs:4:3
+  |
+4 | #[r#type(copy = "refused")]
+  |   ^^^^^^

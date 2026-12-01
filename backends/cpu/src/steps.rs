@@ -33,8 +33,8 @@ pub use list_view::{ListView, list_viewed};
 pub use out_view::{OutSlot, OutView, Refused};
 #[cfg(feature = "alloc")]
 pub use setup::{
-    Consts, Lit, OutputNames, Setup, StepString, check_wire, consts_for, field, literal_bytes_kept,
-    read_config, store_const,
+    Consts, Lit, OutputNames, PortRules, Setup, StepString, check_wire, config_refusal, consts_for,
+    field, literal_bytes_kept, read_config, store_const,
 };
 
 /// In a build with no allocator there are no literals, so nothing can be decoded from one.
@@ -115,7 +115,42 @@ pub struct Kind<T: 'static> {
     /// Set when `T` has a wire form ([`daedalus_types::WireForm`]): how an output placed in
     /// `cpu.wire` is written and an input there is read.
     pub wire: Option<Wire<T>>,
+    /// Set when `T` is held by a foreign handle ([`daedalus_abi::ForeignTyped`]): the handle's
+    /// count is what a parameter takes and a result gives, in a host or across a plugin's
+    /// boundary, and the value behind it is never copied.
+    pub foreign: Option<Foreign<T>>,
 }
+
+/// How a type held by a foreign handle goes in and out of a cell.
+pub struct Foreign<T: 'static> {
+    pub from_shared: fn(daedalus_abi::SharedForeign) -> T,
+    pub into_shared: fn(T) -> daedalus_abi::SharedForeign,
+}
+
+impl<T> Clone for Foreign<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Foreign<T> {}
+
+/// Whether `T` is held by a foreign handle.
+pub struct ForeignOf<T>(PhantomData<T>);
+
+impl<T: daedalus_abi::ForeignTyped> ForeignOf<T> {
+    pub const FOREIGN: Option<Foreign<T>> = Some(Foreign {
+        from_shared: T::from_shared,
+        into_shared: T::into_shared,
+    });
+}
+
+/// The answer for a `T` that isn't held by a foreign handle.
+pub trait NotForeign<T: 'static> {
+    const FOREIGN: Option<Foreign<T>> = None;
+}
+
+impl<T: 'static> NotForeign<T> for ForeignOf<T> {}
 
 /// How a `T`'s wire form is written into a cell and read from one, by the type's own `WireForm`.
 pub struct Wire<T: 'static> {

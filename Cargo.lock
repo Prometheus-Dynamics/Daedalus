@@ -693,6 +693,7 @@ dependencies = [
 name = "daedalus-cpu"
 version = "3.0.1-dev"
 dependencies = [
+ "bumpalo",
  "daedalus-abi",
  "daedalus-backend",
  "daedalus-cpu-author",
@@ -780,6 +781,7 @@ dependencies = [
 name = "daedalus-dma-sys"
 version = "3.0.1-dev"
 dependencies = [
+ "daedalus-abi",
  "libc",
 ]
 
@@ -789,6 +791,7 @@ version = "3.0.1-dev"
 dependencies = [
  "daedalus-abi",
  "daedalus-backend",
+ "daedalus-dma-sys",
  "daedalus-runner",
  "daedalus-types",
 ]
@@ -1095,6 +1098,7 @@ name = "daedalus-macros"
 version = "3.0.1-dev"
 dependencies = [
  "daedalus-author-fixture",
+ "daedalus-derive",
  "daedalus-registry",
  "daedalus-types",
  "daedalus-value",
@@ -1123,6 +1127,7 @@ version = "3.0.1-dev"
 dependencies = [
  "daedalus-abi",
  "daedalus-backend",
+ "daedalus-client",
  "daedalus-cpu",
  "daedalus-cpu-author",
  "daedalus-cpu-plugin",
@@ -1135,6 +1140,8 @@ dependencies = [
  "daedalus-planner-tests",
  "daedalus-registry",
  "daedalus-types",
+ "daedalus-value",
+ "trybuild",
 ]
 
 [[package]]

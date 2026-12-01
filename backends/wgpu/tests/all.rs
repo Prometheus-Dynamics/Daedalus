@@ -16,6 +16,9 @@ mod host_bytes;
 #[path = "import_alignment.rs"]
 mod import_alignment;
 #[cfg(target_os = "linux")]
+#[path = "import_foreign.rs"]
+mod import_foreign;
+#[cfg(target_os = "linux")]
 #[path = "import_offset.rs"]
 mod import_offset;
 #[cfg(target_os = "linux")]

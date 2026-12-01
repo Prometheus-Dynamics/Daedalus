@@ -83,61 +83,156 @@ impl<T: DmaBufBacked> OwnedStep for ImportStep<T> {
             put_typed(out, UNSTAMPED.0, UNSTAMPED.1, storage);
             return StepEnd::Done;
         };
-        let (Ok(fd), Ok(own)) = (dmabuf.try_clone_to_owned(), dmabuf.try_clone_to_owned()) else {
-            return fault(cx, "an import couldn't take the value's dma-buf");
+        let lent = Lent {
+            fd: dmabuf,
+            offset: value.offset(),
+            want,
+            read_only: T::READ_ONLY,
+            owner: share_typed(input),
         };
-        let owner = share_typed(input);
-        // In place where the device takes this kind of fd, or where nothing has tried yet:
-        // then this value is the trial. A value the device refuses is copied, not faulted, and
-        // a refusal that is the device's is remembered, so the next plan takes the copy.
-        let mut storage = None;
-        let offset = value.offset();
-        // A buffer this step imported before is the same memory now: nothing to do again. One
-        // from a device that has since been lost is no use, and is forgotten.
-        let which = daedalus_dma_sys::DmaBufRef::from_fd(dmabuf).identity().ok();
-        self.kept
-            .retain(|(_, _, _, held)| Arc::ptr_eq(&held.context, &context));
-        if let Some(which) = which
-            && let Some((_, _, _, held)) = self
-                .kept
-                .iter()
-                .find(|(id, at, len, _)| (*id, *at, *len) == (which, offset, want))
-        {
-            storage = Some(Arc::clone(held));
-        }
-        if storage.is_none() && context.imports.may(T::READ_ONLY) {
-            match import_bytes(&context, fd, offset, want) {
-                Ok(imported) => {
-                    context.imports.set(T::READ_ONLY, true);
-                    if let Some(which) = which
-                        && context.kept_imports > 0
-                    {
-                        while self.kept.len() >= context.kept_imports {
-                            self.kept.remove(0);
-                        }
-                        self.kept.push((which, offset, want, Arc::clone(&imported)));
+        let storage = match import_lent(&mut self.kept, &context, lent) {
+            Ok(storage) => storage,
+            Err(reason) => return fault(cx, &reason),
+        };
+        let Some(out) = slots.cell(1) else {
+            return fault(cx, "an import has no output");
+        };
+        put_typed(out, UNSTAMPED.0, UNSTAMPED.1, storage);
+        StepEnd::Done
+    }
+}
+
+/// One value's dma-buf, as an import takes it: where the bytes are, whether its descriptor only
+/// allows reading, and what keeps the value alive while the device uses its memory.
+struct Lent<'a> {
+    fd: BorrowedFd<'a>,
+    offset: u64,
+    want: u64,
+    read_only: bool,
+    owner: Option<Arc<dyn std::any::Any + Send + Sync>>,
+}
+
+/// The device buffer for a value's dma-buf: imported in place where the device takes this kind
+/// of descriptor (or nothing has tried yet), found again when this step imported it before, and
+/// copied otherwise. The descriptor is the value's, lent: the import dups its own, since the
+/// device takes over the one it imports.
+fn import_lent(
+    kept: &mut Vec<Kept>,
+    context: &Arc<Context>,
+    lent: Lent<'_>,
+) -> Result<Arc<Storage>, String> {
+    let Lent {
+        fd: dmabuf,
+        offset,
+        want,
+        read_only,
+        owner,
+    } = lent;
+    let (Ok(fd), Ok(own)) = (dmabuf.try_clone_to_owned(), dmabuf.try_clone_to_owned()) else {
+        return Err("an import couldn't take the value's dma-buf".to_string());
+    };
+    // In place where the device takes this kind of fd, or where nothing has tried yet: then
+    // this value is the trial. A value the device refuses is copied, not faulted, and a refusal
+    // that is the device's is remembered, so the next plan takes the copy.
+    let mut storage = None;
+    // A buffer this step imported before is the same memory now: nothing to do again. One from
+    // a device that has since been lost is no use, and is forgotten.
+    let which = daedalus_dma_sys::DmaBufRef::from_fd(dmabuf).identity().ok();
+    kept.retain(|(_, _, _, held)| Arc::ptr_eq(&held.context, context));
+    if let Some(which) = which
+        && let Some((_, _, _, held)) = kept
+            .iter()
+            .find(|(id, at, len, _)| (*id, *at, *len) == (which, offset, want))
+    {
+        storage = Some(Arc::clone(held));
+    }
+    if storage.is_none() && context.imports.may(read_only) {
+        match import_bytes(context, fd, offset, want) {
+            Ok(imported) => {
+                context.imports.set(read_only, true);
+                if let Some(which) = which
+                    && context.kept_imports > 0
+                {
+                    while kept.len() >= context.kept_imports {
+                        kept.remove(0);
                     }
-                    storage = Some(imported);
+                    kept.push((which, offset, want, Arc::clone(&imported)));
                 }
-                Err(Refused::Value(_)) => {}
-                Err(Refused::Device(_)) => context.imports.set(T::READ_ONLY, false),
+                storage = Some(imported);
             }
+            Err(Refused::Value(_)) => {}
+            Err(Refused::Device(_)) => context.imports.set(read_only, false),
         }
-        let storage = match storage {
-            // In place: this value's own buffer over the import, which carries the dma-buf and
-            // the value's owner, so each submit that uses it attaches its fence and keeps the
-            // owner until it is done. What the producer still has pending is waited for first.
-            Some(imported) => {
-                let own = daedalus_dma_sys::DmaBuf::from_fd(own);
-                crate::explicit_sync::before_first_use(&context, &own);
-                let external =
-                    crate::explicit_sync::External::new(own, T::READ_ONLY, owner, &context);
-                Arc::new(Storage::of_value(&imported, external))
+    }
+    match storage {
+        // In place: this value's own buffer over the import, which carries the dma-buf and the
+        // value's owner, so each submit that uses it attaches its fence and keeps the owner
+        // until it is done. What the producer still has pending is waited for first.
+        Some(imported) => {
+            let own = daedalus_dma_sys::DmaBuf::from_fd(own);
+            crate::explicit_sync::before_first_use(context, &own);
+            let external = crate::explicit_sync::External::new(own, read_only, owner, context);
+            Ok(Arc::new(Storage::of_value(&imported, external)))
+        }
+        None => copy_bytes(context, dmabuf, offset, want)
+            .map_err(|error| format!("a dma-buf couldn't be copied: {error}")),
+    }
+}
+
+/// Imports the dma-buf a value held by a foreign handle lends (`daedalus:dmabuf`), as
+/// [`ImportStep`] does a typed one's, and copies the bytes of one in no dma-buf
+/// (`daedalus:bytes`). The import holds a count on the value for as long as the
+/// device uses its memory. `READ_ONLY` is the type's promise; a value whose descriptor only
+/// allows reading is imported as one, whatever its type says.
+struct ForeignImportStep<const READ_ONLY: bool> {
+    slot: usize,
+    kept: Vec<Kept>,
+}
+
+impl<const READ_ONLY: bool> OwnedStep for ForeignImportStep<READ_ONLY> {
+    fn run(&mut self, slots: &mut Slots, cx: &mut StepCx) -> StepEnd {
+        let Some(input) = slots.cell(0) else {
+            return fault(cx, "an import has no input");
+        };
+        let Some(handle) = daedalus_abi::input_foreign(input) else {
+            return fault(cx, "an import was given a value with no foreign handle");
+        };
+        let lent = match daedalus_dmabuf::lent_memory(handle) {
+            Ok(lent) => lent,
+            Err(not) => return fault(cx, &format!("can't import: {not}")),
+        };
+        let Ok(context) = crate::devices::context(self.slot) else {
+            return fault(cx, "an import has no device to go to");
+        };
+        let lent = match lent {
+            daedalus_dmabuf::LentMemory::DmaBuf(lent) => lent,
+            // In no dma-buf: copied from its bytes, as a typed value with none is.
+            daedalus_dmabuf::LentMemory::Bytes(bytes) => {
+                let storage = match upload_bytes(&context, bytes) {
+                    Ok(storage) => storage,
+                    Err(error) => {
+                        return fault(cx, &format!("a value couldn't be copied: {error}"));
+                    }
+                };
+                let Some(out) = slots.cell(1) else {
+                    return fault(cx, "an import has no output");
+                };
+                put_typed(out, UNSTAMPED.0, UNSTAMPED.1, storage);
+                return StepEnd::Done;
             }
-            None => match copy_bytes(&context, dmabuf, offset, want) {
-                Ok(copied) => copied,
-                Err(error) => return fault(cx, &format!("a dma-buf couldn't be copied: {error}")),
-            },
+        };
+        let owner = daedalus_abi::retain_foreign(input)
+            .map(|shared| Arc::new(shared) as Arc<dyn std::any::Any + Send + Sync>);
+        let lent = Lent {
+            fd: lent.fd,
+            offset: lent.offset,
+            want: lent.len,
+            read_only: READ_ONLY || lent.read_only,
+            owner,
+        };
+        let storage = match import_lent(&mut self.kept, &context, lent) {
+            Ok(storage) => storage,
+            Err(reason) => return fault(cx, &reason),
         };
         let Some(out) = slots.cell(1) else {
             return fault(cx, "an import has no output");
@@ -280,7 +375,60 @@ fn make_import<T: DmaBufBacked>(slot: usize) -> Make {
     }
 }
 
+fn import_foreign<const SLOT: usize, const READ_ONLY: bool>(
+    _: &CompileCx<'_>,
+) -> Result<Step, Refusal> {
+    Ok(Step::boxed(ForeignImportStep::<READ_ONLY> {
+        slot: SLOT,
+        kept: Vec::new(),
+    }))
+}
+
+/// The maker of the import of a foreign type's dma-buf, for the device in `slot`.
+fn make_import_foreign(slot: usize, read_only: bool) -> Make {
+    match (slot, read_only) {
+        (1, false) => import_foreign::<1, false>,
+        (2, false) => import_foreign::<2, false>,
+        (3, false) => import_foreign::<3, false>,
+        (_, false) => import_foreign::<0, false>,
+        (1, true) => import_foreign::<1, true>,
+        (2, true) => import_foreign::<2, true>,
+        (3, true) => import_foreign::<3, true>,
+        (_, true) => import_foreign::<0, true>,
+    }
+}
+
 impl WgpuBackend {
+    /// This backend, also importing the dma-buf of a value of type `key`, held by a foreign
+    /// handle that offers `daedalus:dmabuf` (as its own interface or in a set), as
+    /// [`with_dmabuf`](Self::with_dmabuf) does a typed one's. `read_only` is the type's promise,
+    /// which the plan costs by: whether its values' descriptors only allow reading. A value whose
+    /// descriptor says so is imported as read-only whatever the type promised, or copied: nothing
+    /// writes through it. The import holds a count on the value while the device uses its memory.
+    #[must_use]
+    pub fn with_dmabuf_foreign(self, key: daedalus_types::TypeKey, read_only: bool) -> WgpuBackend {
+        let device = self.device_name();
+        let slot = self.link().named_as().map_or(0, |named| named.slot);
+        let base = match device {
+            Some(device) => format!("wgpu.{device}.import"),
+            None => "wgpu.import".to_string(),
+        };
+        let from = |tag: &str, space: &'static str| Transfer {
+            id: intern(format!("{base}{tag}:{}", key.as_str())),
+            key: Some(key.clone()),
+            from: std::borrow::Cow::Borrowed(space),
+            to: on_device(device, SPACE_DEVICE),
+            cost: TransferCost::Import,
+            make: make_import_foreign(slot, read_only),
+        };
+        let transfers = [
+            from("", HOST_SPACE),
+            from(".dmabuf", daedalus_dmabuf::SPACE),
+        ];
+        self.link().offer_dma(transfers, read_only);
+        self
+    }
+
     /// This backend, also importing a `T`'s dma-buf in place when a CPU node or the host hands a
     /// shader a `T`. On a device that refuses `T`'s kind of dma-buf (a software renderer maps a
     /// buffer for writing, so it refuses one whose fd only allows reading) the same move copies

@@ -56,6 +56,13 @@ descriptor. A value of another type than the port's is refused with `HostError::
 which names the port, the type it takes and the type that was fed. The same bound is on
 `WireCodec::typed`, on a domain's `push_typed`, and on a sync group's host sink.
 
+On dev, `feed_typed` took any `T: Send + Sync + 'static`. A type that can't have a `Typed`
+impl (it comes from a crate that doesn't depend on Daedalus, and the orphan rule keeps the
+impl out of every other crate) is fed with `feed_typed_as(port, key, Arc<T>)`, naming the key
+its nodes declare (`port(name = "...", type_key = "...")`). The key has to be the port's, or it
+is refused with `HostError::FedType`. The type itself is the caller's word, and a node that
+reads a value of another type fails its step.
+
 ## Plugins that were built with their host
 
 On `dev` a host could load a dylib that was built in the same cargo run as itself
@@ -113,7 +120,7 @@ consumer wrote it; nothing on `next` keeps it.
 | `HostGraph::stop_handle` | `StreamGraph::stop_handle()`; `loaded.cancel_handle()` asks a running tick to stop |
 | `HostGraph::inbound_fd` | `StreamGraph::inbound_fd()`, and `wait_for_input(timeout)` |
 | `HostGraph::value_serializers` | A `ValueSerializers` the host builds and passes to `push_value` and `inspect_payload` |
-| `HostBridgeHandle::feed_payload` | `host.feed(port, Value)`, `feed_typed(port, Arc<T>)`, `feed_inline`, `feed_shared`, `feed_handed`; through a `StreamGraph`, `graph.input(port)` gives a handle with `feed` |
+| `HostBridgeHandle::feed_payload` | `host.feed(port, Value)`, `feed_typed(port, Arc<T>)`, `feed_typed_as(port, key, Arc<T>)`, `feed_inline`, `feed_shared`, `feed_handed`; through a `StreamGraph`, `graph.input(port)` gives a handle with `feed` |
 | `HostBridgeHandle::push` | `host.push_value(port, &HostValue, &serializers)`: a plain value, built into the port's type by that type's entry |
 | `Payload` | `daedalus_value::Value` |
 | `FeedOutcome` | `FeedOutcome { woke, dropped }` |
@@ -131,3 +138,52 @@ consumer wrote it; nothing on `next` keeps it.
   knows nothing of the planner or the registry.
 - Failure handling is one rule everywhere: never give up, back off to a cap, turn nothing off
   automatically.
+
+## Constants decode borrowed (a consumer break)
+
+A constant is decoded without keeping its text, bytes, lists, structs or enum names: the
+`Literal` a decode reads borrows them from the plan value. Three consumer-facing changes follow.
+
+- `Literal` takes a lifetime, `Literal<'a>`. A hand-written `FromLiteral` whose signature is
+  `fn from_literal(value: &Literal)` compiles unchanged: the elided lifetime is `&Literal<'_>`,
+  and matching `Literal::Str(s)`, `Literal::Struct(fields)` or `Literal::List(items)` and
+  copying out of them works as before. The derives emit the new form, so a
+  `#[derive(FromLiteral)]` or `#[derive(NodeConfig)]` needs no source change.
+- `Setup::config_fields()` is gone (it built its `Literal`s by keeping them). Read one field of
+  a node's config with `setup.config_field(name)`, which gives the plan's `&Lit` borrowed, and
+  decode it as any other `Lit`; or decode the whole config with `read_config`.
+- `&'static str` and `&'static [u8]` no longer implement `FromLiteral`, since a decode can't hand
+  out a borrow that outlives it. Decode into `String` or `Vec<u8>` instead.
+- `daedalus_cpu::literal_bytes_kept()` always reads 0. It is kept only for HeliOS's diagnostics,
+  and is removed once they stop reading it (see TODO.md).
+
+## A constant is checked against its port's rule (a consumer break)
+
+A port's `min`, `max` and `odd` are now enforced. A constant that breaks one is refused at the
+plan, and a patch of one is refused the same way, with the old value kept. For example:
+
+```text
+const `t.ruled#0.gain` was refused: node `t.ruled` port `gain`: 0 breaks min 1
+```
+
+The const is named as a patch names it: the node's label, or its id with a count for an unlabelled
+node. A config field's rule is refused the same way, as `config.<field>`. The step stays a hint:
+`step` refuses nothing, and a value between two steps is accepted.
+
+- A plan whose constant is out of rule now fails. Move the constant into the rule, or widen the
+  rule if the value is right.
+- `daedalus_cpu::store_const` takes a `rule: PortRule` argument, which the `#[node]` body macro
+  passes. A hand-written call adds `PortRule::NONE` to keep the old behaviour.
+- `node-plugin`'s `np.scale` input `by` gained `min = 1`, as a fixture for the rule check.
+
+## Owned declarations are built by constructor (a consumer break)
+
+`OwnedDecl`, `OwnedPort` and `OwnedConfig` are `#[non_exhaustive]`, so they grow without breaking a
+consumer again, and a struct literal no longer compiles. Build one with its constructor and set
+what else it needs:
+
+- `OwnedPort { name, ty, optional }` becomes `{ let mut port = OwnedPort::new(name, ty);
+  port.optional = optional; port }`.
+- `OwnedDecl { id, source, inputs, outputs, body, conversion: None }` becomes
+  `OwnedDecl::new(id, source, inputs, outputs, body)`; set `conversion` and the other fields on
+  the value when they are not empty.

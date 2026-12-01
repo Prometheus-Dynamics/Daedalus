@@ -53,7 +53,7 @@ BESIDE = ["variants", "ship", "cross", "doc-build", "chip"]
 # Written into a seed by `save`: the key its builds were made at.
 KEY_FILE = ".daedalus-seed-key"
 # The files a seed's key covers, besides the build profiles in Cargo.toml and the compiler.
-KEYED = ["Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml"]
+KEYED = ["Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml", "scripts/home-remap.sh"]
 
 
 def target():
@@ -356,6 +356,23 @@ def self_test():
     if profiles("[a]\nx = 1\n[profile.dev]\nopt-level = 1\n[b]\ny = 2\n") != \
             "[profile.dev]\nopt-level = 1":
         print("seed self-test: the profiles were not read from the manifest alone", file=sys.stderr)
+        failed = 1
+    # The key holds no cargo home's path: a seed's builds name their sources as /cargo/...
+    # (scripts/home-remap.sh, which the key holds), so two homes key alike.
+    saved = {n: os.environ.get(n) for n in ("CARGO_HOME", "GATE_LANE_HOMES")}
+    keyed = []
+    try:
+        for home in ("/planted/a", "/planted/a-much-longer-second-home"):
+            os.environ.update({"CARGO_HOME": home, "GATE_LANE_HOMES": home + ".lanes"})
+            keyed.append(key())
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+    if keyed[0] != keyed[1]:
+        print(f"seed self-test: two cargo homes key apart, in {differs(keyed[0], keyed[1])}", file=sys.stderr)
         failed = 1
     # `root` makes a missing build directory, empty; on btrfs, a subvolume (its root is inode
     # 256); and leaves one that exists as it is.

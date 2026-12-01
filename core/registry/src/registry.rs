@@ -2,10 +2,11 @@
 
 #![cfg(feature = "std")]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use daedalus_types::TypeKey;
+use daedalus_types::{CopyRule, TypeExpr, TypeKey, Typed};
 
+use crate::types::{TypeRecord, TypeTable};
 use crate::{
     BodyRecord, NodeDecl, NodeRecord, PortDecl, RegError, SourceAt, TransferRecord, TypeRef,
 };
@@ -18,6 +19,11 @@ pub struct Entry {
     pub bodies: Vec<&'static BodyRecord>,
     /// Input and output port types, once known. A `TypeRef::Body` port fills in on first join.
     resolved: BTreeMap<&'static str, TypeRef>,
+    /// Why the declaration is its ports alone, for one that arrived so.
+    ports_only: Option<String>,
+    /// What a config's own check found where the declaration was made, for one that arrived at
+    /// run time: the config, the field and what is wrong.
+    config_faults: Vec<(String, String, String)>,
 }
 
 impl Entry {
@@ -27,6 +33,13 @@ impl Entry {
             .get(port.name)
             .cloned()
             .unwrap_or_else(|| port.ty.clone())
+    }
+
+    /// For a declaration that arrived as its ports alone, the words a graph that gives it anything
+    /// else is refused with. Set for a node whose plugin sent no declaration bytes: a plugin built
+    /// before declarations crossed.
+    pub fn ports_only(&self) -> Option<&str> {
+        self.ports_only.as_deref()
     }
 
     pub fn body(&self, backend: &str) -> Option<&'static BodyRecord> {
@@ -47,10 +60,70 @@ pub struct ConversionEntry {
     pub lossy: bool,
 }
 
+/// What [`Registry::take_out`] took: each body on the backends named, and each node that was left
+/// with no body and so left the registry. Built only by the registry; read by its fields.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct TakenOut {
+    /// The nodes gone from the registry, conversions among them, sorted by id.
+    pub nodes: Vec<&'static str>,
+    /// Each body taken, as its node's id and its backend, sorted by id and then backend.
+    pub bodies: Vec<(&'static str, &'static str)>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Registry {
     entries: BTreeMap<&'static str, Entry>,
     transfers: BTreeMap<(TypeKey, &'static str, &'static str), &'static TransferRecord>,
+    /// Keys whose values refuse a copy. Refusal is a union: one declaration anywhere refuses the
+    /// key for the whole registry, and nothing ever un-refuses it.
+    refused: BTreeSet<TypeKey>,
+    /// The named types registered by [`Registry::register_type`].
+    types: TypeTable,
+}
+
+/// Every key a type names, for a port of it to refuse: the key itself, or each named type a
+/// structural type is made of.
+fn keys_of(ty: &TypeRef, out: &mut Vec<TypeKey>) {
+    match ty {
+        TypeRef::Key(key) => out.push(key.clone()),
+        TypeRef::Expr(expr) => opaque_keys(expr, out),
+        TypeRef::Body => {}
+    }
+}
+
+fn opaque_keys(expr: &TypeExpr, out: &mut Vec<TypeKey>) {
+    match expr {
+        TypeExpr::Scalar(_) => {}
+        TypeExpr::Opaque(key) => out.push(key.clone()),
+        TypeExpr::Optional(inner) | TypeExpr::List(inner) => opaque_keys(inner, out),
+        TypeExpr::Map(key, value) => {
+            opaque_keys(key, out);
+            opaque_keys(value, out);
+        }
+        TypeExpr::Tuple(items) => items.iter().for_each(|item| opaque_keys(item, out)),
+        TypeExpr::Struct(fields) => fields.iter().for_each(|field| opaque_keys(&field.ty, out)),
+        TypeExpr::Enum(variants) => variants
+            .iter()
+            .filter_map(|variant| variant.payload.as_ref())
+            .for_each(|payload| opaque_keys(payload, out)),
+    }
+}
+
+/// The key a conversion moves a value of, from its input type to its output type, when both are
+/// the same named type. `updates` holds the port types a record resolves.
+fn self_conversion(
+    decl: &NodeDecl,
+    port_type: impl Fn(&PortDecl) -> Option<TypeRef>,
+) -> Option<TypeKey> {
+    decl.conversion.as_ref()?;
+    let ([input], [output]) = (decl.inputs, decl.outputs) else {
+        return None;
+    };
+    match (port_type(input)?, port_type(output)?) {
+        (TypeRef::Key(from), TypeRef::Key(to)) if from == to => Some(from),
+        _ => None,
+    }
 }
 
 /// Compares what every body shares, everything but the source location. Port types are compared separately, because a port's type
@@ -114,6 +187,7 @@ impl Registry {
     /// Joins one record. A rejected record changes nothing.
     pub fn register(&mut self, record: &'static NodeRecord) -> Result<(), RegError> {
         let (decl, body) = (record.decl, &record.body);
+        let mut refusals = Vec::new();
         let conflict = |first: SourceAt, port| RegError::DeclConflict {
             id: decl.id.to_string(),
             first,
@@ -135,8 +209,21 @@ impl Registry {
         let mut updates = Vec::new();
         for port in decl.inputs.iter().chain(decl.outputs) {
             if let Some(ty) = effective(port, body) {
+                if port.copy == CopyRule::Refused {
+                    keys_of(&ty, &mut refusals);
+                }
                 updates.push((port.name, ty));
             }
+        }
+        let refuses = |key: &TypeKey| self.refused.contains(key) || refusals.contains(key);
+        let conversion = self_conversion(decl, |port| {
+            updates
+                .iter()
+                .find(|(name, _)| *name == port.name)
+                .map(|(_, ty)| ty.clone())
+        });
+        if let Some(key) = conversion.filter(refuses) {
+            return Err(RegError::CopyOfRefused { key, at: decl.at });
         }
         let Some(entry) = self.entries.get_mut(decl.id) else {
             self.entries.insert(
@@ -145,8 +232,11 @@ impl Registry {
                     decl,
                     bodies: vec![body],
                     resolved: updates.into_iter().collect(),
+                    ports_only: None,
+                    config_faults: Vec::new(),
                 },
             );
+            self.refused.extend(refusals);
             return Ok(());
         };
         if let Some(port) = first_difference(entry.decl, decl) {
@@ -170,7 +260,61 @@ impl Registry {
             .bodies
             .partition_point(|known| known.backend < body.backend);
         entry.bodies.insert(at, body);
+        self.refused.extend(refusals);
         Ok(())
+    }
+
+    /// Whether the planner refuses every copy of values of `key`.
+    pub fn copy_rule(&self, key: &TypeKey) -> CopyRule {
+        if self.refused.contains(key) {
+            CopyRule::Refused
+        } else {
+            CopyRule::Allowed
+        }
+    }
+
+    /// Refuses every copy of values of `key`: what a host does for a type it names by key alone,
+    /// with no `Typed` to read the rule from. A conversion from the type to itself is registered
+    /// already, or is later, is [`RegError::CopyOfRefused`]: a copy both declared and refused.
+    pub fn refuse_copy(&mut self, key: TypeKey) -> Result<(), RegError> {
+        if let Some(at) = self.self_conversion_at(&key) {
+            return Err(RegError::CopyOfRefused { key, at });
+        }
+        self.refused.insert(key);
+        Ok(())
+    }
+
+    /// Registers the named type `T`, and its copy rule. A type that refuses a copy is refused
+    /// for the whole registry, as [`Registry::refuse_copy`] does.
+    pub fn register_type<T: Typed>(&mut self, at: SourceAt) -> Result<(), RegError> {
+        let key = T::KEY;
+        if T::COPY == CopyRule::Refused
+            && let Some(at) = self.self_conversion_at(&key)
+        {
+            return Err(RegError::CopyOfRefused { key, at });
+        }
+        self.types.register(TypeRecord {
+            key: key.clone(),
+            expr: T::EXPR,
+            at,
+        })?;
+        if T::COPY == CopyRule::Refused {
+            self.refused.insert(key);
+        }
+        Ok(())
+    }
+
+    /// The named types [`Registry::register_type`] registered.
+    pub fn types(&self) -> &TypeTable {
+        &self.types
+    }
+
+    /// Where a conversion from `key` to itself is registered, if one is.
+    fn self_conversion_at(&self, key: &TypeKey) -> Option<SourceAt> {
+        self.entries().find_map(|entry| {
+            let found = self_conversion(entry.decl, |port| Some(entry.port_type(port)))?;
+            (found == *key).then_some(entry.decl.at)
+        })
     }
 
     /// Joins every record, and reports every error rather than the first.
@@ -186,6 +330,69 @@ impl Registry {
         }
     }
 
+    /// Marks the entry of `record`, when its declaration is that record's, as one that arrived
+    /// as its ports alone, with the words a graph that gives it more is refused with.
+    pub(crate) fn mark_ports_only(&mut self, record: &'static NodeRecord, words: String) {
+        if let Some(entry) = self.entries.get_mut(record.decl.id)
+            && core::ptr::eq(entry.decl, record.decl)
+        {
+            entry.ports_only = Some(words);
+        }
+    }
+
+    /// Keeps on the entry of `record`, when its declaration is that record's, the faults its
+    /// configs' own checks found where it was declared.
+    pub(crate) fn mark_config_faults(
+        &mut self,
+        record: &'static NodeRecord,
+        faults: Vec<(String, String, String)>,
+    ) {
+        if let Some(entry) = self.entries.get_mut(record.decl.id)
+            && core::ptr::eq(entry.decl, record.decl)
+        {
+            entry.config_faults = faults;
+        }
+    }
+
+    /// Takes out every body on one of `backends`, and every node that leaves with no body:
+    /// what a plugin that is taken out brought. A node that keeps a body of another backend stays,
+    /// with the port types its other bodies give. Nothing else changes: a declaration that
+    /// arrived at run time stays promoted for the life of the process (see
+    /// [`promoted_declarations`](crate::promoted_declarations)), keyed by its content, so the same
+    /// plugin loaded again reuses it and the promoted set does not grow.
+    pub fn take_out(&mut self, backends: &[&str]) -> TakenOut {
+        let mut taken = TakenOut::default();
+        self.entries.retain(|id, entry| {
+            let before = entry.bodies.len();
+            entry.bodies.retain(|body| {
+                let out = backends.contains(&body.backend);
+                if out {
+                    taken.bodies.push((id, body.backend));
+                }
+                !out
+            });
+            if entry.bodies.is_empty() {
+                taken.nodes.push(id);
+                return false;
+            }
+            if entry.bodies.len() != before {
+                // A port type a taken body gave is known now only if a body left gives it.
+                let decl = entry.decl;
+                entry.resolved = decl
+                    .inputs
+                    .iter()
+                    .chain(decl.outputs)
+                    .filter_map(|port| {
+                        let ty = entry.bodies.iter().find_map(|body| effective(port, body))?;
+                        Some((port.name, ty))
+                    })
+                    .collect();
+            }
+            true
+        });
+        taken
+    }
+
     pub fn entry(&self, id: &str) -> Option<&Entry> {
         self.entries.get(id)
     }
@@ -195,20 +402,29 @@ impl Registry {
     /// declared default is the value `Default` gives it. Returns one line for each fault, naming
     /// the node, the config and the field. Empty when every config is consistent: a consumer
     /// asserts that in one test.
+    ///
+    /// A declaration that arrived at run time, from a plugin, has no check here to run: the
+    /// faults its maker's check found where it was built arrived with it, and are reported in
+    /// the same words. A maker built before those crossed sent none, so its configs read as
+    /// having none: no check ran, which is not that one passed.
     pub fn config_faults(&self) -> Vec<String> {
         let mut faults = Vec::new();
         for entry in self.entries() {
+            let mut fault = |config: &str, field: &str, what: &dyn core::fmt::Display| {
+                let place = match field {
+                    "" => String::new(),
+                    field => format!(" field `{field}`"),
+                };
+                faults.push(format!(
+                    "node `{}` config `{config}`{place}: {what}",
+                    entry.decl.id
+                ));
+            };
             for config in entry.decl.config {
-                (config.self_check)(&mut |field, what| {
-                    let place = match field {
-                        "" => String::new(),
-                        field => format!(" field `{field}`"),
-                    };
-                    faults.push(format!(
-                        "node `{}` config `{}`{place}: {what}",
-                        entry.decl.id, config.name
-                    ));
-                });
+                (config.self_check)(&mut |field, what| fault(config.name, field, &what));
+            }
+            for (config, field, what) in &entry.config_faults {
+                fault(config, field, what);
             }
         }
         faults
@@ -217,6 +433,14 @@ impl Registry {
     /// Sorted by id.
     pub fn entries(&self) -> impl Iterator<Item = &Entry> {
         self.entries.values()
+    }
+
+    /// The entries whose id sorts after `after`, sorted by id: where a listing in pages goes on.
+    pub fn entries_after(&self, after: &str) -> impl Iterator<Item = &Entry> {
+        use core::ops::Bound;
+        self.entries
+            .range::<str, _>((Bound::Excluded(after), Bound::Unbounded))
+            .map(|(_, entry)| entry)
     }
 
     /// Adds a memory handler. One type has one handler between a pair of spaces.

@@ -1,6 +1,7 @@
 //! The registry, as a planning run sees it: lookups and nothing else.
 
-use daedalus_registry::{ConversionEntry, Entry, NodeDecl, Registry};
+use daedalus_registry::{ConversionEntry, Entry, NodeDecl, Registry, TypeRef};
+use daedalus_types::TypeKey;
 
 #[derive(Clone, Copy)]
 pub struct Catalog<'a> {
@@ -22,6 +23,11 @@ impl<'a> Catalog<'a> {
 
     pub fn conversions(&self) -> Vec<ConversionEntry> {
         self.registry.conversions()
+    }
+
+    /// The first key of `ty` whose values refuse a copy, if any.
+    pub fn refused_key(&self, ty: &TypeRef) -> Option<TypeKey> {
+        crate::copy::refused_key(self.registry, ty)
     }
 
     /// Sorted.

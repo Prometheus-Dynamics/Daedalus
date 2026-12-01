@@ -26,14 +26,17 @@ pub use error::RegError;
 #[cfg(feature = "std")]
 pub use offer::OfferData;
 #[cfg(feature = "std")]
-pub use owned::{OwnedBody, OwnedDecl, OwnedPort, promoted_declarations};
+pub use owned::{
+    OwnedBody, OwnedConfig, OwnedDecl, OwnedFanIn, OwnedMetric, OwnedPort, OwnedRule,
+    promoted_declarations,
+};
 pub use record::{
     BodyRecord, ConfigDecl, Conversion, FanInDecl, Fire, MetricDecl, MetricUnit, NoCode, NodeDecl,
     NodeRecord, PortDecl, PortRule, Provider, SourceAt, StateDecl, TransferClass, TransferRecord,
     TypeRef, port_type,
 };
 #[cfg(feature = "std")]
-pub use registry::{ConversionEntry, Entry, Registry};
+pub use registry::{ConversionEntry, Entry, Registry, TakenOut};
 #[cfg(feature = "std")]
 pub use requires::RequireError;
 #[cfg(feature = "std")]

@@ -3,7 +3,7 @@
 use core::any::Any;
 
 use daedalus_graph::GroupDef;
-use daedalus_types::{Literal, TypeExpr, TypeKey};
+use daedalus_types::{CopyRule, Literal, TypeExpr, TypeKey};
 use daedalus_value::Access;
 
 /// `file:line`, written by the macro.
@@ -46,10 +46,10 @@ pub enum TypeRef {
 /// never a limit: a value need not be a multiple of it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PortRule {
-    pub min: Option<Literal>,
-    pub max: Option<Literal>,
+    pub min: Option<Literal<'static>>,
+    pub max: Option<Literal<'static>>,
     /// How far one step of a control moves the value.
-    pub step: Option<Literal>,
+    pub step: Option<Literal<'static>>,
     /// The value must be odd.
     pub odd: bool,
     pub policy: &'static str,
@@ -80,7 +80,7 @@ pub struct PortDecl {
     pub optional: bool,
     /// An `Option` output.
     pub conditional: bool,
-    pub default: Option<Literal>,
+    pub default: Option<Literal<'static>>,
     pub label: &'static str,
     pub unit: &'static str,
     pub group: &'static str,
@@ -90,6 +90,8 @@ pub struct PortDecl {
     pub source: &'static str,
     /// The value's limits and step.
     pub rule: PortRule,
+    /// Whether the planner may copy the port's value: the port's type's `Typed::COPY`.
+    pub copy: CopyRule,
 }
 
 impl PortDecl {
@@ -109,6 +111,7 @@ impl PortDecl {
             description: "",
             source: "",
             rule: PortRule::NONE,
+            copy: CopyRule::Allowed,
         }
     }
 }
@@ -138,6 +141,8 @@ pub struct FanInDecl {
     pub prefix: &'static str,
     pub start: u32,
     pub ty: TypeRef,
+    /// Whether the planner may copy the element's value: its type's `Typed::COPY`.
+    pub copy: CopyRule,
 }
 
 /// Marks a one-in, one-out node as a conversion between its two types.

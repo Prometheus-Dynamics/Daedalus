@@ -93,14 +93,14 @@ pub use forward::Forward;
 pub use inline::{read_inline, write_inline};
 #[cfg(feature = "alloc")]
 pub use inside::{
-    InsideShelf, hand_inside, inside_take, inside_values_held, inside_view, is_inside,
+    InsideShelf, hand_bytes, hand_inside, inside_take, inside_values_held, inside_view, is_inside,
 };
 pub use join::Fire;
 #[cfg(feature = "threads")]
 pub use lanes::{LaneError, Lanes, Pool};
 #[cfg(feature = "alloc")]
 pub use nested::{Nested, NestedStep, SlotList, drop_owned, read_bool, share_typed, typed_view};
-pub use owned::{INLINE_BYTES, InlineCell, Untyped, place};
+pub use owned::{INLINE_BYTES, InlineCell, OWNER_TYPED, Untyped, known_owner, place};
 #[cfg(feature = "alloc")]
 pub use owned::{TypedOps, typed_ops, typed_raw};
 pub use policy::Recovery;
@@ -115,7 +115,7 @@ pub use step::{Queue, SlotKind, SlotSpec, SlotStamp, StepMeta};
 pub use telemetry::Counters;
 pub use tick::TickReport;
 pub use values::{Fed, LENT, hand_on, put, put_inline, settle_forwards};
-pub use values::{put_handed, share_handed, take_handed};
+pub use values::{put_foreign, put_handed, share_foreign, share_handed, take_foreign, take_handed};
 #[cfg(feature = "alloc")]
 pub use values::{put_shared, put_typed};
 

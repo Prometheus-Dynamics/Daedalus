@@ -18,7 +18,8 @@
 #            firmware, and the fixture the tests build with the same command.
 #   cross:   the steps that build only for other targets (bare metal, WebAssembly), in `cross` in
 #            the build directory.
-#   scripts: the checks that read the tree and build nothing.
+#   scripts: the checks that read the tree and build nothing. tools, the longest, runs beside the
+#            others and the trailing scripts (scripts_lane).
 # In the test step, a package whose tests passed before on exactly these inputs is not run again
 # (scripts/lane-reuse.py); the gate's last line, `Gate-Lanes:`, says what each lane reused. On CI,
 # or with GATE_LANE_REUSE=0, nothing is reused.
@@ -58,44 +59,112 @@ scripts/fixture-locks.sh
 logs="$(mktemp -d)"
 # What the lanes reused (scripts/lane-reuse.py): the test step keeps its plan here.
 export GATE_LANE_STATE_DIR="$logs/state"
+# The gate's PID: a keyed value that holds it is new on every run (scripts/lane-reuse.py per_run).
+export GATE_PID=$$
 mkdir -p "$GATE_LANE_STATE_DIR"
 # Each lane runs in a process group of its own, whose id is the lane's pid, captured as it starts.
 # A gate that ends early (a signal, a timeout) stops the lanes it started that are still running,
-# with everything they started, and nothing else.
+# with everything they started, and nothing else. It removes its directory only once they have all
+# ended: a step's runner (scripts/bounded.py) stops its own group within its grace before it ends,
+# and what was still writing into the directory while it was removed left it behind, part-removed.
 running=()
 stop_lanes() {
   local pid
   for pid in "${running[@]}"; do
     kill -TERM -- "-$pid" 2>/dev/null
   done
+  lanes_ended
   rm -rf "$logs"
+}
+# Each lane reaped (an ended lane not yet waited for is still in its group), then its group waited
+# for until empty: KILL to what is still there after bounded.py's grace and as long again, and
+# after twice that, named and left.
+lanes_ended() {
+  local pid start=$SECONDS
+  for pid in "${running[@]}"; do
+    wait "$pid" 2>/dev/null
+    while kill -0 -- "-$pid" 2>/dev/null; do
+      if ((SECONDS - start >= 20)); then
+        echo "gate: lane group $pid still has processes after KILL; its directory is removed anyway" >&2
+        break
+      elif ((SECONDS - start >= 10)); then
+        kill -KILL -- "-$pid" 2>/dev/null
+      fi
+      sleep 0.05
+    done
+  done
 }
 trap stop_lanes EXIT
 trap 'exit 130' INT TERM
 set -m
 
+# As in scripts/ci.sh: the CPU seconds of the children this shell has waited for, by `times`.
+cpu_seen=0
+children_cpu() {
+  # In the gate's directory, which goes with it however the gate ends.
+  local file="$logs/times.$BASHPID"
+  times > "$file"
+  cpu_seen="$(awk 'NR == 2 { for (i = 1; i <= 2; i++) { split($i, t, "m"); s += t[1] * 60 + t[2] } }
+    END { printf "%d", s }' "$file")"
+  rm -f "$file"
+}
+
+# tools, the lane's longest step (its self-tests, when what they read changed), runs beside the
+# lane's other steps and trailing scripts rather than after them; it builds nothing they read. Its
+# output is printed whole after theirs, and its status is the lane's as theirs are.
 scripts_lane() {
-  scripts/ci.sh "${scripts[@]}" || return 1
-  local status=0 script start
+  local status=0 script start cpu tools_pid rest=() step
+  for step in "${scripts[@]}"; do [[ $step == tools ]] || rest+=("$step"); done
+  scripts/ci.sh tools > "$logs/scripts-tools" 2>&1 &
+  tools_pid=$!
+  scripts_rest "${rest[@]}" || status=1
+  wait "$tools_pid" || status=1
+  cat "$logs/scripts-tools"
+  return $status
+}
+
+scripts_rest() {
+  scripts/ci.sh "$@" || return 1
+  local status=0 script start cpu
   for script in "${trailing[@]}"; do
     echo "==> $script"
     start=$SECONDS
+    children_cpu; cpu=$cpu_seen
     python3 -I scripts/bounded.py --step "$(basename "$script")" "$script" || status=1
-    echo "    $(basename "$script"): $((SECONDS - start)) s"
+    children_cpu
+    echo "    $(basename "$script"): $((SECONDS - start)) s, $((cpu_seen - cpu)) cpu-s"
   done
   return $status
 }
 
+# lane_home LANE: with GATE_LANE_HOMES set (scripts/dev/land.sh), the lane runs in a CARGO_HOME of
+# its own, GATE_LANE_HOMES/LANE, each holding the same fetched crates (scripts/dev/cargo-home.sh):
+# cargo takes the package-cache lock for writing while it resolves, even offline, so lanes sharing
+# one home would wait on each other. A lane whose home is missing fails, named. Unset, every lane
+# uses the caller's CARGO_HOME (CI, a developer).
+lane_home() {
+  [[ -n "${GATE_LANE_HOMES:-}" ]] || return 0
+  if [[ ! -d "$GATE_LANE_HOMES/$1/registry" ]]; then
+    echo "gate: GATE_LANE_HOMES=$GATE_LANE_HOMES has no home for the $1 lane" >&2
+    return 1
+  fi
+  export CARGO_HOME="$GATE_LANE_HOMES/$1"
+}
+
 start=$SECONDS
+children_cpu; gate_cpu=$cpu_seen
 lanes=(host docs chips ship beside cross scripts)
 pids=()
 for lane in "${lanes[@]}"; do
-  if [[ $lane == scripts ]]; then
-    scripts_lane > "$logs/$lane" 2>&1 &
-  else
-    steps="$lane[@]"
-    scripts/ci.sh "${!steps}" > "$logs/$lane" 2>&1 &
-  fi
+  (
+    lane_home "$lane" || exit 1
+    if [[ $lane == scripts ]]; then
+      scripts_lane
+    else
+      steps="$lane[@]"
+      scripts/ci.sh "${!steps}"
+    fi
+  ) > "$logs/$lane" 2>&1 &
   pids+=("$!")
   running+=("$!")
 done
@@ -111,7 +180,8 @@ for lane in "${lanes[@]}"; do
   echo "=== lane: $lane"
   cat "$logs/$lane"
 done
-echo "gate: $((SECONDS - start)) s"
+children_cpu
+echo "gate: $((SECONDS - start)) s, $((cpu_seen - gate_cpu)) cpu-s"
 if ((${#failed[@]})); then
   echo "gate: failed in lane: ${failed[*]}" >&2
   exit 1
@@ -125,5 +195,13 @@ for lane in "${lanes[@]}"; do
     result="$(cat "$GATE_LANE_STATE_DIR/test.status")"
   fi
   line+=" $lane=$result"
+done
+# Each step that says more than its lane's result: the budget table left to the budgets workflow
+# (testing/crates/budget-harness/check.py; scripts/release-check.sh reads it), and a step that
+# passed before on the same inputs (scripts/step-reuse.py), with its key.
+for file in "$GATE_LANE_STATE_DIR"/*.status; do
+  name="$(basename "$file" .status)"
+  [[ $name == test || ! -s $file ]] && continue
+  line+=" $name=$(cat "$file")"
 done
 echo "$line"

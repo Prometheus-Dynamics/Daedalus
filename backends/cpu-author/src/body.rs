@@ -104,10 +104,11 @@ macro_rules! __daedalus_body {
             $crate::__cpu::check_wire(__setup, &[$((
                 $crate::__cpu::OutputNames::output_name(&$decl, $oat),
                 { const __KIND: $crate::__cpu::Kind<$oty> = $crate::__kind!($oty); __KIND.wire.is_some() },
+                { const __KIND: $crate::__cpu::Kind<$oty> = $crate::__kind!($oty); __KIND.foreign.is_some() },
                 ::core::any::type_name::<$oty>(),
             )),*])?;
             let mut __consts = $crate::__cpu::consts_for(__setup, $fixed);
-            $($crate::__const!($role $at $port: $ty; __setup, __consts);)*
+            $($crate::__const!($role $at $port: $ty; __setup, __consts, $decl);)*
             let __config = $crate::__config!(__setup, __consts; $($config)?);
             let mut __run = __Run {
                 node: __setup.node.0,
@@ -355,7 +356,10 @@ macro_rules! __wire_read {
     };
     ($role:ident: $ty:ty) => {{
         const __KIND: $crate::__cpu::Kind<$ty> = $crate::__kind!($ty);
-        $crate::__cpu::WireRead::of(__KIND.wire.is_some(), false)
+        match __KIND.foreign.is_some() {
+            true => $crate::__cpu::WireRead::Held,
+            false => $crate::__cpu::WireRead::of(__KIND.wire.is_some(), false),
+        }
     }};
 }
 
@@ -460,7 +464,8 @@ macro_rules! __kind {
     ($ty:ty) => {{
         #[allow(unused_imports)]
         use $crate::__cpu::{
-            NotBytes as _, NotClone as _, NotCopy as _, NotHandle as _, NotLit as _, NotWire as _,
+            NotBytes as _, NotClone as _, NotCopy as _, NotForeign as _, NotHandle as _,
+            NotLit as _, NotWire as _,
         };
         $crate::__cpu::Kind::<$ty> {
             read: $crate::__cpu::CopyOf::<$ty>::READ,
@@ -471,6 +476,7 @@ macro_rules! __kind {
             handle: $crate::__cpu::HandleOf::<$ty>::HANDLE,
             from_bytes: $crate::__cpu::BytesOf::<$ty>::FROM,
             wire: $crate::__cpu::WireOf::<$ty>::WIRE,
+            foreign: $crate::__cpu::ForeignOf::<$ty>::FOREIGN,
         }
     }};
 }
@@ -517,9 +523,10 @@ macro_rules! __const {
     (config_val $($rest:tt)*) => {};
     (ctx $($rest:tt)*) => {};
     (fanin $($rest:tt)*) => {};
-    ($role:ident $at:literal $port:literal: $ty:ty; $setup:ident, $consts:ident) => {{
+    ($role:ident $at:literal $port:literal: $ty:ty; $setup:ident, $consts:ident, $decl:ident) => {{
         const __KIND: $crate::__cpu::Kind<$ty> = $crate::__kind!($ty);
-        $crate::__cpu::store_const($setup, $port, $at, __KIND, &mut $consts)?;
+        let __rule = $crate::__cpu::PortRules::rule_of(&$decl, $port);
+        $crate::__cpu::store_const($setup, $port, $at, __KIND, __rule, &mut $consts)?;
     }};
 }
 
@@ -529,12 +536,17 @@ macro_rules! __config {
     ($setup:ident, $consts:ident;) => {
         ()
     };
-    ($setup:ident, $consts:ident; $config:ty) => {
-        $crate::__cpu::read_config($setup, &mut $consts, |__fields| {
-            <$config>::from_literals(|name| $crate::__cpu::field(__fields, name))
-                .map_err(|_| $crate::__cpu::StepString::from("the config doesn't fit its type"))
+    ($setup:ident, $consts:ident; $config:ty) => {{
+        let __id = $crate::__cpu::StepString::from($setup.id);
+        $crate::__cpu::read_config($setup, &mut $consts, move |__fields| {
+            let __config = <$config>::from_literals(|name| $crate::__cpu::field(__fields, name))
+                .map_err(|_| $crate::__cpu::StepString::from("the config doesn't fit its type"))?;
+            __config
+                .check_config()
+                .map_err(|fault| $crate::__cpu::config_refusal(&__id, fault))?;
+            ::core::result::Result::Ok(__config)
         })?
-    };
+    }};
 }
 
 /// Binds one parameter.

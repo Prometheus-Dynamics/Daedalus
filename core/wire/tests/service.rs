@@ -6,9 +6,9 @@ use crate::service_support;
 use std::collections::HashMap;
 
 use daedalus_wire::service::{
-    Capabilities, ClientMsg, ErrorCode, Event, EventBody, Op, OpKind, Reply, Request, Response,
-    SERVICE_LAYOUT_HASH, SERVICE_VERSION, SESSION_CAP, ServerMsg, ServiceError, ServiceHello,
-    TRACE_RING, TelemetryEvent, TraceRing, TypedValue, WATCH_QUEUE, WatchQueue,
+    Capabilities, ClientMsg, ErrorCode, Event, EventBody, Inspection, Op, OpKind, Reply, Request,
+    Response, SERVICE_LAYOUT_HASH, SERVICE_VERSION, SESSION_CAP, ServerMsg, ServiceError,
+    ServiceHello, TRACE_RING, TelemetryEvent, TraceRing, TypedValue, WATCH_QUEUE, WatchQueue,
 };
 use daedalus_wire::{
     DEFAULT_CAP, PacketError, Schema, WireError, WireType, WireValue, read_packet, write_packet,
@@ -350,6 +350,8 @@ fn a_corpus_of_malformed_requests_gives_typed_errors() {
             "empty body",
             Vec::new(),
             WireError::Truncated {
+                what: "u8",
+                at: 0,
                 needed: 1,
                 remaining: 0,
             },
@@ -363,8 +365,8 @@ fn a_corpus_of_malformed_requests_gives_typed_errors() {
         ),
         (
             "an op past the last",
-            request_body(&[20]),
-            WireError::UnknownOp(20),
+            request_body(&[21]),
+            WireError::UnknownOp(21),
         ),
         (
             "a session over the bound",
@@ -404,6 +406,8 @@ fn a_corpus_of_malformed_requests_gives_typed_errors() {
             "a step cut short",
             request_body(&[7, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0]),
             WireError::Truncated {
+                what: "u32",
+                at: 23,
                 needed: 4,
                 remaining: 2,
             },
@@ -467,11 +471,24 @@ fn every_truncation_and_noise_gives_an_error_and_never_a_panic() {
             // cut is an error.
             match ServerMsg::decode(&body[..cut], &schema) {
                 Err(_) => {}
-                Ok(read) => assert_eq!(
-                    read,
-                    service_support::as_first_sent(message.clone()),
-                    "cut at {cut}"
-                ),
+                Ok(read) => {
+                    // A telemetry answer cut where its metric tail begins is one a server built
+                    // before metrics sent: its rows are whole, timed fields and all.
+                    let mut before_metrics = message.clone();
+                    if let ServerMsg::Response(Response {
+                        result: Ok(Reply::Inspection(Inspection::Telemetry(info))),
+                        ..
+                    }) = &mut before_metrics
+                    {
+                        info.metrics.clear();
+                        info.metrics_omitted = 0;
+                    }
+                    let first = service_support::as_first_sent(message.clone());
+                    assert!(
+                        read == first || read == before_metrics,
+                        "cut at {cut}: {read:?}"
+                    );
+                }
             }
         }
     }

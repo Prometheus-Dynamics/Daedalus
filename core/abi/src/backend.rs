@@ -10,6 +10,7 @@
 
 use core::ptr;
 
+use crate::patch::PatchC;
 use crate::{Status, Step};
 
 /// Text a plugin hands the host: an address and a length. The bytes must stay valid, unchanged,
@@ -75,6 +76,14 @@ pub struct NodeC {
     pub input_count: usize,
     pub outputs: *const PortC,
     pub output_count: usize,
+    /// The node's whole declaration, `decl_len` bytes at `decl` in the tagged form
+    /// `daedalus_loader` writes and reads: its words, its ports' labels, units, defaults and
+    /// rules, its config, fan-in and metrics. Null and zero from a plugin built before
+    /// declarations crossed, whose node is its ports alone.
+    #[cfg(not(daedalus_abi_baseline))]
+    pub decl: *const u8,
+    #[cfg(not(daedalus_abi_baseline))]
+    pub decl_len: usize,
 }
 
 /// One port of a region as a backend sees it. `node` is the node's index in the region.
@@ -140,6 +149,48 @@ pub struct RegionView {
     pub edges: *const InnerEdgeC,
     #[cfg(not(daedalus_abi_baseline))]
     pub edge_count: usize,
+    /// Room for the inputs the compiled steps decode as they read them: `decode_cap` entries at
+    /// `decodes`, and `decode_words_cap` bytes at `decode_words` for their texts, which the
+    /// entries point into. The backend writes how many there are to `decode_len`, all of them,
+    /// even past the room, and the first `decode_cap` entries. A view from a host without the
+    /// room has these null and zero.
+    #[cfg(not(daedalus_abi_baseline))]
+    pub decodes: *mut DecodeC,
+    #[cfg(not(daedalus_abi_baseline))]
+    pub decode_cap: usize,
+    #[cfg(not(daedalus_abi_baseline))]
+    pub decode_words: *mut u8,
+    #[cfg(not(daedalus_abi_baseline))]
+    pub decode_words_cap: usize,
+    #[cfg(not(daedalus_abi_baseline))]
+    pub decode_len: *mut usize,
+    /// Room for how later values reach the constants of the compiled steps: the backend writes
+    /// a [`PatchC`] here when a step reads a constant that may change while the graph runs, and
+    /// leaves it as it was otherwise. Null from a host without the room, and for `can_take`.
+    #[cfg(not(daedalus_abi_baseline))]
+    pub patch: *mut PatchC,
+}
+
+/// One input a compiled step decodes from the form its value arrives in to the type its node
+/// reads, as part of its own work: `port` of the region's node `node`, read as `ty`, and why.
+/// A plugin's texts need stay valid only for [`RegionView::report_decodes`], which copies them
+/// into the host's words.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct DecodeC {
+    pub node: u32,
+    pub port: u32,
+    pub ty: Text,
+    pub reason: Text,
+}
+
+impl DecodeC {
+    pub const EMPTY: DecodeC = DecodeC {
+        node: 0,
+        port: 0,
+        ty: Text::EMPTY,
+        reason: Text::EMPTY,
+    };
 }
 
 impl RegionView {
@@ -166,6 +217,131 @@ impl RegionView {
             edges: core::ptr::null(),
             #[cfg(not(daedalus_abi_baseline))]
             edge_count: 0,
+            #[cfg(not(daedalus_abi_baseline))]
+            decodes: core::ptr::null_mut(),
+            #[cfg(not(daedalus_abi_baseline))]
+            decode_cap: 0,
+            #[cfg(not(daedalus_abi_baseline))]
+            decode_words: core::ptr::null_mut(),
+            #[cfg(not(daedalus_abi_baseline))]
+            decode_words_cap: 0,
+            #[cfg(not(daedalus_abi_baseline))]
+            decode_len: core::ptr::null_mut(),
+            #[cfg(not(daedalus_abi_baseline))]
+            patch: core::ptr::null_mut(),
+        }
+    }
+
+    /// The view with room for how later values reach its steps' constants.
+    #[allow(unused_mut, unused_variables)]
+    pub fn with_patch(mut self, room: &mut PatchC) -> RegionView {
+        #[cfg(not(daedalus_abi_baseline))]
+        {
+            self.patch = core::ptr::from_mut(room);
+        }
+        self
+    }
+
+    /// Hands the host how later values reach the compiled steps' constants. `false` when the
+    /// view has no room for it, a host's from before it had: `patch` is not written, and the
+    /// caller releases what it holds itself.
+    ///
+    /// # Safety
+    /// The view's `patch` must be null or writable for one [`PatchC`].
+    #[allow(unused_variables)]
+    pub unsafe fn hand_patch(&self, patch: PatchC) -> bool {
+        #[cfg(not(daedalus_abi_baseline))]
+        if !self.patch.is_null() {
+            // SAFETY: the caller promises `patch` writable when it is not null.
+            unsafe { self.patch.write(patch) };
+            return true;
+        }
+        false
+    }
+
+    /// The view with room for the decodes its steps make: `room` for the entries, `words` for
+    /// their texts and `len` for how many there are.
+    #[allow(unused_mut, unused_variables)]
+    pub fn with_decodes(
+        mut self,
+        room: &mut [DecodeC],
+        words: &mut [u8],
+        len: &mut usize,
+    ) -> RegionView {
+        #[cfg(not(daedalus_abi_baseline))]
+        {
+            self.decodes = room.as_mut_ptr();
+            self.decode_cap = room.len();
+            self.decode_words = words.as_mut_ptr();
+            self.decode_words_cap = words.len();
+            self.decode_len = core::ptr::from_mut(len);
+        }
+        self
+    }
+
+    /// What the backend said its steps decode: the entries it wrote, and how many there are in
+    /// all, which may be more. Nothing for a view with no room.
+    ///
+    /// # Safety
+    /// The view's `decodes` must hold `decode_cap` entries the backend wrote up to the count it
+    /// wrote, valid for `'a`, and `decode_len` must be readable.
+    pub unsafe fn reported_decodes<'a>(&self) -> (&'a [DecodeC], usize) {
+        #[cfg(not(daedalus_abi_baseline))]
+        if !self.decodes.is_null() && !self.decode_len.is_null() {
+            // SAFETY: as the caller promises, `decode_len` is readable.
+            let count = unsafe { self.decode_len.read() };
+            let shown = count.min(self.decode_cap);
+            // SAFETY: as the caller promises, the first `shown` entries are written and valid.
+            return (
+                unsafe { core::slice::from_raw_parts(self.decodes, shown) },
+                count,
+            );
+        }
+        (&[], 0)
+    }
+
+    /// Says which inputs the compiled steps decode: how many there are, all of them, and as many
+    /// entries as there is room for, their texts copied into the view's words so they outlive
+    /// the call. A text that doesn't fit the words left is cut at a character. Nothing is
+    /// written when the view has no room, a host's from before it had.
+    ///
+    /// # Safety
+    /// The view's decode room, words and `decode_len` writable as it says; each text valid.
+    #[allow(unused_variables)]
+    pub unsafe fn report_decodes(&self, decodes: &[DecodeC]) {
+        #[cfg(not(daedalus_abi_baseline))]
+        if !self.decodes.is_null() && !self.decode_len.is_null() {
+            let mut used = 0usize;
+            let mut keep = |text: Text| -> Text {
+                // SAFETY: as the caller promises, the entry's text is valid UTF-8, the plugin's own.
+                let words = unsafe { text.as_str() };
+                let room = self.decode_words_cap - used;
+                if self.decode_words.is_null() || room == 0 || words.is_empty() {
+                    return Text::EMPTY;
+                }
+                let mut end = words.len().min(room);
+                while !words.is_char_boundary(end) {
+                    end -= 1;
+                }
+                // SAFETY: `used + end` is within the `decode_words_cap` writable bytes.
+                let at = unsafe { self.decode_words.add(used) };
+                // SAFETY: as above; the plugin's text and the host's words don't overlap.
+                unsafe { core::ptr::copy_nonoverlapping(words.as_ptr(), at, end) };
+                used += end;
+                Text { ptr: at, len: end }
+            };
+            for (slot, one) in decodes.iter().take(self.decode_cap).enumerate() {
+                let kept = DecodeC {
+                    node: one.node,
+                    port: one.port,
+                    ty: keep(one.ty),
+                    reason: keep(one.reason),
+                };
+                // SAFETY: `slot` is below `decode_cap`, the writable entries the caller promises.
+                unsafe { self.decodes.add(slot).write(kept) };
+            }
+            // SAFETY: the caller promises `decode_len` writable.
+            unsafe { self.decode_len.write(decodes.len()) };
         }
     }
 
@@ -378,6 +554,36 @@ pub struct PluginEntry {
     pub produce: Option<ProduceBytesFn>,
     /// Frees the tables above. A plugin that leaves it unset keeps its tables for its lifetime.
     pub release: Option<ReleaseEntryFn>,
+    /// Why the plugin refused to describe itself, with a status that isn't OK; empty otherwise.
+    /// Valid while the library is loaded. A plugin from before it leaves it zero: no words.
+    #[cfg(not(daedalus_abi_baseline))]
+    pub refusal: Text,
+    /// The types the plugin refuses a copy of, one [`TypeRuleC`] for each, each key once. Unset
+    /// for a plugin from before it, which declares none, so every type it names is allowed by it.
+    #[cfg(not(daedalus_abi_baseline))]
+    pub type_rules: *const TypeRuleC,
+    /// How many [`TypeRuleC`]s are at `type_rules`.
+    #[cfg(not(daedalus_abi_baseline))]
+    pub type_rule_count: usize,
+}
+
+/// The rule a [`TypeRuleC`] gives: a copy of the type is allowed.
+pub const RULE_ALLOWED: u32 = 0;
+/// The rule a [`TypeRuleC`] gives: a copy of the type is refused. A rule value the host doesn't
+/// know is read as this one: the stricter rule wins, so a plugin built against a newer host that
+/// has a rule this one doesn't is refused copies rather than allowed them.
+pub const RULE_REFUSED: u32 = 1;
+
+/// A type a plugin declares a copy rule for: its key, and the rule ([`RULE_ALLOWED`] or
+/// [`RULE_REFUSED`]). `reserved` is zero. Frozen: passed in a table the host walks at the plugin's
+/// stride, which is this size on both sides, since the shape check has refused any other.
+#[cfg(not(daedalus_abi_baseline))]
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct TypeRuleC {
+    pub key: Text,
+    pub rule: u32,
+    pub reserved: u32,
 }
 
 /// The entry point's signature. `out` points at `room` zeroed bytes the caller owns, at least a
@@ -399,13 +605,15 @@ pub const SHAPES_SYMBOL: &[u8] = b"daedalus_plugin_shapes\0";
 /// it and not [`SHAPES_SYMBOL`] has to be built again, once.
 pub const OLD_ENTRY_SYMBOL: &[u8] = b"daedalus_plugin_entry\0";
 
-// SAFETY: each is a growable shape whose fields are text, pointers, counts and functions that
-// every build has: none has been added since, so there is nothing to be zero yet. A field added
-// later has to be one that is valid, and means absent, as zeroes.
+// SAFETY: a growable shape whose fields every build has are text, pointers, counts and
+// functions. The one added since, `decl` and `decl_len`, is valid as zeroes, and means no
+// declaration: a node of its ports alone.
 unsafe impl crate::Grown for NodeC {
     const ID: u32 = 17;
 }
-// SAFETY: as above.
+// SAFETY: each is a growable shape whose fields are text, pointers, counts and functions that
+// every build has: none has been added since, so there is nothing to be zero yet. A field added
+// later has to be one that is valid, and means absent, as zeroes.
 unsafe impl crate::Grown for BackendTable {
     const ID: u32 = 21;
 }
