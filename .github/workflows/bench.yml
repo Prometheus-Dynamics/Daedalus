@@ -56,6 +56,9 @@ jobs:
           # The local gate uses a measurement again while its inputs are the same; here every row
           # is measured, whatever the restored build directory kept.
           BUDGETS_FRESH: "1"
+      # The release objects of daedalus-wire hold no panic path a decoder reads its input with
+      # (scripts/ci.d/wire-panics.sh). Not in the local gate: CI only.
+      - run: ./scripts/ci.sh wire-panics
 
   timings:
     runs-on: ubuntu-latest

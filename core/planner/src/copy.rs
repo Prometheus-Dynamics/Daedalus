@@ -3,7 +3,8 @@
 //! checks the first three itself: a transfer between memory spaces ([`crate::stitch`]), a decode
 //! a unit makes ([`check_decodes`]), and an exclusive take ([`crate::solve::exclusive`]). A worker
 //! in another process and a service's feed or take are the other two; a worker's move is a
-//! transfer of the `process` backend, so the transfer check names it.
+//! transfer of the `process` backend, so the transfer check names it, and a value carried to or
+//! from a worker with no move at all is refused by `check_worker_ends`.
 
 use std::fmt;
 
@@ -11,8 +12,10 @@ use daedalus_backend::{Compiled, UnitInfo};
 use daedalus_registry::{Registry, TypeRef};
 use daedalus_types::{CopyRule, TypeExpr, TypeKey};
 
+use crate::assign::Placed;
 use crate::regions::Regions;
 use crate::solve::{Graph, Inserted};
+use crate::stitch::transfers::WORKER_BACKEND;
 
 /// Which of the five copies a plan would make of a refused value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -232,6 +235,76 @@ pub fn check_decodes(
                 ));
             }
         }
+    }
+    Ok(())
+}
+
+/// Refuses a plan that carries a refused value between this process and a worker in another
+/// process with no move to show it: a host's value fed into a worker's node is homed in the
+/// worker's space with an empty path, and a worker's output read here is read in place. Either is
+/// carried over the worker's wire, which copies it. A carriage the planner routes through the
+/// worker's moves is refused where it is routed (`stitch`), in its own words. `backend_ids` are
+/// the plan's backends, as the assignment indexes them.
+pub(crate) fn check_worker_ends(
+    graph: &Graph,
+    regions: &Regions,
+    registry: &Registry,
+    backend_ids: &[&str],
+) -> Result<(), CopyError> {
+    let in_worker = |node: u32| match regions.assignment.placed[node as usize] {
+        Placed::Backend(backend) => {
+            backend_ids.get(usize::from(backend.0)) == Some(&WORKER_BACKEND)
+        }
+        Placed::Host => false,
+    };
+    for edge in &graph.edges {
+        let (from, to) = (edge.from.node, edge.to.node);
+        if in_worker(from) == in_worker(to) {
+            continue;
+        }
+        let producer = &graph.nodes[from as usize];
+        let consumer = &graph.nodes[to as usize];
+        let ty = producer
+            .outputs
+            .iter()
+            .find(|port| port.name == edge.from.port)
+            .or_else(|| {
+                consumer
+                    .inputs
+                    .iter()
+                    .find(|port| port.name == edge.to.port)
+            })
+            .map(|port| &port.ty);
+        let Some(key) = ty.and_then(|ty| refused_key(registry, ty)) else {
+            continue;
+        };
+        let (detail, worker) = if in_worker(to) {
+            (
+                format!(
+                    "`{}`.{} is in this process and `{}`.{} reads it in a worker in another process",
+                    producer.doc.id, edge.from.port, consumer.doc.id, edge.to.port
+                ),
+                &consumer.doc.id,
+            )
+        } else {
+            (
+                format!(
+                    "`{}`.{} is in a worker in another process and `{}`.{} reads it in this process",
+                    producer.doc.id, edge.from.port, consumer.doc.id, edge.to.port
+                ),
+                &producer.doc.id,
+            )
+        };
+        return Err(refusal(
+            CopyKind::Worker,
+            &consumer.doc.id,
+            &edge.to.port,
+            &key,
+            detail,
+            Some(format!(
+                "no handle crosses to a worker: keep `{worker}` in this process"
+            )),
+        ));
     }
     Ok(())
 }
