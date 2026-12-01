@@ -7,6 +7,8 @@ pub use daedalus_types::{
 };
 pub use daedalus_value::Access;
 
+pub use crate::record::TypedRule;
+
 /// What a slice or `str` parameter's value is held as.
 #[cfg(feature = "std")]
 pub use std::{string::String, vec::Vec};

@@ -22,6 +22,23 @@ A crate that writes CPU nodes depends on `daedalus`, on `daedalus-cpu-author` an
   order. The outputs are the return value: one output for a plain value, and a tuple for several.
 - A port's type is the Rust type. The planner compares types by their key, and refuses an edge
   whose ends differ unless a conversion node exists between them.
+- `port(name = "..", type_key = "..")` names the port's type by key alone, for a Rust type with no
+  `Typed` impl of its own (the orphan case). The key must be the one the Rust type is `Typed` under,
+  when it has one: a port that names another key is refused when the node is registered, with
+  `RegError::PortKeyMismatch`, since the graph would say the body reads a type it doesn't.
+
+  ```rust
+  #[node(id = "acme.check", inputs(port(name = "ticket", type_key = "acme:ticket")), outputs(n))]
+  fn check(ticket: &Ticket) -> u32 {
+      ticket.0
+  }
+  ```
+
+  A key-only port has no copy rule of its own. It inherits the registry's rule for the key, and
+  registering the node records the rule its Rust type declares, so a graph of only this node's
+  nodes is checked too. See [foreign-values.md](foreign-values.md#a-type-that-refuses-a-copy). A
+  plugin's ports reach the host as keys only, with no Rust type to check, so the host runs no key
+  check on them. The plugin's own export makes the same check when its node is built.
 - How a parameter is written says how the node uses the value:
 
 | Parameter | Meaning |

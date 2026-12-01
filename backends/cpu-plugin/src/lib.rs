@@ -23,7 +23,8 @@ use std::any::Any;
 
 use daedalus_abi::Step;
 use daedalus_loader::export::{Ask, MadeNode, PluginDef, PortDef};
-use daedalus_registry::{NodeRecord, PortDecl, TypeRef};
+use daedalus_registry::__private::CopyRule;
+use daedalus_registry::{KeyMismatch, NodeRecord, PortDecl, RegError, SourceAt, TypeRef};
 
 #[doc(hidden)]
 pub use daedalus_loader as __loader;
@@ -41,7 +42,7 @@ pub fn kept_words(words: String) -> &'static str {
 
 /// A port as a plugin's entry says it: its name, its type's key, and whether it may stay unwired.
 /// A port whose type has no key of its own can't be named in an entry, and is refused in words.
-fn port(node: &str, side: &str, decl: &PortDecl) -> Result<PortDef, String> {
+fn port(node: &str, side: &str, decl: &PortDecl, at: SourceAt) -> Result<PortDef, String> {
     let TypeRef::Key(key) = &decl.ty else {
         return Err(format!(
             "node `{node}` can't be exported: its {side} `{}` has a type with no key of its own, \
@@ -49,18 +50,39 @@ fn port(node: &str, side: &str, decl: &PortDecl) -> Result<PortDef, String> {
             decl.name
         ));
     };
+    // The key the port's Rust type is `Typed` under must be the key the attribute names: the same
+    // check the host makes when it registers the node.
+    let typed = decl.typed_rule();
+    if let Some((typed_key, _)) = &typed
+        && typed_key != key
+    {
+        return Err(RegError::PortKeyMismatch(Box::new(KeyMismatch::new(
+            node.to_string(),
+            decl.name.to_string(),
+            key.clone(),
+            typed_key.clone(),
+            at,
+        )))
+        .to_string());
+    }
+    let refused = |rule: CopyRule| rule == CopyRule::Refused;
     Ok(PortDef {
         name: decl.name,
         key: kept(key.as_str().to_owned()),
         optional: decl.optional,
-        copy_refused: decl.copy == daedalus_registry::__private::CopyRule::Refused,
+        copy_refused: refused(decl.copy) || typed.is_some_and(|(_, rule)| refused(rule)),
     })
 }
 
-fn ports(node: &str, side: &str, decls: &[PortDecl]) -> Result<&'static [PortDef], String> {
+fn ports(
+    node: &str,
+    side: &str,
+    decls: &[PortDecl],
+    at: SourceAt,
+) -> Result<&'static [PortDef], String> {
     let ports = decls
         .iter()
-        .map(|decl| port(node, side, decl))
+        .map(|decl| port(node, side, decl, at))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(kept(ports).as_slice())
 }
@@ -158,8 +180,13 @@ pub fn definition(
             id: record.decl.id,
             source: name,
             backend: name,
-            inputs: ports(record.decl.id, "input", record.decl.inputs)?,
-            outputs: ports(record.decl.id, "output", record.decl.outputs)?,
+            inputs: ports(record.decl.id, "input", record.decl.inputs, record.decl.at)?,
+            outputs: ports(
+                record.decl.id,
+                "output",
+                record.decl.outputs,
+                record.decl.at,
+            )?,
             make,
             data: kept(*record),
             decl: Some(record.decl),

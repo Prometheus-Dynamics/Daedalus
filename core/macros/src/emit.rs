@@ -54,7 +54,7 @@ fn port_tokens(port: &Port) -> Result<TokenStream> {
         optional_literal(&port.arg.step)?,
     );
     let (odd, policy) = (port.arg.odd, text(&port.arg.policy));
-    let copy = &port.copy;
+    let (copy, typed) = (&port.copy, &port.typed);
     Ok(quote! {
         ::daedalus_registry::PortDecl {
             name: #name,
@@ -77,6 +77,7 @@ fn port_tokens(port: &Port) -> Result<TokenStream> {
                 policy: #policy,
             },
             copy: #copy,
+            typed: #typed,
         }
     })
 }
@@ -236,8 +237,8 @@ fn records(parts: Parts<'_>) -> Result<TokenStream> {
         .map(port_tokens)
         .collect::<Result<Vec<_>>>()?;
     let fanin = shape.fanin.iter().map(|fan| {
-        let (prefix, ty, copy) = (&fan.prefix, &fan.type_ref, &fan.copy);
-        quote!(::daedalus_registry::FanInDecl { prefix: #prefix, start: 0, ty: #ty, copy: #copy })
+        let (prefix, ty, copy, typed) = (&fan.prefix, &fan.type_ref, &fan.copy, &fan.typed);
+        quote!(::daedalus_registry::FanInDecl { prefix: #prefix, start: 0, ty: #ty, copy: #copy, typed: #typed })
     });
     let fire = fire_tokens(args)?;
     let metrics = metric_tokens(args)?;
@@ -535,6 +536,7 @@ fn const_port(port: PortArg) -> Result<Port> {
         span: name.span(),
         type_ref: declared_type(&port).unwrap_or_else(body_type),
         copy: quote!(::daedalus_registry::__private::CopyRule::Allowed),
+        typed: quote!(::core::option::Option::None),
         access: quote!(::daedalus_registry::__private::Access::Read),
         optional: false,
         conditional: false,

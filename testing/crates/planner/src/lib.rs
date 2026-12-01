@@ -88,6 +88,21 @@ impl Decl {
         self
     }
 
+    /// An input whose Rust type records `rule` when the node is registered, as a `#[node]` port
+    /// whose type is `Typed` does.
+    pub fn input_typed(
+        mut self,
+        name: &str,
+        ty: TypeRef,
+        rule: daedalus_registry::TypedRule,
+    ) -> Decl {
+        self.inputs.push(PortDecl {
+            typed: Some(rule),
+            ..PortDecl::new(leak_str(name), ty)
+        });
+        self
+    }
+
     /// An input taken by value.
     pub fn input_move(mut self, name: &str, ty: TypeRef) -> Decl {
         self.inputs.push(PortDecl {

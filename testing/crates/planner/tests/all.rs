@@ -79,6 +79,8 @@ mod d0_positions;
 mod j1_recovery;
 #[path = "j4_group_metadata.rs"]
 mod j4_group_metadata;
+#[path = "key_only_copy.rs"]
+mod key_only_copy;
 #[path = "made_plan.rs"]
 mod made_plan;
 #[path = "rule_consts.rs"]
