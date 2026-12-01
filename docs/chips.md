@@ -81,7 +81,7 @@ Five-node blink graph, profile `chip`:
 | Target | Flash | RAM |
 | --- | --- | --- |
 | `thumbv7em-none-eabihf` | 2128 B | 112 B |
-| `thumbv6m-none-eabi` | 2672 B | 112 B |
+| `thumbv6m-none-eabi` | 2664 B | 112 B |
 
 Budget: 12 KiB flash, 584 B RAM. The figures are pinned exactly, so a change that moves them has to say so in the same commit.
 
@@ -89,10 +89,10 @@ The blink graph in its three modes, in bytes:
 
 | Mode (binary) | `thumbv7em-none-eabihf` flash | `thumbv6m-none-eabi` flash | RAM | Budget |
 | --- | --- | --- | --- | --- |
-| Compiled (`daedalus-chip-blink`) | 2128 | 2672 | 112 | 12 KiB, 584 B, pinned exactly |
-| Tunable, 4 parameters (`-tunable`) | 4368 | 5592 | 128 | 6 KiB, 512 B |
-| Stored plans, a 7-node library and two plans (`-loaded`) | 16064 | 17612 | 576 | 17.5 KiB, 584 B |
+| Compiled (`daedalus-chip-blink`) | 2128 | 2664 | 112 | 12 KiB, 584 B, pinned exactly |
+| Tunable, 4 parameters (`-tunable`) | 4368 | 5596 | 128 | 6 KiB, 512 B |
+| Stored plans, a 7-node library and two plans (`-loaded`) | 16108 | 17640 | 576 | 17.5 KiB, 584 B |
 
 The runner's RAM is zeroed memory, so it takes no flash.
 
-The Pico firmware, with all three modes, the HAL and defmt, is 19220 B flash and 1928 B RAM. Budget: 20 KiB, 2 KiB.
+The Pico firmware, with all three modes, the HAL and defmt, is 19128 B flash and 1928 B RAM. Budget: 20 KiB, 2 KiB.

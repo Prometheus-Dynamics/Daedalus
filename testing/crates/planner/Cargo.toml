@@ -12,10 +12,8 @@ publish = false
 [dependencies]
 daedalus-abi = { path = "../../../core/abi", features = ["test-run"] }
 daedalus-plan = { path = "../../../core/plan" }
-daedalus-sim = { path = "../../../backends/sim" }
 daedalus-backend = { path = "../../../core/backend" }
 daedalus-graph = { path = "../../../core/graph" }
-daedalus-host = { path = "../../../core/host" }
 daedalus-planner = { path = "../../../core/planner" }
 daedalus-made = { path = "../../../core/made" }
 daedalus-runner = { path = "../../../core/runner" }
@@ -25,6 +23,8 @@ daedalus-value = { path = "../../../core/value" }
 
 [dev-dependencies]
 daedalus-fake-npu = { path = "../fake-npu" }
+daedalus-host = { path = "../../../core/host" }
+daedalus-sim = { path = "../../../backends/sim" }
 serde_json = { workspace = true }
 
 [lints]

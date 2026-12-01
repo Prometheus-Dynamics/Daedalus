@@ -255,17 +255,17 @@ impl StageTimeline {
         let n = self.len();
         let mut out = SliceWriter::new(buf);
         out.put(&[TAG_STAGE_TIMELINE, WIRE_VERSION, n as u8, self.flags]);
-        for i in 0..Self::MAX_STAGES {
+        for (i, &stage_id) in self.stage_ids.iter().enumerate() {
             let id = if i < n {
-                self.stage_ids[i].as_u8()
+                stage_id.as_u8()
             } else {
                 StageId::None.as_u8()
             };
             out.put(&[id]);
         }
         out.u16_le(0);
-        for i in 0..Self::MAX_STAGES {
-            let us = if i < n { self.stage_us[i] } else { 0 };
+        for (i, &stage_us) in self.stage_us.iter().enumerate() {
+            let us = if i < n { stage_us } else { 0 };
             out.u32_le(us);
         }
         out.finish()

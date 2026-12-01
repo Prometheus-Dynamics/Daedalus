@@ -373,8 +373,8 @@ impl<const MAX_CAMS: usize> McuMultiCamSyncMonitor<MAX_CAMS> {
             cam_timestamps_us.len()
         };
         if self.cam_count == 0 && slice_n > 0 {
-            for i in 0..slice_n {
-                self.cams[i].tag = default_cam_tag(i as u8);
+            for (i, cam) in self.cams.iter_mut().take(slice_n).enumerate() {
+                cam.tag = default_cam_tag(i as u8);
             }
             self.cam_count = slice_n as u8;
         }

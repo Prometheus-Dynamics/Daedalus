@@ -557,8 +557,8 @@ impl Runner<'_> {
                 error = Some(found);
             }
         }
-        for index in 0..self.steps.len() {
-            match lanes.marks[index].swap(CLEAN, Ordering::Relaxed) {
+        for (index, mark) in lanes.marks.iter().enumerate().take(self.steps.len()) {
+            match mark.swap(CLEAN, Ordering::Relaxed) {
                 DIRTY => bits::set(self.dirty, index),
                 CARRY => bits::set(self.carry, index),
                 _ => {}

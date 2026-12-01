@@ -306,12 +306,8 @@ impl CycleProfile {
         out.put(&[TAG_CYCLE_PROFILE, WIRE_VERSION, n as u8, self.flags]);
         out.u16_le(self.cpu_mhz);
         out.u16_le(0);
-        for i in 0..MAX_CYCLE_ENTRIES {
-            let e = if i < n {
-                self.entries[i]
-            } else {
-                CycleEntry::EMPTY
-            };
+        for (i, &entry) in self.entries.iter().enumerate() {
+            let e = if i < n { entry } else { CycleEntry::EMPTY };
             out.put(&[e.stage_id, e.core_id]);
             out.u16_le(e.cycles_k);
             out.u32_le(e.us);
@@ -369,11 +365,10 @@ impl CycleProfile {
             return out.push_str("CYC:-");
         }
         let mut ok = true;
-        for i in 0..n {
+        for (i, &e) in self.entries.iter().take(n).enumerate() {
             if i > 0 {
                 ok &= out.push_byte(b' ');
             }
-            let e = self.entries[i];
             ok &= out.push_str(Self::stage_short(e.stage_id));
             if e.stage_id > Self::STAGE_DMA {
                 ok &= out.push_u32(u32::from(e.stage_id));

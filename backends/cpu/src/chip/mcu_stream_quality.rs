@@ -577,10 +577,7 @@ const fn can_upgrade_one(
         StreamTier::Minimal => cfg.headroom_minimal_us,
         StreamTier::Paused => cfg.headroom_pause_us,
     };
-    if h_thresh > 0 && headroom_us < h_thresh.saturating_add(cfg.upgrade_headroom_margin_us) {
-        return false;
-    }
-    true
+    !(h_thresh > 0 && headroom_us < h_thresh.saturating_add(cfg.upgrade_headroom_margin_us))
 }
 
 fn kv_u32(w: &mut ByteWriter<'_>, key: &[u8], val: u32) -> Result<(), WebFrameError> {

@@ -15,6 +15,7 @@ alloc = [
     "dep:bumpalo",
     "dep:daedalus-backend",
     "dep:daedalus-graph",
+    "dep:daedalus-registry",
     "daedalus-abi/alloc",
     "daedalus-plan/alloc",
     "daedalus-runner/alloc",
@@ -24,7 +25,7 @@ alloc = [
 # A region's nodes as direct calls (D2).
 merge = []
 # Blob form and its small runner (D3).
-blob = ["chip-params"]
+blob = ["chip-params", "dep:daedalus-registry"]
 receive = ["blob"]
 # Generated Rust for a solved region (D4).
 source = ["std", "merge", "blob", "tunable"]
@@ -41,7 +42,7 @@ daedalus-abi = { path = "../../core/abi", default-features = false }
 daedalus-backend = { path = "../../core/backend", optional = true }
 daedalus-graph = { path = "../../core/graph", optional = true }
 daedalus-plan = { path = "../../core/plan", default-features = false }
-daedalus-registry = { path = "../../core/registry", default-features = false }
+daedalus-registry = { path = "../../core/registry", default-features = false, optional = true }
 daedalus-runner = { path = "../../core/runner", default-features = false }
 daedalus-types = { path = "../../core/types", default-features = false }
 daedalus-value = { path = "../../core/value", default-features = false }

@@ -94,11 +94,11 @@ pub fn write_openmetrics_with_metrics_no_std(
         let cores = usize::from(sys.core_count).min(SystemMetrics::MAX_CORES);
         if cores > 0 {
             w.bytes(b"# TYPE mcu_core_load_pct gauge\n")?;
-            for i in 0..cores {
+            for (i, &permille) in sys.core_permille.iter().take(cores).enumerate() {
                 w.bytes(b"mcu_core_load_pct{core=\"")?;
                 w.u32(i as u32)?;
                 w.bytes(b"\"} ")?;
-                w.tenths_u32(u32::from(sys.core_permille[i]))?;
+                w.tenths_u32(u32::from(permille))?;
                 w.byte(b'\n')?;
             }
         }
@@ -283,11 +283,11 @@ pub(super) fn write_system_json(
     w.bytes(b"{\"core_count\":")?;
     w.u32(count as u32)?;
     w.bytes(b",\"core_permille\":[")?;
-    for i in 0..count {
+    for (i, &permille) in s.core_permille.iter().take(count).enumerate() {
         if i > 0 {
             w.byte(b',')?;
         }
-        w.u32(u32::from(s.core_permille[i]))?;
+        w.u32(u32::from(permille))?;
     }
     w.bytes(b"],\"sram_used_kb\":")?;
     w.u32(s.sram_used_kb)?;

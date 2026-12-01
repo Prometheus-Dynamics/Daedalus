@@ -8,13 +8,13 @@ repository.workspace = true
 
 [features]
 default = ["alloc"]
-alloc = []
+alloc = ["dep:daedalus-types"]
 
 [package.metadata.daedalus]
 heap_free = true
 
 [dependencies]
-daedalus-types = { path = "../types", default-features = false }
+daedalus-types = { path = "../types", default-features = false, optional = true }
 
 [lints]
 workspace = true

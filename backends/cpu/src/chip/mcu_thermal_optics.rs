@@ -562,9 +562,7 @@ const fn sanitize_config(mut cfg: ThermalOpticsConfig) -> ThermalOpticsConfig {
         cfg.max_delta_permille = MAX_SAFE_DELTA_PERMILLE;
     }
     if cfg.low_temp_c_x10 > cfg.high_temp_c_x10 {
-        let tmp = cfg.low_temp_c_x10;
-        cfg.low_temp_c_x10 = cfg.high_temp_c_x10;
-        cfg.high_temp_c_x10 = tmp;
+        core::mem::swap(&mut cfg.low_temp_c_x10, &mut cfg.high_temp_c_x10);
     }
     cfg
 }

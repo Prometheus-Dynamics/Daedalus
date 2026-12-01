@@ -459,10 +459,10 @@ pub(crate) fn bench_to_csv(table: &FleetBenchTable) -> String {
         }
 
         let count = usize::from(r.core_count).min(4);
-        for core_idx in 0..4 {
+        for (core_idx, &permille) in r.core_permille.iter().enumerate() {
             out.push(',');
             if core_idx < count {
-                write_tenths(&mut out, u32::from(r.core_permille[core_idx]));
+                write_tenths(&mut out, u32::from(permille));
             }
         }
 
