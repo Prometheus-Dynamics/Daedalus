@@ -187,6 +187,17 @@ fn mode(scale: Option<i64>) -> Lit {
 /// the blocks it holds after the last. A decode that leaked its bytes would add one a patch.
 /// One test: [`blocks_out`] counts every thread of the process, so two tests running side by side
 /// would count each other's blocks.
+/// The blocks out now are no more than `held`. A leak grows the count by one a patch at least, a
+/// thousand over the rounds; fewer is no leak: the process may free something it held before the
+/// count was taken (CI's harness did, 122 then 118), so the count is a bound, not an equality.
+fn no_more_than(held: usize, what: &str) {
+    let now = blocks_out();
+    assert!(
+        now <= held,
+        "{what}: {now} blocks out after the patches, {held} before"
+    );
+}
+
 #[test]
 fn constants_patched_many_times_leave_no_block_behind() {
     every_shape_a_thousand_times();
@@ -206,7 +217,7 @@ fn every_shape_a_thousand_times() {
         host.patch_const("p.eight", "eight", eight(v)).unwrap();
         assert_eq!(through(&mut host, 1), 1 + 8 * v + 28, "round {round}");
     }
-    assert_eq!(blocks_out(), held, "a struct constant");
+    no_more_than(held, "a struct constant");
     assert_eq!(daedalus_cpu::literal_bytes_kept(), flat);
 
     let mut host = host_of(
@@ -229,7 +240,7 @@ fn every_shape_a_thousand_times() {
             .unwrap();
         assert_eq!(through(&mut host, 0), text.len() as i64, "round {round}");
     }
-    assert_eq!(blocks_out(), held, "a text config field");
+    no_more_than(held, "a text config field");
     assert_eq!(daedalus_cpu::literal_bytes_kept(), flat);
 
     let mut host = host_of(
@@ -248,7 +259,7 @@ fn every_shape_a_thousand_times() {
             .unwrap();
         assert_eq!(through(&mut host, 0), 4 * v + 6, "round {round}");
     }
-    assert_eq!(blocks_out(), held, "a list constant");
+    no_more_than(held, "a list constant");
     assert_eq!(daedalus_cpu::literal_bytes_kept(), flat);
 
     let mut host = host_of(&[&MODE_VALUE_NODE], "p.mode", vec![("mode", mode(None))]);
@@ -269,7 +280,7 @@ fn every_shape_a_thousand_times() {
         host.patch_const("p.mode", "mode", value).unwrap();
         assert_eq!(through(&mut host, 2), expect, "round {round}");
     }
-    assert_eq!(blocks_out(), held, "an enum constant with a payload");
+    no_more_than(held, "an enum constant with a payload");
     assert_eq!(daedalus_cpu::literal_bytes_kept(), flat);
 }
 
@@ -298,6 +309,6 @@ fn a_large_list_a_hundred_times() {
             "round {round}"
         );
     }
-    assert_eq!(blocks_out(), held);
+    no_more_than(held, "a large list constant");
     assert_eq!(daedalus_cpu::literal_bytes_kept(), flat);
 }
