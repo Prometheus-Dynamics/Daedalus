@@ -541,6 +541,12 @@ pub use super::mcu_serial_tunnel::{
     SerialTunnelKind, SerialTunnelOutcome, SerialTunnelSample, SerialTunnelSnapshot,
     TunnelDistStats, write_serial_tunnel_json,
 };
+pub use super::mcu_spi_lcd_dma_monitor::{
+    DEFAULT_EXPECTED_SPI_MHZ, DEFAULT_MAX_BYTES_PER_FRAME, DEFAULT_MAX_CPU_WAIT_US,
+    DEFAULT_MAX_DMA_TX_US, DEFAULT_REQUIRED_OVERLAP_PERMILLE, DEFAULT_SPI_LCD_DMA_WINDOW,
+    McuSpiLcdDmaMonitor, SpiLcdDmaConfig, SpiLcdDmaDistStats, SpiLcdDmaSample, SpiLcdDmaSnapshot,
+    SpiLcdDmaVerdict, compute_dma_overlap_permille, compute_effective_kb_s, write_spi_lcd_dma_json,
+};
 pub use super::mcu_stage_breakdown::{
     DEFAULT_BREAKDOWN_STAGES, DEFAULT_BREAKDOWN_WINDOW, DEFAULT_DETECTOR_STAGE_NAMES,
     McuStageTimingBreakdown, PeakFrameBreakdown, write_breakdown_json, write_breakdown_line,

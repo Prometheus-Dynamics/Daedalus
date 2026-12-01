@@ -322,6 +322,9 @@ mod chip_mcu_sensor_mode_gov;
 #[path = "chip_mcu_serial_tunnel.rs"]
 mod chip_mcu_serial_tunnel;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_spi_lcd_dma_monitor.rs"]
+mod chip_mcu_spi_lcd_dma_monitor;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_stage_breakdown.rs"]
 mod chip_mcu_stage_breakdown;
 #[cfg(feature = "chip")]

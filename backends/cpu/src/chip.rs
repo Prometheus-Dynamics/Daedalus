@@ -102,6 +102,7 @@ mod mcu_sensor_clock_monitor;
 mod mcu_sensor_imu_monitor;
 mod mcu_sensor_mode_gov;
 mod mcu_serial_tunnel;
+mod mcu_spi_lcd_dma_monitor;
 mod mcu_stage_breakdown;
 mod mcu_stage_budget_profiler;
 mod mcu_stage_profiler;
