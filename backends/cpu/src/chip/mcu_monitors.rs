@@ -107,6 +107,16 @@ pub use super::mcu_camera_frame_integrity::{
     DEFAULT_FAULTED_STALE_FRAMES, IntegrityVerdict, McuCameraFrameIntegrityMonitor,
     write_camera_frame_integrity_json,
 };
+pub use super::mcu_camera_transport_budget_monitor::{
+    CamTransportDistStats, CameraPixelEncoding, CameraTransportBudgetConfig,
+    CameraTransportBudgetSnapshot, CameraTransportBudgetSummary, CameraTransportKind,
+    CameraTransportLimiter, CameraTransportSample, DCT1_MAGIC, DCT1_VERSION, DCT1_WIRE_LEN,
+    DEFAULT_CAM_DISPLAY_SCANOUT_KBPS, DEFAULT_CAM_MEMORY_BW_KBPS, DEFAULT_CAM_TRANSPORT_BW_KBPS,
+    DEFAULT_CAM_TRANSPORT_HEIGHT, DEFAULT_CAM_TRANSPORT_TARGET_FPS_X10,
+    DEFAULT_CAM_TRANSPORT_WIDTH, DEFAULT_CAM_TRANSPORT_WINDOW, Dct1Error,
+    McuCameraTransportBudgetMonitor, bandwidth_kbps_to_fps_x10, compute_headroom_pct, decode_dct1,
+    encode_dct1, memory_bus_bytes_per_frame, write_camera_transport_budget_json,
+};
 pub use super::mcu_command_queue::{
     CmdAckStatus, CmdEnqueueOutcome, CmdEnqueuePolicy, CommandQueueSnapshot, ControlCmdKind,
     DEFAULT_CMD_ACK_WINDOW, DEFAULT_CMD_QUEUE_CAP, McuCommandAck, McuCommandQueue,

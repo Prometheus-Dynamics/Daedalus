@@ -133,6 +133,9 @@ mod chip_mcu_camera_fault;
 #[path = "chip_mcu_camera_frame_integrity.rs"]
 mod chip_mcu_camera_frame_integrity;
 #[cfg(feature = "chip")]
+#[path = "chip_mcu_camera_transport_budget_monitor.rs"]
+mod chip_mcu_camera_transport_budget_monitor;
+#[cfg(feature = "chip")]
 #[path = "chip_mcu_command_queue.rs"]
 mod chip_mcu_command_queue;
 #[cfg(feature = "chip")]
