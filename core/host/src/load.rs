@@ -3,7 +3,7 @@
 
 #![cfg(feature = "std")]
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::fmt;
 use std::mem;
 use std::string::String;
@@ -112,25 +112,15 @@ pub(crate) struct NodeEntry {
     pub(crate) body: String,
 }
 
-fn node_key(label: &Option<String>, id: &str, seen: &mut HashMap<String, u32>) -> String {
-    if let Some(label) = label {
-        return label.clone();
-    }
-    let count = seen.entry(id.to_string()).or_insert(0);
-    let key = std::format!("{}#{}", id, *count);
-    *count += 1;
-    key
-}
-
 /// The nodes of a plan with their keys and the body each runs.
 pub(crate) fn node_entries(bound: &Bound) -> Vec<NodeEntry> {
-    let mut seen = HashMap::new();
+    let mut keys = daedalus_made::NodeKeys::new();
     bound
         .facts
         .nodes
         .iter()
         .map(|node| NodeEntry {
-            key: node_key(&node.label, &node.id, &mut seen),
+            key: keys.next(node.label.as_deref(), &node.id),
             // Another version of a backend, as a plugin loaded again is, is another body.
             body: std::format!(
                 "{:?}:{}",
