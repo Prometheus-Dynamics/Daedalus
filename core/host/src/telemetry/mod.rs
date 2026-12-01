@@ -4,6 +4,7 @@
 use std::vec::Vec;
 mod events;
 mod levels;
+mod metric_log;
 mod node;
 mod report;
 
@@ -11,6 +12,8 @@ use daedalus_runner::{RunError, Runner, TickReport};
 
 pub use events::{Event, EventLog};
 pub use levels::Level;
+pub use metric_log::MetricEvent;
+pub(crate) use metric_log::MetricLog;
 pub use node::NodeRow;
 pub use report::ExecutionReport;
 

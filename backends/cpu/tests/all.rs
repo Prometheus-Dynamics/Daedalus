@@ -51,6 +51,8 @@ mod list_view;
 #[cfg(feature = "merge")]
 #[path = "merge.rs"]
 mod merge;
+#[path = "metric_trace.rs"]
+mod metric_trace;
 #[path = "no_alloc.rs"]
 mod no_alloc;
 #[path = "node_fault.rs"]

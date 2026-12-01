@@ -373,6 +373,9 @@ fn detect(frame: &Frame, ctx: &Ctx) -> Tags {
   `no_std` body measures with whatever clock its chip has and calls `ctx.metric` with the
   nanoseconds: `ctx.now_ns` is the host's clock at the start of the tick, not a stopwatch.
 - A stage may report more than once in a tick, and may report nothing.
+- A host loaded with `LoadOptions::node_metrics` can also keep what each tick added to each metric,
+  the metric trace (`LoadedHost::set_metric_trace`). It records the sum and the count added in a
+  tick, not the largest value: a metric's maximum is cumulative and cannot be split into ticks.
 - The host keeps, for each metric, the sum of the values, how many there were and the largest
   (`LoadedHost::metric_rows`), when it was loaded with `LoadOptions::node_metrics`. When it was
   not, a report costs the body one test and writes nothing, and `ctx.timed` reads no clock;

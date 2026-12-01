@@ -192,6 +192,8 @@ impl ServiceHost {
             overhead_window: config.overhead_window as usize,
             fault_detail_bytes: defaults.fault_detail_bytes,
             node_metrics: config.node_metrics,
+            // The service has no wire field for the metric trace, so it keeps the default bound.
+            metric_trace: defaults.metric_trace,
         }
     }
 

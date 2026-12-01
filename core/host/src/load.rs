@@ -14,6 +14,7 @@ use std::vec::Vec;
 
 use daedalus_backend::StepUnit;
 use daedalus_made::{BindError, Bound, HostPort, MadeError};
+use daedalus_runner::Runner;
 use daedalus_runner::owned_run;
 use daedalus_runner::{ProbeClock, StepMeta, best_clock};
 use daedalus_types::{SpaceIndex, TypeExpr, TypeIndex, TypeKey};
@@ -23,6 +24,7 @@ use crate::fault::FaultRing;
 use crate::intern::{intern, intern_key, intern_keys, intern_names, intern_ports, intern_wake};
 use crate::lay_out::{Built, lay_out, slot_stamps};
 use crate::patch::ConstTable;
+use crate::telemetry::{MetricEvent, MetricLog};
 use crate::tick_overhead::{TickOverheadReport, TickOverheadWindow};
 use crate::unmerged::Planner;
 use crate::{Dir, Host, PortSpec, Ports, StateStore};
@@ -44,7 +46,14 @@ pub struct LoadOptions {
     /// Keep what the nodes' bodies report as their metrics, for [`LoadedHost::metric_rows`].
     /// Off by default: a body's report then goes nowhere, and costs it one test.
     pub node_metrics: bool,
+    /// How many records the metric trace keeps, once it is on ([`LoadedHost::set_metric_trace`]).
+    /// Zero turns it off. A record is 32 bytes, and the ring is allocated when the trace is turned
+    /// on. A value above [`METRIC_TRACE_CAP`] is refused at load.
+    pub metric_trace: usize,
 }
+
+/// The most records a metric trace may keep: 32 MiB at 32 bytes a record.
+pub const METRIC_TRACE_CAP: usize = 1 << 20;
 
 impl Default for LoadOptions {
     fn default() -> Self {
@@ -54,6 +63,7 @@ impl Default for LoadOptions {
             overhead_window: 0,
             fault_detail_bytes: 16 << 10,
             node_metrics: false,
+            metric_trace: 4096,
         }
     }
 }
@@ -77,6 +87,8 @@ pub enum LoadError {
     Recovery { node: String, reason: String },
     /// A bounded edge's overflow word names no rule.
     Overflow { overflow: String },
+    /// The metric trace was asked for more records than it can keep.
+    MetricTrace { asked: usize, cap: usize },
     /// The made plan's bytes don't read.
     Made(MadeError),
     /// The made plan doesn't bind to this host's backends and registry.
@@ -96,6 +108,10 @@ impl fmt::Display for LoadError {
                 f,
                 "an edge is bounded with overflow `{overflow}`, which is not one of {}",
                 daedalus_graph::OverflowDoc::WORDS
+            ),
+            LoadError::MetricTrace { asked, cap } => write!(
+                f,
+                "the metric trace keeps at most {cap} records, and {asked} were asked for"
             ),
             LoadError::Made(error) => error.fmt(f),
             LoadError::Bind(error) => error.fmt(f),
@@ -264,6 +280,11 @@ pub struct LoadedHost {
     /// For each of them, the step whose cells hold it and its place among them. `None` when
     /// the host keeps no metrics, or no step runs the node.
     pub(crate) metric_cells: Vec<Option<(u32, u32)>>,
+    /// The metric trace: off until [`LoadedHost::set_metric_trace`] turns it on.
+    pub(crate) metric_log: MetricLog,
+    /// The ticks run since the plan loaded, counted here as a `u64`: the runner's own count is a
+    /// `u32` and wraps.
+    pub(crate) metric_ticks: u64,
 }
 
 /// One metric a node declares.
@@ -291,6 +312,20 @@ pub struct MetricRow {
     pub count: u64,
     /// The largest value reported.
     pub max: u64,
+}
+
+/// The sum and the count one metric's cell holds, or zeros when no step holds it.
+fn read_cell(runner: &Runner<'_>, cell: Option<(u32, u32)>) -> (u64, u64) {
+    let Some((step, at)) = cell else {
+        return (0, 0);
+    };
+    match runner.metric_cells(step).get(at as usize) {
+        Some(cell) => {
+            let (sum, count, _) = cell.read();
+            (sum, count)
+        }
+        None => (0, 0),
+    }
 }
 
 /// The metrics of every node of a plan, in node order.
@@ -468,6 +503,12 @@ impl LoadedHost {
         options: LoadOptions,
         consts: ConstTable,
     ) -> Result<LoadedHost, LoadError> {
+        if options.metric_trace > METRIC_TRACE_CAP {
+            return Err(LoadError::MetricTrace {
+                asked: options.metric_trace,
+                cap: METRIC_TRACE_CAP,
+            });
+        }
         let mut bound: Bound = planned.into();
         let parts = build_host(&mut bound, options)?;
         consts.seed(&bound);
@@ -490,6 +531,8 @@ impl LoadedHost {
             moves: parts.moves,
             metric_list: parts.metric_list,
             metric_cells: parts.metric_cells,
+            metric_log: MetricLog::new(options.metric_trace),
+            metric_ticks: 0,
             nodes: parts.nodes,
             bridges: parts.bridges,
             covers: parts.covers,
@@ -510,8 +553,56 @@ impl LoadedHost {
         ) {
             window.record(probe);
         }
+        self.metric_ticks = self.metric_ticks.wrapping_add(1);
+        if self.metric_log.is_on() {
+            self.record_metrics();
+        }
         self.collect_faults();
         report
+    }
+
+    /// Turns the metric trace on or off. On, it keeps one [`MetricEvent`] for each metric whose
+    /// count moved in a tick, from this tick on: what was reported before it turned on is the
+    /// starting point, not a record. Off, it clears the ring and keeps its memory. It is on only
+    /// with [`LoadOptions::node_metrics`] and a [`LoadOptions::metric_trace`] above zero.
+    pub fn set_metric_trace(&mut self, on: bool) {
+        if !on || !self.options.node_metrics || self.options.metric_trace == 0 {
+            self.metric_log.stop();
+            return;
+        }
+        let runner = &self.host.runner;
+        self.metric_log.start(
+            self.metric_cells
+                .iter()
+                .map(|cell| read_cell(runner, *cell)),
+        );
+    }
+
+    /// The records the metric trace keeps, oldest first: each is what one tick added to one
+    /// metric. Empty while the trace is off.
+    pub fn metric_trace(&self) -> impl Iterator<Item = &MetricEvent> + '_ {
+        self.metric_log.records()
+    }
+
+    /// How many records the metric trace has dropped, since it was turned on, to keep its bound.
+    /// The oldest is dropped first.
+    pub fn metric_trace_dropped(&self) -> u64 {
+        self.metric_log.dropped()
+    }
+
+    /// The metric at `index` in [`LoadedHost::metrics`], which a [`MetricEvent`] names.
+    pub fn metric_info(&self, index: usize) -> Option<&MetricInfo> {
+        self.metric_list.get(index)
+    }
+
+    /// Takes each metric's reading into the trace, after a tick. Only called while it is on.
+    fn record_metrics(&mut self) {
+        let runner = &self.host.runner;
+        let tick = self.metric_ticks;
+        for (index, cell) in self.metric_cells.iter().enumerate() {
+            let (sum, count) = read_cell(runner, *cell);
+            self.metric_log.observe(tick, index, sum, count);
+        }
     }
 
     /// The metrics the graph's nodes declare, in node order: what each node's body reports about
