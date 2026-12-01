@@ -56,6 +56,55 @@ fn key_expr(input: &DeriveInput) -> Result<TokenStream> {
     })
 }
 
+/// The `Typed::COPY` of the type. A `#[type_rules(copy = "refused")]` attribute refuses it outright.
+/// Otherwise a type refuses a copy when one of its fields or variant payloads does, so a value
+/// that holds a refused one is refused too. Nothing is emitted for a type all of whose parts are
+/// allowed, which is the default.
+fn copy_rule(input: &DeriveInput) -> Result<TokenStream> {
+    let p = quote!(::daedalus_registry::__private);
+    let mut refused = false;
+    for attr in &input.attrs {
+        if !attr.path().is_ident("type_rules") {
+            continue;
+        }
+        attr.parse_nested_meta(|meta| {
+            if !meta.path.is_ident("copy") {
+                return Err(meta.error("#[type_rules] takes `copy = \"refused\"`"));
+            }
+            let value: syn::LitStr = meta.value()?.parse()?;
+            match value.value().as_str() {
+                "refused" => {
+                    refused = true;
+                    Ok(())
+                }
+                other => Err(Error::new_spanned(
+                    &value,
+                    format!(
+                        "#[type_rules(copy = ...)] takes \"refused\" or nothing, not \"{other}\""
+                    ),
+                )),
+            }
+        })?;
+    }
+    if refused {
+        return Ok(quote!(const COPY: #p::CopyRule = #p::CopyRule::Refused;));
+    }
+    let parts: Vec<&Type> = match &input.data {
+        Data::Struct(data) => data.fields.iter().map(|field| &field.ty).collect(),
+        Data::Enum(data) => data
+            .variants
+            .iter()
+            .flat_map(|variant| variant.fields.iter().map(|field| &field.ty))
+            .collect(),
+        Data::Union(_) => Vec::new(),
+    };
+    if parts.is_empty() {
+        return Ok(TokenStream::new());
+    }
+    let rules = parts.iter().map(|ty| quote!(<#ty as #p::Typed>::COPY));
+    Ok(quote!(const COPY: #p::CopyRule = #p::CopyRule::join_all(&[#(#rules),*]);))
+}
+
 pub(crate) fn derive(input: DeriveInput) -> Result<TokenStream> {
     if !input.generics.params.is_empty() {
         return Err(Error::new_spanned(
@@ -84,6 +133,7 @@ pub(crate) fn derive(input: DeriveInput) -> Result<TokenStream> {
         true => quote!("structural"),
         false => key_expr(&input)?,
     };
+    let copy = copy_rule(&input)?;
     let mut checks = TokenStream::new();
     let expr = match &input.data {
         Data::Struct(data) => fields_expr(&data.fields, &mut checks),
@@ -117,6 +167,7 @@ pub(crate) fn derive(input: DeriveInput) -> Result<TokenStream> {
             const KEY: #p::TypeKey = #p::TypeKey::new(#key);
             const EXPR: #p::TypeExpr = #expr;
             const STRUCTURAL: bool = #structural;
+            #copy
         }
     })
 }

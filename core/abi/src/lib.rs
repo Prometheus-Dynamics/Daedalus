@@ -45,11 +45,13 @@ pub use kept::{KeptDetail, keep_detail};
 mod version;
 mod word;
 
+#[cfg(not(daedalus_abi_baseline))]
+pub use backend::TypeRuleC;
 pub use backend::{
     BackendTable, BoundaryPort, ByteCodecFn, BytesC, BytesReleaseFn, CanTakeFn, CodecC, CompileFn,
     ConstC, DecodeC, ENTRY_SYMBOL, EntryFn, InnerEdgeC, NO_BYTES, NodeC, OLD_ENTRY_SYMBOL,
-    PluginEntry, PortC, ProduceBytesFn, RegionView, ReleaseEntryFn, SHAPES_SYMBOL, ShapesFn, Text,
-    UnitOut,
+    PluginEntry, PortC, ProduceBytesFn, RULE_ALLOWED, RULE_REFUSED, RegionView, ReleaseEntryFn,
+    SHAPES_SYMBOL, ShapesFn, Text, UnitOut,
 };
 pub use features::Features;
 pub use fence::{Fence, FencePoll, FenceWord};

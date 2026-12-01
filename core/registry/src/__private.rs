@@ -2,8 +2,8 @@
 
 pub use daedalus_abi::MetricId;
 pub use daedalus_types::{
-    Code, Error, Field, FromLiteral, Literal, Scalar, TypeExpr, TypeKey, Typed, Variant, WireForm,
-    flat_layout, literal_field,
+    Code, CopyRule, Error, Field, FromLiteral, Literal, Scalar, TypeExpr, TypeKey, Typed, Variant,
+    WireForm, flat_layout, literal_field,
 };
 pub use daedalus_value::Access;
 

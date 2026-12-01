@@ -9,6 +9,7 @@ use std::fmt;
 
 use daedalus_made::Stitched;
 
+use crate::copy::CopyError;
 use crate::regions::Regions;
 use crate::solve::type_table::TypeTable;
 
@@ -27,6 +28,8 @@ pub enum StitchError {
     NoMemory { backend: String },
     /// A node's body puts a port in a memory space no backend in the plan declares.
     UnknownSpace { port: String, space: String },
+    /// A value of a type that refuses a copy can only reach its reader by one.
+    Copy(Box<CopyError>),
 }
 
 impl fmt::Display for StitchError {
@@ -52,6 +55,7 @@ impl fmt::Display for StitchError {
                     "`{port}` is declared in memory `{space}`, which no backend in the plan supplies"
                 )
             }
+            StitchError::Copy(error) => error.fmt(f),
         }
     }
 }

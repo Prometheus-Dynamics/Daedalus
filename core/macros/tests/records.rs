@@ -203,3 +203,25 @@ fn an_input_ports_limits_and_step_are_its_rule() {
     );
     assert!(inputs[2].rule.is_none());
 }
+
+/// A type that refuses a copy, as a port's type.
+#[derive(daedalus_derive::Type)]
+#[type_rules(copy = "refused")]
+pub struct Ticket(pub u32);
+
+#[node(id = "t.ticket_in", backend = fixture)]
+fn ticket_in(ticket: Ticket) -> u32 {
+    ticket.0
+}
+
+#[test]
+fn a_port_records_its_type_copy_rule() {
+    use daedalus_types::CopyRule;
+    let decl = &TICKET_IN_DECL;
+    assert_eq!(decl.inputs[0].copy, CopyRule::Refused);
+    assert_eq!(decl.outputs[0].copy, CopyRule::Allowed);
+    let mut registry = Registry::new();
+    registry.register(&TICKET_IN_NODE).unwrap();
+    assert_eq!(registry.copy_rule(&Ticket::KEY), CopyRule::Refused);
+    assert_eq!(registry.copy_rule(&u32::KEY), CopyRule::Allowed);
+}

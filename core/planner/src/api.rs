@@ -44,6 +44,8 @@ pub enum PlanError {
         id: String,
         reason: String,
     },
+    /// The plan would copy a value of a type that refuses a copy.
+    Copy(Box<crate::copy::CopyError>),
     Encode(daedalus_plan::PlanError),
     Write(std::io::Error),
     /// The plan has a part a made plan doesn't carry.
@@ -71,6 +73,7 @@ impl fmt::Display for PlanError {
             PlanError::TransferUnavailable { id, reason } => {
                 write!(f, "transfer `{id}`: {reason}")
             }
+            PlanError::Copy(error) => error.fmt(f),
             PlanError::Encode(error) => write!(f, "couldn't encode the plan: {error:?}"),
             PlanError::Write(error) => write!(f, "couldn't write the plan: {error}"),
             PlanError::MadeUnavailable { node, reason } if node.is_empty() => {
@@ -352,6 +355,8 @@ pub fn plan(
         fifo_capacity: config.fifo_capacity,
     })
     .map_err(PlanError::Regions)?;
+    crate::copy::check_decodes(&solved, &regions, registry)
+        .map_err(|error| PlanError::Copy(Box::new(error)))?;
     let stitched = stitch(&regions, &types);
     let nested = control
         .as_ref()

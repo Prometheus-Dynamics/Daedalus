@@ -208,3 +208,61 @@ Records come from a pool, so a steady stream of values makes none once it has gr
 
 `daedalusd` passes a value to a client only if its type has a wire codec. Every scalar has one. A
 port of a type with none is refused with `unsupported`, both for a feed and for a take.
+
+## A type that refuses a copy
+
+A type can refuse a copy of its values. The planner then refuses any plan that would make one,
+and the refusal is a property of the type, so it holds for every graph that carries the type.
+
+A plan copies a value in five places. A refused type has none of them:
+
+1. A transfer between memory spaces whose cost is `Copy` or `CopyCached`. The planner routes such
+   a value by a handle crossing (a transfer of cost `Handoff` or `Import`) or refuses the plan.
+2. A decode or an encode: a wire-form conversion a unit makes on an input, or a conversion the
+   planner inserts to or from the type. The planner never converts a refused type either way;
+   a graph that wants one made from another type says so with a node of its own.
+3. The exclusive take: a by-value reader of a value another reader also sees. It gets a copy of
+   the type made by a conversion from the type to itself.
+4. A value carried to or from a worker in another process.
+5. A host port fed or taken over the service's wire.
+
+Two things are not copies, and a refused type keeps both: a handoff or an import, where the handle
+moves or the value is read in place, and a count on a foreign or typed owner, which a by-value
+port of such a type takes as a read.
+
+A type declares the refusal with its `Typed::COPY`:
+
+```rust
+impl Typed for Ticket {
+    const KEY: TypeKey = TypeKey::new("acme:ticket");
+    const EXPR: TypeExpr = TypeExpr::Opaque(Self::KEY);
+    const COPY: CopyRule = CopyRule::Refused;
+}
+```
+
+`#[derive(Type)]` takes the same rule as `#[type_rules(copy = "refused")]`. The attribute is named
+`type_rules`, because `type` is a keyword and cannot be one. A type made of others
+refuses a copy when one of its parts does, so a struct with a refused field, a list of one, or an
+optional one is refused too. A type with no declaration allows a copy.
+
+The rule belongs to the key, and the registry joins it across every declaration. One declaration
+that refuses a key refuses it for the whole graph, and a declaration that says nothing does not
+conflict with it. A host that names a type by its key alone, with no `Typed` to read, refuses it
+with `Registry::refuse_copy(key)`. A conversion from a type to itself is a copy, so one registered
+for a type that refuses a copy is a contradiction: `RegError::CopyOfRefused`, whichever of the two
+is registered first.
+
+When the planner can tell what would be needed, the refusal says so. For a transfer it reads, for
+example:
+
+`styx:frame` refuses a copy: `a.read`.frame is in `dmabuf` and `b.blur`.frame needs `cpu`; no handle crossing to `cpu`: register a transfer of cost handoff or import, or keep `b.blur` on `dmabuf`
+
+The other copies say what they are: a decode says which input decodes it and why, an exclusive
+take says the reader takes it by value from a shared source, a worker says the value is carried to
+another process, and a service port says the host port is fed or taken over the wire. Each is
+`CopyRefused`, with the node and the port, in the plan's diagnostics.
+
+A plugin declares the rule in its entry, so the host refuses the type without a `Typed` of its own
+to read: each port of the plugin whose type refuses a copy is named there, and the loader refuses
+it on join, as a union with the host's own. A value of the type with the plugin's hand-over pool
+spent faults the step rather than copying (see [plugins.md](plugins.md#what-a-plugin-says-about-copies)).

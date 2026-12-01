@@ -28,7 +28,7 @@ const SCALARS: [(Scalar, fn() -> WireValue); 16] = [
 ];
 
 /// A worker that serves one node with every kind of port.
-fn fixture() -> (Hello, Schema) {
+pub(crate) fn fixture() -> (Hello, Schema) {
     let mut inputs: Vec<PortSpec> = SCALARS
         .iter()
         .map(|(scalar, _)| PortSpec::new(scalar.key().as_str(), WireType::Scalar(*scalar)))
@@ -83,7 +83,7 @@ fn fixture() -> (Hello, Schema) {
     (hello, schema)
 }
 
-fn input_values() -> Vec<BoundaryValue> {
+pub(crate) fn input_values() -> Vec<BoundaryValue> {
     let mut values: Vec<BoundaryValue> = SCALARS
         .iter()
         .map(|(scalar, make)| BoundaryValue {

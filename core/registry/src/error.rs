@@ -46,6 +46,12 @@ pub enum RegError {
         id: String,
         at: SourceAt,
     },
+    /// A conversion from a type to itself is registered for a type that refuses a copy. A copy
+    /// that is declared and also refused is a contradiction. `at` is the conversion's place.
+    CopyOfRefused {
+        key: TypeKey,
+        at: SourceAt,
+    },
 }
 
 impl fmt::Display for RegError {
@@ -101,6 +107,12 @@ impl fmt::Display for RegError {
                 second.0
             ),
             RegError::InvalidId { id, at } => write!(f, "invalid node id `{id}` at {}", at.0),
+            RegError::CopyOfRefused { key, at } => write!(
+                f,
+                "a conversion of `{}` to itself at {} copies a type that refuses a copy",
+                key.as_str(),
+                at.0
+            ),
         }
     }
 }

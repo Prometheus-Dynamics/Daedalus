@@ -52,6 +52,7 @@ const fn port(name: &'static str, key: &'static str) -> [PortDef; 1] {
         name,
         key,
         optional: false,
+        copy_refused: false,
     }]
 }
 
@@ -82,11 +83,13 @@ static IN: [PortDef; 1] = [PortDef {
     name: "x",
     key: "u32",
     optional: false,
+    copy_refused: false,
 }];
 static OUT_PORT: [PortDef; 1] = [PortDef {
     name: "y",
     key: "u32",
     optional: false,
+    copy_refused: false,
 }];
 
 const fn node(

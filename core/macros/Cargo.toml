@@ -16,6 +16,7 @@ syn = { workspace = true }
 
 [dev-dependencies]
 daedalus-author-fixture = { path = "../../testing/crates/author-fixture" }
+daedalus-derive = { path = "../derive" }
 daedalus-registry = { path = "../registry" }
 daedalus-types = { path = "../types" }
 daedalus-value = { path = "../value" }

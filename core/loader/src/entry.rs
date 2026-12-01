@@ -13,9 +13,10 @@ use daedalus_abi::{
 use daedalus_backend::{Decode, PortRef, StepUnit, UnitInfo};
 use daedalus_integrity::{Checked, Integrity};
 use daedalus_registry::{OwnedDecl, Registry};
-use daedalus_types::{NodeIndex, PortIndex};
+use daedalus_types::{NodeIndex, PortIndex, TypeKey};
 
 use crate::codec::{Codec, read_codecs};
+use crate::copies::{RefusedOutputs, read_type_rules};
 use crate::generation::Generation;
 use crate::open::{LoadError, open_library, read_table};
 use crate::owned::Holder;
@@ -96,9 +97,26 @@ impl Loader {
         ));
 
         TABLES_HELD.fetch_add(1, Ordering::Relaxed);
+        // SAFETY: the entry's type rules are read while the library is held by `generation`.
+        let refused = match unsafe { read_type_rules(&opened.entry, &opened.shapes, &path) } {
+            Ok(refused) => refused,
+            Err(error) => {
+                release_tables(&opened.entry);
+                return Err(error);
+            }
+        };
         // SAFETY: the entry's nodes and backends are read while the library is held by
         // `generation`, which the loop below keeps alive through every backend it hands out.
-        let read = unsafe { read_entry(&opened.entry, &opened.shapes, &path, &name, &generation) };
+        let read = unsafe {
+            read_entry(
+                &opened.entry,
+                &opened.shapes,
+                &path,
+                &name,
+                &generation,
+                &refused,
+            )
+        };
         // SAFETY: as above, for the entry's codecs.
         let codec_read = unsafe { read_codecs(&opened.entry, &opened.shapes, &path, &generation) };
         // The host has copied what it needs, so the plugin takes its tables back now, whether or
@@ -115,6 +133,7 @@ impl Loader {
             backends,
             codecs,
             conversions,
+            refused,
             produce: opened.entry.produce,
             holder,
         })
@@ -151,6 +170,7 @@ unsafe fn read_entry(
     path: &Path,
     plugin: &str,
     generation: &Arc<Generation>,
+    refused: &[String],
 ) -> Result<(Vec<OwnedDecl>, Vec<Backend>), LoadError> {
     // SAFETY: the entry declares `node_count` nodes at `nodes`, valid while the library is held,
     // and `shapes` are that plugin's, as the caller says.
@@ -171,6 +191,7 @@ unsafe fn read_entry(
         )?
     };
     let mut backends = Vec::with_capacity(tables.len());
+    let copies = Arc::new(RefusedOutputs::new(&nodes, refused));
     #[cfg(not(daedalus_abi_baseline))]
     let foreign = crate::foreign::knows_foreign(shapes);
     #[cfg(daedalus_abi_baseline)]
@@ -189,7 +210,13 @@ unsafe fn read_entry(
         patches,
     };
     for table in &tables {
-        backends.push(Backend::from_table(table, path, generation, knows)?);
+        backends.push(Backend::from_table(
+            table,
+            path,
+            generation,
+            knows,
+            copies.clone(),
+        )?);
     }
     Ok((nodes, backends))
 }
@@ -201,6 +228,9 @@ pub struct Plugin {
     nodes: Vec<OwnedDecl>,
     backends: Vec<Backend>,
     codecs: Vec<Codec>,
+    /// The type keys the plugin declares it refuses a copy of. A host that joins the plugin
+    /// refuses them too; the list is empty for a plugin built before the declaration.
+    refused: Vec<String>,
     /// The conversion nodes the codecs declare. They join the registry with the nodes.
     conversions: Vec<OwnedDecl>,
     /// The plugin's way of making bytes without a copy. Its code belongs to `generation`.
@@ -299,10 +329,29 @@ impl Plugin {
         Ok(Holder::handle(self.holder.wrap(made)))
     }
 
-    /// Joins this plugin's nodes into `registry`, under the rules for a compiled-in record.
+    /// The type keys the plugin declares it refuses a copy of, as its entry says them.
+    pub fn refused(&self) -> &[String] {
+        &self.refused
+    }
+
+    /// Joins this plugin's nodes into `registry`, under the rules for a compiled-in record. The
+    /// types the plugin declares refused join the registry's refusals, as a union.
     pub fn join(&self, registry: &mut Registry) -> Result<(), LoadError> {
-        join(&self.nodes, self.generation.path(), registry)?;
-        join(&self.conversions, self.generation.path(), registry)
+        let path = self.generation.path();
+        for key in &self.refused {
+            let key = TypeKey::shared(key).map_err(|_| LoadError::BadText {
+                path: path.to_path_buf(),
+                what: "type rule key",
+            })?;
+            registry
+                .refuse_copy(key)
+                .map_err(|error| LoadError::Register {
+                    path: path.to_path_buf(),
+                    error,
+                })?;
+        }
+        join(&self.nodes, path, registry)?;
+        join(&self.conversions, path, registry)
     }
 }
 
@@ -321,6 +370,9 @@ pub struct Backend {
     /// Whether the plugin hands over how later values reach its steps' constants
     /// (`RegionView::patch` is in its shape).
     patches: bool,
+    /// The outputs of the plugin's nodes whose type refuses a copy, for a hand-over that copies.
+    #[cfg_attr(daedalus_abi_baseline, allow(dead_code))]
+    copies: Arc<RefusedOutputs>,
 }
 
 /// What a plugin's build knows of the fields added since some builds were made.
@@ -334,7 +386,7 @@ struct Knows {
 /// Whether the plugin's build has `field` in its shape `shape`: a field added since some builds
 /// were made, which a build from before has not.
 #[cfg(not(daedalus_abi_baseline))]
-fn knows_field(shapes: &[daedalus_abi::ShapeDesc], shape: &str, field: &str) -> bool {
+pub(crate) fn knows_field(shapes: &[daedalus_abi::ShapeDesc], shape: &str, field: &str) -> bool {
     let Some(ours) = daedalus_abi::SHAPES.iter().find(|one| one.name == shape) else {
         return false;
     };
@@ -358,6 +410,7 @@ impl Backend {
         path: &Path,
         generation: &Arc<Generation>,
         knows: Knows,
+        copies: Arc<RefusedOutputs>,
     ) -> Result<Backend, LoadError> {
         // SAFETY: the table's text belongs to the library `generation` holds.
         let id = unsafe { table.id.as_str() }.to_owned();
@@ -376,6 +429,7 @@ impl Backend {
             foreign: knows.foreign,
             decodes: knows.decodes,
             patches: knows.patches,
+            copies,
         })
     }
 
@@ -505,6 +559,8 @@ impl Backend {
         shared: Option<&Arc<dyn daedalus_backend::Repatch>>,
     ) -> StepUnit {
         let node = unit.node;
+        #[cfg(not(daedalus_abi_baseline))]
+        let node_id = region.nodes.get(node as usize).copied().unwrap_or("");
         let alive = (!self.patches).then(|| Arc::new(()));
         let patch = match &alive {
             Some(alive) => Some(Arc::new(crate::patch::Before {
@@ -535,6 +591,19 @@ impl Backend {
                 port: PortIndex(port.port),
             })
             .collect();
+        // Each output's type key, where it refuses a copy: a hand-over of it with the pool spent
+        // faults, named, rather than copying.
+        #[cfg(not(daedalus_abi_baseline))]
+        let refused: Box<[Option<Box<str>>]> = region
+            .outputs
+            .iter()
+            .filter(|port| port.node == node)
+            .map(|port| {
+                self.copies
+                    .output(node_id, port.port)
+                    .map(|key| key.to_owned().into_boxed_str())
+            })
+            .collect();
         StepUnit {
             step: Step::boxed(Pinned {
                 step: unit.step,
@@ -543,6 +612,8 @@ impl Backend {
                 holder: self.holder.clone(),
                 inputs: reads.len(),
                 outputs: writes.len(),
+                #[cfg(not(daedalus_abi_baseline))]
+                refused,
                 more: Room(vec![daedalus_abi::NO_BYTES; writes.len().saturating_sub(2)]),
                 #[cfg(not(daedalus_abi_baseline))]
                 foreign: self

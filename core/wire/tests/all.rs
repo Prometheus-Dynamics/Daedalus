@@ -9,6 +9,8 @@ mod alloc;
 mod any_type;
 #[path = "by_reference.rs"]
 mod by_reference;
+#[path = "checked_decode.rs"]
+mod checked_decode;
 #[path = "corpus.rs"]
 mod corpus;
 #[path = "service.rs"]

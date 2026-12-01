@@ -10,6 +10,7 @@ mod adapter;
 mod bytes_move;
 mod codec;
 mod convert;
+mod copies;
 pub mod decl;
 mod entry;
 pub mod export;

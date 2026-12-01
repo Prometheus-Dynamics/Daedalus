@@ -5,8 +5,14 @@ use core::fmt;
 /// A message, value or hello that cannot be encoded or decoded.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WireError {
-    /// The input ended before a field was complete.
-    Truncated { needed: usize, remaining: usize },
+    /// The input ended before a field was complete: `what` is the field's kind (`u32`,
+    /// `string`, `record`, ...) and `at` its offset in the input.
+    Truncated {
+        what: &'static str,
+        at: usize,
+        needed: usize,
+        remaining: usize,
+    },
     /// A string field is not UTF-8.
     InvalidUtf8,
     /// A message kind this protocol does not define.
@@ -43,12 +49,15 @@ pub enum WireError {
 impl fmt::Display for WireError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            WireError::Truncated { needed, remaining } => {
-                write!(
-                    f,
-                    "input ends early: needs {needed} bytes, {remaining} left"
-                )
-            }
+            WireError::Truncated {
+                what,
+                at,
+                needed,
+                remaining,
+            } => write!(
+                f,
+                "input ends early: the {what} at byte {at} needs {needed} bytes, {remaining} left"
+            ),
             WireError::InvalidUtf8 => f.write_str("a string field is not UTF-8"),
             WireError::UnknownKind(kind) => write!(f, "unknown message kind {kind:#04x}"),
             WireError::BadTag { what, tag } => write!(f, "unknown {what} tag {tag}"),

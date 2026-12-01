@@ -303,10 +303,13 @@ impl Shared {
         let mut input = Reader::new(bytes);
         let msg = Shared::read(&mut input)?;
         if !matches!(msg, Shared::RunNote { .. }) {
-            return Err(WireError::UnknownKind(bytes[0]));
+            // `read` took the kind byte, so the input has one.
+            return Err(WireError::UnknownKind(
+                bytes.first().copied().unwrap_or_default(),
+            ));
         }
-        let at = input.pos();
-        Ok((msg, &bytes[at..]))
+        let rest = bytes.get(input.pos()..).unwrap_or_default();
+        Ok((msg, rest))
     }
 
     fn read(input: &mut Reader<'_>) -> Result<Shared, WireError> {

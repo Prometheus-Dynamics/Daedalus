@@ -18,11 +18,14 @@ pub(crate) const MAX_BACKENDS: usize = 8;
 /// after them, in declaration order.
 pub type RunFn = fn(&mut Slots, &mut StepCx) -> StepEnd;
 
-/// One port: a name, a type key, and whether it may stay unwired.
+/// One port: a name, a type key, and whether it may stay unwired. `copy_refused` is set when the
+/// port's type refuses a copy: the entry then declares the key refused, so a host refuses every
+/// copy of it. A plugin whose entry says nothing about it declares nothing.
 pub struct PortDef {
     pub name: &'static str,
     pub key: &'static str,
     pub optional: bool,
+    pub copy_refused: bool,
 }
 
 /// One node a plugin declares.
@@ -268,6 +271,8 @@ pub unsafe fn entry<P: PluginSpec>(out: *mut PluginEntry, room: usize) -> Status
     let node_ptr = hand_over(nodes);
     let table_ptr = hand_over(tables);
     let codec_ptr = hand_over(codecs);
+    #[cfg(not(daedalus_abi_baseline))]
+    let rule_ptr = hand_over(crate::copies::type_rules(def));
     let produce = def.produce.map(|_| produce_at::<P> as ProduceBytesFn);
     let entry = PluginEntry {
         name: Text::of(def.name),
@@ -281,6 +286,10 @@ pub unsafe fn entry<P: PluginSpec>(out: *mut PluginEntry, room: usize) -> Status
         release: Some(release_entry),
         #[cfg(not(daedalus_abi_baseline))]
         refusal: Text::EMPTY,
+        #[cfg(not(daedalus_abi_baseline))]
+        type_rules: rule_ptr.0,
+        #[cfg(not(daedalus_abi_baseline))]
+        type_rule_count: rule_ptr.1,
     };
     // SAFETY: `out` is writable, as this function's contract says.
     unsafe { out.write(entry) };
@@ -363,6 +372,10 @@ fn refused(why: &'static str) -> PluginEntry {
             ptr: why.as_ptr(),
             len: why.len(),
         },
+        #[cfg(not(daedalus_abi_baseline))]
+        type_rules: core::ptr::null(),
+        #[cfg(not(daedalus_abi_baseline))]
+        type_rule_count: 0,
     }
 }
 
@@ -408,6 +421,14 @@ pub unsafe extern "C" fn release_entry(entry: *const PluginEntry) {
             core::ptr::slice_from_raw_parts_mut(entry.codecs.cast_mut(), entry.codec_count);
         // SAFETY: `codecs` came from `hand_over` in `entry`, and no one else holds it.
         drop(unsafe { Box::from_raw(codecs) });
+    }
+    #[cfg(not(daedalus_abi_baseline))]
+    if !entry.type_rules.is_null() {
+        let rules =
+            core::ptr::slice_from_raw_parts_mut(entry.type_rules.cast_mut(), entry.type_rule_count);
+        // SAFETY: `rules` came from `hand_over` in `entry`, and no one else holds it. Its keys are
+        // the plugin's static text, which nothing here frees, as for the other strings.
+        drop(unsafe { Box::from_raw(rules) });
     }
 }
 

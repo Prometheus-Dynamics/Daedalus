@@ -558,6 +558,32 @@ pub struct PluginEntry {
     /// Valid while the library is loaded. A plugin from before it leaves it zero: no words.
     #[cfg(not(daedalus_abi_baseline))]
     pub refusal: Text,
+    /// The types the plugin refuses a copy of, one [`TypeRuleC`] for each, each key once. Unset
+    /// for a plugin from before it, which declares none, so every type it names is allowed by it.
+    #[cfg(not(daedalus_abi_baseline))]
+    pub type_rules: *const TypeRuleC,
+    /// How many [`TypeRuleC`]s are at `type_rules`.
+    #[cfg(not(daedalus_abi_baseline))]
+    pub type_rule_count: usize,
+}
+
+/// The rule a [`TypeRuleC`] gives: a copy of the type is allowed.
+pub const RULE_ALLOWED: u32 = 0;
+/// The rule a [`TypeRuleC`] gives: a copy of the type is refused. A rule value the host doesn't
+/// know is read as this one: the stricter rule wins, so a plugin built against a newer host that
+/// has a rule this one doesn't is refused copies rather than allowed them.
+pub const RULE_REFUSED: u32 = 1;
+
+/// A type a plugin declares a copy rule for: its key, and the rule ([`RULE_ALLOWED`] or
+/// [`RULE_REFUSED`]). `reserved` is zero. Frozen: passed in a table the host walks at the plugin's
+/// stride, which is this size on both sides, since the shape check has refused any other.
+#[cfg(not(daedalus_abi_baseline))]
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct TypeRuleC {
+    pub key: Text,
+    pub rule: u32,
+    pub reserved: u32,
 }
 
 /// The entry point's signature. `out` points at `room` zeroed bytes the caller owns, at least a

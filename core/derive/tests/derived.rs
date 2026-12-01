@@ -308,3 +308,34 @@ fn a_step_is_a_hint_and_breaks_no_value() {
     };
     assert_eq!(blur.check_config(), Ok(()));
 }
+
+/// `#[type_rules(copy = "refused")]` makes the type refuse a copy; a type without it allows one, and a
+/// type made of a refused one refuses too.
+#[derive(Type)]
+#[type_key("acme:ticket")]
+#[type_rules(copy = "refused")]
+pub struct RefusedTicket(pub u32);
+
+#[derive(Type)]
+#[type_key("acme:plain")]
+pub struct PlainTicket(pub u32);
+
+#[derive(Type)]
+#[type_key("acme:holder")]
+pub struct HoldsTicket {
+    pub ticket: RefusedTicket,
+}
+
+#[test]
+fn the_type_attribute_round_trips_into_the_copy_rule() {
+    use daedalus_types::CopyRule;
+    assert_eq!(<RefusedTicket as Typed>::COPY, CopyRule::Refused);
+    assert_eq!(<PlainTicket as Typed>::COPY, CopyRule::Allowed);
+    assert_eq!(<Vec<RefusedTicket> as Typed>::COPY, CopyRule::Refused);
+    assert_eq!(<Option<PlainTicket> as Typed>::COPY, CopyRule::Allowed);
+    assert_eq!(
+        <(PlainTicket, RefusedTicket) as Typed>::COPY,
+        CopyRule::Refused
+    );
+    assert_eq!(<HoldsTicket as Typed>::COPY, CopyRule::Refused);
+}

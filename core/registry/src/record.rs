@@ -3,7 +3,7 @@
 use core::any::Any;
 
 use daedalus_graph::GroupDef;
-use daedalus_types::{Literal, TypeExpr, TypeKey};
+use daedalus_types::{CopyRule, Literal, TypeExpr, TypeKey};
 use daedalus_value::Access;
 
 /// `file:line`, written by the macro.
@@ -90,6 +90,8 @@ pub struct PortDecl {
     pub source: &'static str,
     /// The value's limits and step.
     pub rule: PortRule,
+    /// Whether the planner may copy the port's value: the port's type's `Typed::COPY`.
+    pub copy: CopyRule,
 }
 
 impl PortDecl {
@@ -109,6 +111,7 @@ impl PortDecl {
             description: "",
             source: "",
             rule: PortRule::NONE,
+            copy: CopyRule::Allowed,
         }
     }
 }
@@ -138,6 +141,8 @@ pub struct FanInDecl {
     pub prefix: &'static str,
     pub start: u32,
     pub ty: TypeRef,
+    /// Whether the planner may copy the element's value: its type's `Typed::COPY`.
+    pub copy: CopyRule,
 }
 
 /// Marks a one-in, one-out node as a conversion between its two types.

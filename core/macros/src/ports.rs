@@ -87,6 +87,8 @@ pub(crate) struct Port {
     pub name: String,
     pub span: Span,
     pub type_ref: TokenStream,
+    /// The port type's `CopyRule`.
+    pub copy: TokenStream,
     pub access: TokenStream,
     pub optional: bool,
     pub conditional: bool,
@@ -96,6 +98,8 @@ pub(crate) struct Port {
 pub(crate) struct FanIn {
     pub prefix: String,
     pub type_ref: TokenStream,
+    /// The element type's `CopyRule`.
+    pub copy: TokenStream,
 }
 
 /// What a signature comes to, for one generic instance or the plain function.
@@ -146,6 +150,22 @@ pub(crate) fn body_type() -> TokenStream {
     quote!(::daedalus_registry::TypeRef::Body)
 }
 
+/// The copy rule of a port of type `ty`: its `Typed::COPY`. A port whose attribute names its type
+/// by key alone has no Rust type to read it from, so it is allowed.
+pub(crate) fn copy_of(arg: &PortArg, ty: &Type) -> TokenStream {
+    if let Some(declared) = &arg.ty {
+        return copy_of_type(declared);
+    }
+    if arg.type_key.is_some() {
+        return quote!(::daedalus_registry::__private::CopyRule::Allowed);
+    }
+    copy_of_type(ty)
+}
+
+pub(crate) fn copy_of_type(ty: &Type) -> TokenStream {
+    quote!(<#ty as ::daedalus_registry::__private::Typed>::COPY)
+}
+
 /// The type a port's attribute asks for, if it asks.
 pub(crate) fn declared_type(arg: &PortArg) -> Option<TokenStream> {
     if let Some(key) = &arg.type_key {
@@ -194,12 +214,14 @@ fn input_port(name: String, span: Span, ty: &Type, arg: PortArg) -> (Port, bool,
         _ => ("Move", false),
     };
     let type_ref = declared_type(&arg).unwrap_or_else(|| key_of(unref(value)));
+    let copy = copy_of(&arg, unref(value));
     let span = arg.name.as_ref().map_or(span, LitStr::span);
     let role = role_of(mode, optional);
     let port = Port {
         name,
         span,
         type_ref,
+        copy,
         access: if mode == "Move" {
             quote! {{
                 #[allow(unused_imports)]
@@ -329,8 +351,13 @@ pub(crate) fn shape(
                 .as_ref()
                 .map_or(ident.to_string(), |name| name.value());
             let type_ref = declared_type(&arg).unwrap_or_else(|| key_of(element));
+            let copy = copy_of(&arg, element);
             shape.bind.extend(quote!(fanin #zero "" #ident: #element,));
-            shape.fanin.push(FanIn { prefix, type_ref });
+            shape.fanin.push(FanIn {
+                prefix,
+                type_ref,
+                copy,
+            });
             continue;
         }
         let arg = take_arg(&mut names);
@@ -402,6 +429,7 @@ pub(crate) fn shape(
             name: name.clone(),
             span: *span,
             type_ref: key_of(&list),
+            copy: copy_of_type(&list),
             access: access("Read"),
             optional: false,
             conditional: false,
@@ -482,6 +510,7 @@ fn returned_outputs(
         let name = arg.name.as_ref().map_or(fallback, |name| name.value());
         let inner = generic_of(ty, "Option").and_then(|args| args.first().copied());
         let type_ref = declared_type(&arg).unwrap_or_else(|| key_of(inner.unwrap_or(ty)));
+        let copy = copy_of(&arg, inner.unwrap_or(ty));
         let conditional = inner.is_some();
         let (kind, held) = match inner {
             Some(inner) => (quote!(option), inner),
@@ -500,6 +529,7 @@ fn returned_outputs(
                 .as_ref()
                 .map_or(signature.ident.span(), LitStr::span),
             type_ref,
+            copy,
             access: access("Read"),
             optional: false,
             conditional,

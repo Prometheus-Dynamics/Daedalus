@@ -2,10 +2,11 @@
 
 #![cfg(feature = "std")]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use daedalus_types::TypeKey;
+use daedalus_types::{CopyRule, TypeExpr, TypeKey, Typed};
 
+use crate::types::{TypeRecord, TypeTable};
 use crate::{
     BodyRecord, NodeDecl, NodeRecord, PortDecl, RegError, SourceAt, TransferRecord, TypeRef,
 };
@@ -74,6 +75,55 @@ pub struct TakenOut {
 pub struct Registry {
     entries: BTreeMap<&'static str, Entry>,
     transfers: BTreeMap<(TypeKey, &'static str, &'static str), &'static TransferRecord>,
+    /// Keys whose values refuse a copy. Refusal is a union: one declaration anywhere refuses the
+    /// key for the whole registry, and nothing ever un-refuses it.
+    refused: BTreeSet<TypeKey>,
+    /// The named types registered by [`Registry::register_type`].
+    types: TypeTable,
+}
+
+/// Every key a type names, for a port of it to refuse: the key itself, or each named type a
+/// structural type is made of.
+fn keys_of(ty: &TypeRef, out: &mut Vec<TypeKey>) {
+    match ty {
+        TypeRef::Key(key) => out.push(key.clone()),
+        TypeRef::Expr(expr) => opaque_keys(expr, out),
+        TypeRef::Body => {}
+    }
+}
+
+fn opaque_keys(expr: &TypeExpr, out: &mut Vec<TypeKey>) {
+    match expr {
+        TypeExpr::Scalar(_) => {}
+        TypeExpr::Opaque(key) => out.push(key.clone()),
+        TypeExpr::Optional(inner) | TypeExpr::List(inner) => opaque_keys(inner, out),
+        TypeExpr::Map(key, value) => {
+            opaque_keys(key, out);
+            opaque_keys(value, out);
+        }
+        TypeExpr::Tuple(items) => items.iter().for_each(|item| opaque_keys(item, out)),
+        TypeExpr::Struct(fields) => fields.iter().for_each(|field| opaque_keys(&field.ty, out)),
+        TypeExpr::Enum(variants) => variants
+            .iter()
+            .filter_map(|variant| variant.payload.as_ref())
+            .for_each(|payload| opaque_keys(payload, out)),
+    }
+}
+
+/// The key a conversion moves a value of, from its input type to its output type, when both are
+/// the same named type. `updates` holds the port types a record resolves.
+fn self_conversion(
+    decl: &NodeDecl,
+    port_type: impl Fn(&PortDecl) -> Option<TypeRef>,
+) -> Option<TypeKey> {
+    decl.conversion.as_ref()?;
+    let ([input], [output]) = (decl.inputs, decl.outputs) else {
+        return None;
+    };
+    match (port_type(input)?, port_type(output)?) {
+        (TypeRef::Key(from), TypeRef::Key(to)) if from == to => Some(from),
+        _ => None,
+    }
 }
 
 /// Compares what every body shares, everything but the source location. Port types are compared separately, because a port's type
@@ -137,6 +187,7 @@ impl Registry {
     /// Joins one record. A rejected record changes nothing.
     pub fn register(&mut self, record: &'static NodeRecord) -> Result<(), RegError> {
         let (decl, body) = (record.decl, &record.body);
+        let mut refusals = Vec::new();
         let conflict = |first: SourceAt, port| RegError::DeclConflict {
             id: decl.id.to_string(),
             first,
@@ -158,8 +209,21 @@ impl Registry {
         let mut updates = Vec::new();
         for port in decl.inputs.iter().chain(decl.outputs) {
             if let Some(ty) = effective(port, body) {
+                if port.copy == CopyRule::Refused {
+                    keys_of(&ty, &mut refusals);
+                }
                 updates.push((port.name, ty));
             }
+        }
+        let refuses = |key: &TypeKey| self.refused.contains(key) || refusals.contains(key);
+        let conversion = self_conversion(decl, |port| {
+            updates
+                .iter()
+                .find(|(name, _)| *name == port.name)
+                .map(|(_, ty)| ty.clone())
+        });
+        if let Some(key) = conversion.filter(refuses) {
+            return Err(RegError::CopyOfRefused { key, at: decl.at });
         }
         let Some(entry) = self.entries.get_mut(decl.id) else {
             self.entries.insert(
@@ -172,6 +236,7 @@ impl Registry {
                     config_faults: Vec::new(),
                 },
             );
+            self.refused.extend(refusals);
             return Ok(());
         };
         if let Some(port) = first_difference(entry.decl, decl) {
@@ -195,7 +260,61 @@ impl Registry {
             .bodies
             .partition_point(|known| known.backend < body.backend);
         entry.bodies.insert(at, body);
+        self.refused.extend(refusals);
         Ok(())
+    }
+
+    /// Whether the planner refuses every copy of values of `key`.
+    pub fn copy_rule(&self, key: &TypeKey) -> CopyRule {
+        if self.refused.contains(key) {
+            CopyRule::Refused
+        } else {
+            CopyRule::Allowed
+        }
+    }
+
+    /// Refuses every copy of values of `key`: what a host does for a type it names by key alone,
+    /// with no `Typed` to read the rule from. A conversion from the type to itself is registered
+    /// already, or is later, is [`RegError::CopyOfRefused`]: a copy both declared and refused.
+    pub fn refuse_copy(&mut self, key: TypeKey) -> Result<(), RegError> {
+        if let Some(at) = self.self_conversion_at(&key) {
+            return Err(RegError::CopyOfRefused { key, at });
+        }
+        self.refused.insert(key);
+        Ok(())
+    }
+
+    /// Registers the named type `T`, and its copy rule. A type that refuses a copy is refused
+    /// for the whole registry, as [`Registry::refuse_copy`] does.
+    pub fn register_type<T: Typed>(&mut self, at: SourceAt) -> Result<(), RegError> {
+        let key = T::KEY;
+        if T::COPY == CopyRule::Refused
+            && let Some(at) = self.self_conversion_at(&key)
+        {
+            return Err(RegError::CopyOfRefused { key, at });
+        }
+        self.types.register(TypeRecord {
+            key: key.clone(),
+            expr: T::EXPR,
+            at,
+        })?;
+        if T::COPY == CopyRule::Refused {
+            self.refused.insert(key);
+        }
+        Ok(())
+    }
+
+    /// The named types [`Registry::register_type`] registered.
+    pub fn types(&self) -> &TypeTable {
+        &self.types
+    }
+
+    /// Where a conversion from `key` to itself is registered, if one is.
+    fn self_conversion_at(&self, key: &TypeKey) -> Option<SourceAt> {
+        self.entries().find_map(|entry| {
+            let found = self_conversion(entry.decl, |port| Some(entry.port_type(port)))?;
+            (found == *key).then_some(entry.decl.at)
+        })
     }
 
     /// Joins every record, and reports every error rather than the first.
