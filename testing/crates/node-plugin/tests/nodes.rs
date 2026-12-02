@@ -15,7 +15,7 @@ use daedalus_loader::{Loader, Plugin, PluginBackend};
 use daedalus_macros::node;
 use daedalus_node_plugin::{Kept, NODES};
 use daedalus_planner::{Config, Planned, plan};
-use daedalus_registry::Registry;
+use daedalus_registry::{FanInDecl, PortDecl, Registry};
 
 /// This crate's own library, which cargo builds beside the test.
 fn library() -> PathBuf {
@@ -274,6 +274,29 @@ fn a_config_reaches_a_plugins_node_as_it_reaches_it_linked() {
     }
 }
 
+/// The ports and fan-in as a declaration holds them, with each port's Rust-type rule set aside: a
+/// plugin's declaration carries no Rust type, so the rule its type records arrives in the entry's
+/// copy rules, not in the declaration.
+fn without_rust_types(ports: &[PortDecl]) -> Vec<PortDecl> {
+    ports
+        .iter()
+        .map(|port| PortDecl {
+            typed: None,
+            ..port.clone()
+        })
+        .collect()
+}
+
+fn fanin_without_rust_types(fanin: &[FanInDecl]) -> Vec<FanInDecl> {
+    fanin
+        .iter()
+        .map(|fan| FanInDecl {
+            typed: None,
+            ..fan.clone()
+        })
+        .collect()
+}
+
 #[test]
 fn every_declaration_arrives_from_the_plugin_as_it_is_linked() {
     let _inside = inside();
@@ -293,10 +316,22 @@ fn every_declaration_arrives_from_the_plugin_as_it_is_linked() {
         assert_eq!(loaded.id, linked.id);
         assert_eq!(loaded.summary, linked.summary, "{id}");
         assert_eq!(loaded.description, linked.description, "{id}");
-        assert_eq!(loaded.inputs, linked.inputs, "{id}");
-        assert_eq!(loaded.outputs, linked.outputs, "{id}");
+        assert_eq!(
+            without_rust_types(loaded.inputs),
+            without_rust_types(linked.inputs),
+            "{id}"
+        );
+        assert_eq!(
+            without_rust_types(loaded.outputs),
+            without_rust_types(linked.outputs),
+            "{id}"
+        );
         assert_eq!(loaded.config, linked.config, "{id}");
-        assert_eq!(loaded.fanin, linked.fanin, "{id}");
+        assert_eq!(
+            fanin_without_rust_types(loaded.fanin),
+            fanin_without_rust_types(linked.fanin),
+            "{id}"
+        );
         assert_eq!(loaded.fire, linked.fire, "{id}");
         assert_eq!(loaded.reusable, linked.reusable, "{id}");
         assert_eq!(loaded.shareable, linked.shareable, "{id}");
@@ -668,4 +703,50 @@ fn a_port_whose_type_refuses_a_copy_is_declared_refused_in_the_entry() {
     static PLAIN: [&daedalus_registry::NodeRecord; 1] = [&PLAIN_IN_NODE];
     let plain = daedalus_cpu_plugin::definition("plain", &PLAIN).expect("it exports");
     assert!(plain.made[0].inputs.iter().all(|port| !port.copy_refused));
+}
+
+/// A node whose port names the refused `Ticket` by its key alone: the entry declares the key
+/// refused from the `Ticket` its Rust type records, though the port's attribute says nothing of it.
+#[node(
+    id = "t.ticket_keyed",
+    inputs(port(name = "ticket", type_key = "acme:ticket")),
+    outputs(n)
+)]
+fn ticket_keyed(ticket: &Ticket) -> u32 {
+    ticket.0
+}
+
+/// A node whose port names another key than its Rust type's: a plugin built from it is refused.
+#[node(
+    id = "t.ticket_renamed",
+    inputs(port(name = "ticket", type_key = "acme:other")),
+    outputs(n)
+)]
+fn ticket_renamed(ticket: &Ticket) -> u32 {
+    ticket.0
+}
+
+#[test]
+fn a_port_named_by_key_alone_declares_its_types_refusal_in_the_entry() {
+    static RECORDS: [&daedalus_registry::NodeRecord; 1] = [&TICKET_KEYED_NODE];
+    let def = daedalus_cpu_plugin::definition("keyed", &RECORDS).expect("it exports");
+    let node = &def.made[0];
+    assert_eq!(node.id, "t.ticket_keyed");
+    assert!(node.inputs[0].copy_refused, "the input refuses a copy");
+    assert_eq!(node.inputs[0].key, "acme:ticket");
+}
+
+#[test]
+fn a_plugin_port_naming_another_key_than_its_type_is_refused_at_export_in_words() {
+    static RECORDS: [&daedalus_registry::NodeRecord; 1] = [&TICKET_RENAMED_NODE];
+    let refused = daedalus_cpu_plugin::definition("renamed", &RECORDS)
+        .err()
+        .expect("a port naming a key its Rust type is not under is refused");
+    assert!(
+        refused.starts_with("node `t.ticket_renamed` at ") && refused.ends_with(
+            "`ticket` names `acme:other` but its Rust type is `acme:ticket`; drop the `type_key`, \
+             or give the type that key"
+        ),
+        "{refused}"
+    );
 }

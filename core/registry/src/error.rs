@@ -52,6 +52,34 @@ pub enum RegError {
         key: TypeKey,
         at: SourceAt,
     },
+    /// A port names a key by its attribute, and its Rust type is `Typed` under another key. The
+    /// graph would say the body reads `named` where it reads `typed`. `at` is the node's place.
+    /// Boxed so the common `Result<_, RegError>` stays small.
+    PortKeyMismatch(Box<KeyMismatch>),
+}
+
+/// The detail of [`RegError::PortKeyMismatch`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct KeyMismatch {
+    pub node: String,
+    pub port: String,
+    pub named: TypeKey,
+    pub typed: TypeKey,
+    pub at: SourceAt,
+}
+
+impl KeyMismatch {
+    /// A port of `node` that names `named` while its Rust type is `Typed` under `typed`.
+    pub fn new(node: String, port: String, named: TypeKey, typed: TypeKey, at: SourceAt) -> Self {
+        Self {
+            node,
+            port,
+            named,
+            typed,
+            at,
+        }
+    }
 }
 
 impl fmt::Display for RegError {
@@ -113,6 +141,23 @@ impl fmt::Display for RegError {
                 key.as_str(),
                 at.0
             ),
+            RegError::PortKeyMismatch(mismatch) => {
+                let KeyMismatch {
+                    node,
+                    port,
+                    named,
+                    typed,
+                    at,
+                } = &**mismatch;
+                write!(
+                    f,
+                    "node `{node}` at {}: `{port}` names `{}` but its Rust type is `{}`; drop the \
+                 `type_key`, or give the type that key",
+                    at.0,
+                    named.as_str(),
+                    typed.as_str()
+                )
+            }
         }
     }
 }

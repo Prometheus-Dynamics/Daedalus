@@ -357,6 +357,9 @@ pub fn plan(
     .map_err(PlanError::Regions)?;
     crate::copy::check_decodes(&solved, &regions, registry)
         .map_err(|error| PlanError::Copy(Box::new(error)))?;
+    let backend_ids: Vec<&str> = backends.iter().map(|backend| backend.id()).collect();
+    crate::copy::check_worker_ends(&solved, &regions, registry, &backend_ids)
+        .map_err(|error| PlanError::Copy(Box::new(error)))?;
     let stitched = stitch(&regions, &types);
     let nested = control
         .as_ref()

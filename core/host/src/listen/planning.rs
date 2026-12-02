@@ -8,7 +8,7 @@ use daedalus_graph::{GraphBody, GraphDoc, GraphPatch};
 use daedalus_made::encode;
 use daedalus_planner::cache::PlanKey;
 use daedalus_planner::edit::patch::apply_patch;
-use daedalus_planner::explain::{explain_plan, json::to_json};
+use daedalus_planner::explain::{explain_served_plan, json::to_json};
 use daedalus_planner::hash::plan_hash;
 use daedalus_planner::lint::lint;
 use daedalus_planner::{Config, Form, Planned, plan, solve};
@@ -200,8 +200,9 @@ impl ServiceHost {
             cached: false,
             diagnostics: diagnostics(&planned.warnings),
             explain: match options.inspect {
+                // The service's own wire copies each host port's value, so its record names them.
                 true => Some(
-                    to_json(&explain_plan(&planned))
+                    to_json(&explain_served_plan(&planned))
                         .map_err(|error| refuse(ErrorCode::InvalidRequest, error.to_string()))?,
                 ),
                 false => None,

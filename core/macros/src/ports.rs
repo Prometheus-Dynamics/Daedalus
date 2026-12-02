@@ -89,6 +89,8 @@ pub(crate) struct Port {
     pub type_ref: TokenStream,
     /// The port type's `CopyRule`.
     pub copy: TokenStream,
+    /// The `TypedRule` of the port's Rust type, or `None` for a port with no Rust type.
+    pub typed: TokenStream,
     pub access: TokenStream,
     pub optional: bool,
     pub conditional: bool,
@@ -100,6 +102,8 @@ pub(crate) struct FanIn {
     pub type_ref: TokenStream,
     /// The element type's `CopyRule`.
     pub copy: TokenStream,
+    /// The `TypedRule` of the element type.
+    pub typed: TokenStream,
 }
 
 /// What a signature comes to, for one generic instance or the plain function.
@@ -148,6 +152,72 @@ pub(crate) fn key_of(ty: &Type) -> TokenStream {
 
 pub(crate) fn body_type() -> TokenStream {
     quote!(::daedalus_registry::TypeRef::Body)
+}
+
+/// The types a port's rule is read from: its Rust type without a reference or an `Option`, and, for
+/// a slice or a `Vec`, its element. The whole type comes first: `Vec<u8>` is the bytes type, which
+/// has a rule of its own, and a list's rule is its element's only when the list has none.
+fn probed(ty: &Type) -> (Type, Option<Type>) {
+    let ty = unref(ty);
+    let ty = generic_of(ty, "Option")
+        .and_then(|args| args.first().copied())
+        .unwrap_or(ty);
+    let ty = unref(ty).clone();
+    let element = match &ty {
+        Type::Slice(slice) => Some(unref(&slice.elem).clone()),
+        _ => generic_of(&ty, "Vec")
+            .and_then(|args| args.first().copied())
+            .map(|element| unref(element).clone()),
+    };
+    (ty, element)
+}
+
+/// The `TypedRule` of a port of Rust type `ty`: a function the registry calls, which gives the key
+/// and copy rule of the type when it is `Typed` and not structural, and nothing otherwise. Written
+/// as autoref specialization, so a type with no `Typed` impl still compiles: it gives nothing.
+pub(crate) fn typed_rule(ty: &Type) -> TokenStream {
+    let (whole, element) = probed(ty);
+    let read = match element {
+        Some(element) => quote! {{
+            let rule = (&__RuleProbe::<#whole>(::core::marker::PhantomData)).rule();
+            match rule {
+                ::core::option::Option::Some(_) => rule,
+                ::core::option::Option::None => {
+                    (&__RuleProbe::<#element>(::core::marker::PhantomData)).rule()
+                }
+            }
+        }},
+        None => quote! {
+            (&__RuleProbe::<#whole>(::core::marker::PhantomData)).rule()
+        },
+    };
+    quote! {{
+        struct __RuleProbe<T: ?Sized>(::core::marker::PhantomData<fn() -> T>);
+        trait __ViaTyped {
+            fn rule(&self) -> ::core::option::Option<(::daedalus_registry::__private::TypeKey, ::daedalus_registry::__private::CopyRule)>;
+        }
+        trait __ViaNone {
+            fn rule(&self) -> ::core::option::Option<(::daedalus_registry::__private::TypeKey, ::daedalus_registry::__private::CopyRule)>;
+        }
+        impl<T: ::daedalus_registry::__private::Typed + ?Sized> __ViaTyped for __RuleProbe<T> {
+            fn rule(&self) -> ::core::option::Option<(::daedalus_registry::__private::TypeKey, ::daedalus_registry::__private::CopyRule)> {
+                if T::STRUCTURAL {
+                    ::core::option::Option::None
+                } else {
+                    ::core::option::Option::Some((T::KEY, T::COPY))
+                }
+            }
+        }
+        impl<T: ?Sized> __ViaNone for &__RuleProbe<T> {
+            fn rule(&self) -> ::core::option::Option<(::daedalus_registry::__private::TypeKey, ::daedalus_registry::__private::CopyRule)> {
+                ::core::option::Option::None
+            }
+        }
+        fn __probe() -> ::core::option::Option<(::daedalus_registry::__private::TypeKey, ::daedalus_registry::__private::CopyRule)> {
+            #read
+        }
+        ::core::option::Option::Some(::daedalus_registry::__private::TypedRule::new(__probe))
+    }}
 }
 
 /// The copy rule of a port of type `ty`: its `Typed::COPY`. A port whose attribute names its type
@@ -222,6 +292,7 @@ fn input_port(name: String, span: Span, ty: &Type, arg: PortArg) -> (Port, bool,
         span,
         type_ref,
         copy,
+        typed: typed_rule(ty),
         access: if mode == "Move" {
             quote! {{
                 #[allow(unused_imports)]
@@ -357,6 +428,7 @@ pub(crate) fn shape(
                 prefix,
                 type_ref,
                 copy,
+                typed: typed_rule(element),
             });
             continue;
         }
@@ -430,6 +502,7 @@ pub(crate) fn shape(
             span: *span,
             type_ref: key_of(&list),
             copy: copy_of_type(&list),
+            typed: typed_rule(&list),
             access: access("Read"),
             optional: false,
             conditional: false,
@@ -530,6 +603,7 @@ fn returned_outputs(
                 .map_or(signature.ident.span(), LitStr::span),
             type_ref,
             copy,
+            typed: typed_rule(inner.unwrap_or(ty)),
             access: access("Read"),
             optional: false,
             conditional,

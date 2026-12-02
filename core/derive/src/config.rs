@@ -186,6 +186,7 @@ pub(crate) fn derive(input: DeriveInput) -> Result<TokenStream> {
                 description: #description,
                 source: #source,
                 copy: #r::__private::CopyRule::Allowed,
+                typed: None,
                 rule: #r::PortRule {
                     min: #min,
                     max: #max,
