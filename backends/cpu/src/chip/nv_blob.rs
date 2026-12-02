@@ -30,27 +30,98 @@ pub const NV_BLOB_TRAILER_LEN: usize = 4;
 /// Total fixed framing overhead in bytes (`header + trailer = 16`).
 pub const NV_BLOB_OVERHEAD: usize = NV_BLOB_HEADER_LEN + NV_BLOB_TRAILER_LEN;
 
-/// Updates a running bitwise Castagnoli CRC-32C state (`init = 0xFFFF_FFFF`) with `bytes`.
+/// 16-entry nibble lookup table (`64` bytes `.rodata`, 1 cache line, zero RAM) for Castagnoli
+/// CRC-32C (`0x82F6_3B78`), used on flash-constrained `#![no_std]` builds.
+#[cfg(not(feature = "std"))]
+const CRC32C_NIBBLE_LUT: [u32; 16] = {
+    let mut table = [0u32; 16];
+    let mut idx = 0usize;
+    while idx < 16 {
+        let mut c = idx as u32;
+        let mut bit = 0;
+        while bit < 4 {
+            let mask = (c & 1).wrapping_neg();
+            c = (c >> 1) ^ (CRC32C_POLY_REFLECTED & mask);
+            bit += 1;
+        }
+        table[idx] = c;
+        idx += 1;
+    }
+    table
+};
+
+/// 4-way slice-by-4 lookup tables (`4` KiB `.rodata`, zero RAM, `const fn`) for host builds.
+#[cfg(feature = "std")]
+const CRC32C_SLICE4: [[u32; 256]; 4] = {
+    let mut t = [[0u32; 256]; 4];
+    let mut i = 0usize;
+    while i < 256 {
+        let mut c = i as u32;
+        let mut bit = 0;
+        while bit < 8 {
+            let mask = (c & 1).wrapping_neg();
+            c = (c >> 1) ^ (CRC32C_POLY_REFLECTED & mask);
+            bit += 1;
+        }
+        t[0][i] = c;
+        i += 1;
+    }
+    let mut s = 1usize;
+    while s < 4 {
+        let mut i = 0usize;
+        while i < 256 {
+            let prev = t[s - 1][i];
+            t[s][i] = (prev >> 8) ^ t[0][(prev & 0xff) as usize];
+            i += 1;
+        }
+        s += 1;
+    }
+    t
+};
+
+/// Updates a running Castagnoli CRC-32C state (`init = 0xFFFF_FFFF`) with `bytes`.
 ///
-/// Zero lookup-table RAM/flash; branchless inner loop; `const fn`.
+/// Uses a `64`-byte nibble table on `#![no_std]` MCU builds and a branchless `const fn`
+/// slice-by-4 table on host (`std`) builds. Zero RAM, zero `unsafe`.
+#[cfg(not(feature = "std"))]
 #[inline]
 pub const fn crc32c_update(mut crc: u32, bytes: &[u8]) -> u32 {
     let mut i = 0;
     while i < bytes.len() {
         crc ^= bytes[i] as u32;
-        let mut bit = 0;
-        while bit < 8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (CRC32C_POLY_REFLECTED & mask);
-            bit += 1;
-        }
+        crc = (crc >> 4) ^ CRC32C_NIBBLE_LUT[(crc & 0x0f) as usize];
+        crc = (crc >> 4) ^ CRC32C_NIBBLE_LUT[(crc & 0x0f) as usize];
+        i += 1;
+    }
+    crc
+}
+
+/// Updates a running Castagnoli CRC-32C state (`init = 0xFFFF_FFFF`) with `bytes`.
+///
+/// Uses a `64`-byte nibble table on `#![no_std]` MCU builds and a branchless `const fn`
+/// slice-by-4 table on host (`std`) builds. Zero RAM, zero `unsafe`.
+#[cfg(feature = "std")]
+#[inline]
+pub const fn crc32c_update(mut crc: u32, bytes: &[u8]) -> u32 {
+    let mut i = 0;
+    while i + 4 <= bytes.len() {
+        let word = u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
+        crc ^= word;
+        crc = CRC32C_SLICE4[3][(crc & 0xff) as usize]
+            ^ CRC32C_SLICE4[2][((crc >> 8) & 0xff) as usize]
+            ^ CRC32C_SLICE4[1][((crc >> 16) & 0xff) as usize]
+            ^ CRC32C_SLICE4[0][(crc >> 24) as usize];
+        i += 4;
+    }
+    while i < bytes.len() {
+        crc = (crc >> 8) ^ CRC32C_SLICE4[0][((crc ^ (bytes[i] as u32)) & 0xff) as usize];
         i += 1;
     }
     crc
 }
 
 /// Computes the standard Castagnoli CRC-32C checksum over `bytes` (RFC 3720 check value for
-/// `b"123456789"` is `0xE306_9283`). Zero lookup-table RAM/flash; `const fn`.
+/// `b"123456789"` is `0xE306_9283`). Zero RAM; `const fn`.
 #[inline]
 pub const fn crc32c(bytes: &[u8]) -> u32 {
     !crc32c_update(0xFFFF_FFFF, bytes)
