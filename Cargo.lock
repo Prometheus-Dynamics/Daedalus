@@ -2671,7 +2671,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 [[package]]
 name = "shm-fdpass"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos?rev=bded77a096ce48cf00d686ceb8f3a41286ea871e#bded77a096ce48cf00d686ceb8f3a41286ea871e"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos?rev=c2950b2afa64e0e07f70e887ff63ff65bd7d6eef#c2950b2afa64e0e07f70e887ff63ff65bd7d6eef"
 dependencies = [
  "libc",
 ]
@@ -2679,7 +2679,7 @@ dependencies = [
 [[package]]
 name = "shm-ring"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos?rev=bded77a096ce48cf00d686ceb8f3a41286ea871e#bded77a096ce48cf00d686ceb8f3a41286ea871e"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos?rev=c2950b2afa64e0e07f70e887ff63ff65bd7d6eef#c2950b2afa64e0e07f70e887ff63ff65bd7d6eef"
 dependencies = [
  "libc",
  "shm-sample-time",
@@ -2688,7 +2688,7 @@ dependencies = [
 [[package]]
 name = "shm-ring-buffers"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos?rev=bded77a096ce48cf00d686ceb8f3a41286ea871e#bded77a096ce48cf00d686ceb8f3a41286ea871e"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos?rev=c2950b2afa64e0e07f70e887ff63ff65bd7d6eef#c2950b2afa64e0e07f70e887ff63ff65bd7d6eef"
 dependencies = [
  "libc",
  "shm-ring",
@@ -2697,7 +2697,7 @@ dependencies = [
 [[package]]
 name = "shm-sample-time"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos?rev=bded77a096ce48cf00d686ceb8f3a41286ea871e#bded77a096ce48cf00d686ceb8f3a41286ea871e"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos?rev=c2950b2afa64e0e07f70e887ff63ff65bd7d6eef#c2950b2afa64e0e07f70e887ff63ff65bd7d6eef"
 dependencies = [
  "libc",
 ]
