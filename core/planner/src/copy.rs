@@ -135,15 +135,7 @@ pub fn check_decodes(
     regions: &Regions,
     registry: &Registry,
 ) -> Result<(), CopyError> {
-    let units: Vec<&UnitInfo> = regions
-        .regions
-        .iter()
-        .flat_map(|region| match &region.compiled {
-            Compiled::Steps(units) => units.iter().map(|unit| &unit.info).collect::<Vec<_>>(),
-            Compiled::Blob { units, .. } | Compiled::Source { units, .. } => units.iter().collect(),
-        })
-        .collect();
-    for info in units.iter().copied() {
+    let check_unit = |info: &UnitInfo| -> Result<(), CopyError> {
         for decode in &info.decodes {
             let Ok(key) = TypeKey::shared(&decode.ty) else {
                 continue;
@@ -159,6 +151,21 @@ pub fn check_decodes(
                     format!("`{}`.{port} decodes it: {}", node.doc.id, decode.reason),
                     None,
                 ));
+            }
+        }
+        Ok(())
+    };
+    for region in &regions.regions {
+        match &region.compiled {
+            Compiled::Steps(units) => {
+                for unit in units {
+                    check_unit(&unit.info)?;
+                }
+            }
+            Compiled::Blob { units, .. } | Compiled::Source { units, .. } => {
+                for info in units {
+                    check_unit(info)?;
+                }
             }
         }
     }
@@ -251,10 +258,11 @@ pub(crate) fn check_worker_ends(
     registry: &Registry,
     backend_ids: &[&str],
 ) -> Result<(), CopyError> {
+    let Some(worker_idx) = backend_ids.iter().position(|&id| id == WORKER_BACKEND) else {
+        return Ok(());
+    };
     let in_worker = |node: u32| match regions.assignment.placed[node as usize] {
-        Placed::Backend(backend) => {
-            backend_ids.get(usize::from(backend.0)) == Some(&WORKER_BACKEND)
-        }
+        Placed::Backend(backend) => usize::from(backend.0) == worker_idx,
         Placed::Host => false,
     };
     for edge in &graph.edges {
