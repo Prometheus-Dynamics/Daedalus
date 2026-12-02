@@ -54,7 +54,7 @@ fn sum(bytes: &[u8]) -> u32 {
 
 const LINKED: [&NodeRecord; 5] = [&INC_NODE, &SEAL_NODE, &WHERE_AT_NODE, &FILL_NODE, &SUM_NODE];
 
-/// The first plugin: the fake device's, which cargo builds beside this test.
+/// The first plugin: the fake device's, which cargo builds with this test.
 fn npu_library() -> PathBuf {
     let exe = std::env::current_exe().expect("the test's own path");
     let name = format!(
@@ -62,7 +62,40 @@ fn npu_library() -> PathBuf {
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_SUFFIX
     );
-    exe.parent().expect("a directory").join(name)
+    let direct = exe.parent().expect("a directory").join(&name);
+    if direct.is_file() {
+        return direct;
+    }
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    for dir in exe.ancestors() {
+        if dir.file_name().and_then(|n| n.to_str()) == Some("build") {
+            if let Ok(entries) = std::fs::read_dir(dir.join("daedalus-fake-npu-plugin")) {
+                for entry in entries.flatten() {
+                    let candidate = entry.path().join("out").join(&name);
+                    if candidate.is_file() {
+                        let mtime = std::fs::metadata(&candidate)
+                            .and_then(|m| m.modified())
+                            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                        if best.as_ref().is_none_or(|(t, _)| mtime > *t) {
+                            best = Some((mtime, candidate));
+                        }
+                    }
+                }
+            }
+            if let Some((_, path)) = best {
+                return path;
+            }
+            if let Some(profile) = dir.parent() {
+                for candidate in [profile.join(&name), profile.join("deps").join(&name)] {
+                    if candidate.is_file() {
+                        return candidate;
+                    }
+                }
+            }
+            break;
+        }
+    }
+    direct
 }
 
 /// The second plugin: the dylib fixture, built on its own into the directory the loader's and

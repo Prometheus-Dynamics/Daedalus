@@ -56,12 +56,46 @@ fn the_table_is_every_symbol_and_a_library_missing_one_is_refused() {
     assert_eq!(names.len(), 33, "each once");
 
     let exe = std::env::current_exe().expect("the test's own path");
-    let deps = exe.parent().expect("the deps directory");
-    let library = deps.join(format!(
+    let name = format!(
         "{}daedalus_capi{}",
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_SUFFIX
-    ));
+    );
+    let direct = exe.parent().expect("the deps directory").join(&name);
+    let library = if direct.is_file() {
+        direct
+    } else {
+        let mut best: Option<(std::time::SystemTime, std::path::PathBuf)> = None;
+        for dir in exe.ancestors() {
+            if dir.file_name().and_then(|n| n.to_str()) == Some("build") {
+                if let Ok(entries) = std::fs::read_dir(dir.join("daedalus-capi")) {
+                    for entry in entries.flatten() {
+                        let candidate = entry.path().join("out").join(&name);
+                        if candidate.is_file() {
+                            let mtime = std::fs::metadata(&candidate)
+                                .and_then(|m| m.modified())
+                                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                            if best.as_ref().is_none_or(|(t, _)| mtime > *t) {
+                                best = Some((mtime, candidate));
+                            }
+                        }
+                    }
+                }
+                if best.is_none()
+                    && let Some(profile) = dir.parent()
+                {
+                    for candidate in [profile.join(&name), profile.join("deps").join(&name)] {
+                        if candidate.is_file() {
+                            best = Some((std::time::SystemTime::UNIX_EPOCH, candidate));
+                            break;
+                        }
+                    }
+                }
+                break;
+            }
+        }
+        best.map(|(_, path)| path).unwrap_or(direct)
+    };
     let api = sys::Api::load(&library).expect("the surface loads");
     assert_eq!(api.status_name(sys::OK), "DAEDALUS_OK");
     assert_eq!(api.status_name(4), "DAEDALUS_BUSY");

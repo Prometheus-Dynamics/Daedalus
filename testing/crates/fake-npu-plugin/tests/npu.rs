@@ -50,19 +50,48 @@ fn root_cpu(x: u32) -> u32 {
     x.isqrt()
 }
 
-/// The plugin's library. Cargo builds it with this test, since the test links the same crate,
-/// and puts it beside the test's own binary.
+/// The plugin's library, which cargo builds with this test.
 fn library() -> PathBuf {
     let exe = std::env::current_exe().expect("the test's own path");
-    let dir = exe.parent().expect("the directory of the test binary");
     let name = format!(
         "{}daedalus_fake_npu_plugin{}",
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_SUFFIX
     );
-    let path = dir.join(&name);
-    assert!(path.exists(), "{} was not built", path.display());
-    path
+    let direct = exe.parent().expect("a directory").join(&name);
+    if direct.is_file() {
+        return direct;
+    }
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    for dir in exe.ancestors() {
+        if dir.file_name().and_then(|n| n.to_str()) == Some("build") {
+            if let Ok(entries) = std::fs::read_dir(dir.join("daedalus-fake-npu-plugin")) {
+                for entry in entries.flatten() {
+                    let candidate = entry.path().join("out").join(&name);
+                    if candidate.is_file() {
+                        let mtime = std::fs::metadata(&candidate)
+                            .and_then(|m| m.modified())
+                            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                        if best.as_ref().is_none_or(|(t, _)| mtime > *t) {
+                            best = Some((mtime, candidate));
+                        }
+                    }
+                }
+            }
+            if let Some((_, path)) = best {
+                return path;
+            }
+            if let Some(profile) = dir.parent() {
+                for candidate in [profile.join(&name), profile.join("deps").join(&name)] {
+                    if candidate.is_file() {
+                        return candidate;
+                    }
+                }
+            }
+            break;
+        }
+    }
+    panic!("{} was not built", direct.display());
 }
 
 /// A copy of the library of this test's own, so each test loads a library nobody else has.

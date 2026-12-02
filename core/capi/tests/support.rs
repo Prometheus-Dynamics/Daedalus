@@ -53,20 +53,49 @@ pub fn graph_json(node: &str) -> String {
     )
 }
 
-/// The surface as a shared library, which cargo builds beside the tests.
+/// The surface as a shared library, which cargo builds with the tests.
 pub fn surface_library() -> PathBuf {
     let exe = std::env::current_exe().expect("the test's own path");
-    let deps = exe.parent().expect("the deps directory");
     let name = format!(
         "{}daedalus_capi{}",
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_SUFFIX
     );
-    let found = deps.join(&name);
-    assert!(
-        found.exists(),
+    let direct = exe.parent().expect("the deps directory").join(&name);
+    if direct.is_file() {
+        return direct;
+    }
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    for dir in exe.ancestors() {
+        if dir.file_name().and_then(|n| n.to_str()) == Some("build") {
+            if let Ok(entries) = std::fs::read_dir(dir.join("daedalus-capi")) {
+                for entry in entries.flatten() {
+                    let candidate = entry.path().join("out").join(&name);
+                    if candidate.is_file() {
+                        let mtime = std::fs::metadata(&candidate)
+                            .and_then(|m| m.modified())
+                            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                        if best.as_ref().is_none_or(|(t, _)| mtime > *t) {
+                            best = Some((mtime, candidate));
+                        }
+                    }
+                }
+            }
+            if let Some((_, path)) = best {
+                return path;
+            }
+            if let Some(profile) = dir.parent() {
+                for candidate in [profile.join(&name), profile.join("deps").join(&name)] {
+                    if candidate.is_file() {
+                        return candidate;
+                    }
+                }
+            }
+            break;
+        }
+    }
+    panic!(
         "{} isn't there: the crate builds as a cdylib",
-        found.display()
+        direct.display()
     );
-    found
 }

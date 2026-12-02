@@ -147,9 +147,35 @@ fn library() -> PathBuf {
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_SUFFIX
     );
-    let path = exe.parent().expect("a directory").join(name);
-    assert!(path.exists(), "{} was not built", path.display());
-    path
+    let direct = exe.parent().expect("a directory").join(&name);
+    if direct.is_file() {
+        return direct;
+    }
+    for dir in exe.ancestors() {
+        if dir.file_name().and_then(|n| n.to_str()) == Some("build") {
+            if let Ok(entries) = std::fs::read_dir(dir.join("daedalus-node-plugin")) {
+                let mut found: Vec<_> = entries
+                    .flatten()
+                    .map(|e| e.path().join("out").join(&name))
+                    .filter(|p| p.is_file())
+                    .map(|p| (std::fs::metadata(&p).and_then(|m| m.modified()).ok(), p))
+                    .collect();
+                found.sort();
+                if let Some((_, path)) = found.pop() {
+                    return path;
+                }
+            }
+            if let Some(p) = dir.parent() {
+                for cand in [p.join(&name), p.join("deps").join(&name)] {
+                    if cand.is_file() {
+                        return cand;
+                    }
+                }
+            }
+            break;
+        }
+    }
+    panic!("{} was not built", direct.display());
 }
 
 fn edge(from: u32, from_port: &str, to: u32, to_port: &str) -> EdgeDoc {

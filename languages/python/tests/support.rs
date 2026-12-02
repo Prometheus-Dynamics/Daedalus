@@ -18,7 +18,7 @@ pub fn python() -> Option<String> {
         .then(|| DEFAULT_INTERPRETER.to_owned())
 }
 
-/// The built shared library `name` (without prefix or suffix), beside this test binary.
+/// The built shared library `name` (without prefix or suffix), built with this test binary.
 pub fn library(name: &str) -> PathBuf {
     let exe = std::env::current_exe().expect("the test's own path");
     let file = format!(
@@ -26,9 +26,41 @@ pub fn library(name: &str) -> PathBuf {
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_SUFFIX
     );
-    let found = exe.parent().expect("the deps directory").join(file);
-    assert!(found.exists(), "{} isn't there", found.display());
-    found
+    let direct = exe.parent().expect("the deps directory").join(&file);
+    if direct.is_file() {
+        return direct;
+    }
+    let pkg = name.replace('_', "-");
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    for dir in exe.ancestors() {
+        if dir.file_name().and_then(|n| n.to_str()) == Some("build") {
+            if let Ok(entries) = std::fs::read_dir(dir.join(&pkg)) {
+                for entry in entries.flatten() {
+                    let candidate = entry.path().join("out").join(&file);
+                    if candidate.is_file() {
+                        let mtime = std::fs::metadata(&candidate)
+                            .and_then(|m| m.modified())
+                            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                        if best.as_ref().is_none_or(|(t, _)| mtime > *t) {
+                            best = Some((mtime, candidate));
+                        }
+                    }
+                }
+            }
+            if let Some((_, path)) = best {
+                return path;
+            }
+            if let Some(profile) = dir.parent() {
+                for candidate in [profile.join(&file), profile.join("deps").join(&file)] {
+                    if candidate.is_file() {
+                        return candidate;
+                    }
+                }
+            }
+            break;
+        }
+    }
+    panic!("{} isn't there", direct.display());
 }
 
 /// The dylib plugin fixture, built once into this test's target area.

@@ -44,16 +44,49 @@ fn library(dir: &Path, name: &str) -> PathBuf {
     ))
 }
 
-/// The fake device's plugin. This test depends on its crate, so cargo builds its library
-/// beside the test's own binary.
+/// The fake device's plugin. This test depends on its crate, so cargo builds its library with
+/// the test.
 fn device() -> PathBuf {
     let exe = std::env::current_exe().expect("the test's own path");
-    let path = library(
-        exe.parent().expect("a directory"),
-        "daedalus_fake_npu_plugin",
+    let name = format!(
+        "{}daedalus_fake_npu_plugin{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
     );
-    assert!(path.exists(), "{} was not built", path.display());
-    path
+    let direct = exe.parent().expect("a directory").join(&name);
+    if direct.is_file() {
+        return direct;
+    }
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    for dir in exe.ancestors() {
+        if dir.file_name().and_then(|n| n.to_str()) == Some("build") {
+            if let Ok(entries) = std::fs::read_dir(dir.join("daedalus-fake-npu-plugin")) {
+                for entry in entries.flatten() {
+                    let candidate = entry.path().join("out").join(&name);
+                    if candidate.is_file() {
+                        let mtime = std::fs::metadata(&candidate)
+                            .and_then(|m| m.modified())
+                            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                        if best.as_ref().is_none_or(|(t, _)| mtime > *t) {
+                            best = Some((mtime, candidate));
+                        }
+                    }
+                }
+            }
+            if let Some((_, path)) = best {
+                return path;
+            }
+            if let Some(profile) = dir.parent() {
+                for candidate in [profile.join(&name), profile.join("deps").join(&name)] {
+                    if candidate.is_file() {
+                        return candidate;
+                    }
+                }
+            }
+            break;
+        }
+    }
+    panic!("{} was not built", direct.display());
 }
 
 /// A daemon child, stopped on drop.

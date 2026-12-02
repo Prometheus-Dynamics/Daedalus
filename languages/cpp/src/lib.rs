@@ -22,26 +22,49 @@ pub fn build_dir(target_tmp: &Path, name: &str) -> PathBuf {
     target_tmp.join(format!("{name}-{hash:016x}"))
 }
 
-/// The staticlib of the Rust C API, which cargo builds beside the test binaries (the SDK crate is a
-/// dev-dependency). Its file name carries a metadata hash, so the newest match in the deps folder is
-/// the one this build of the tests links.
+/// The staticlib of the Rust C API, which cargo builds with the test binaries (the SDK crate is a
+/// dev-dependency). Its file name carries a metadata hash, so the newest match is the one this
+/// build of the tests links.
 pub fn sdk_library() -> io::Result<PathBuf> {
-    let deps = std::env::current_exe()?
+    let exe = std::env::current_exe()?;
+    let deps = exe
         .parent()
         .map(Path::to_path_buf)
         .ok_or_else(|| io::Error::other("the test binary has no deps folder"))?;
+    let mut dirs = vec![deps];
+    for dir in exe.ancestors() {
+        if dir.file_name().and_then(|n| n.to_str()) == Some("build") {
+            if let Ok(entries) = std::fs::read_dir(dir.join("daedalus-lang-cpp-sdk")) {
+                for entry in entries.flatten() {
+                    let out = entry.path().join("out");
+                    if out.is_dir() {
+                        dirs.push(out);
+                    }
+                }
+            }
+            if let Some(profile) = dir.parent() {
+                dirs.push(profile.join("deps"));
+            }
+            break;
+        }
+    }
     let mut found = Vec::new();
-    for entry in std::fs::read_dir(&deps)? {
-        let path = entry?.path();
-        let name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or_default();
-        // `libNAME-HASH.a`, or `NAME-HASH.lib` from the MSVC toolchain.
-        let library = name.ends_with(".a") || name.ends_with(".lib");
-        if library && name.contains("daedalus_lang_cpp_sdk") {
-            let modified = std::fs::metadata(&path)?.modified()?;
-            found.push((modified, path));
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default();
+            // `libNAME-HASH.a`, or `NAME-HASH.lib` from the MSVC toolchain.
+            let library = name.ends_with(".a") || name.ends_with(".lib");
+            if library && name.contains("daedalus_lang_cpp_sdk") {
+                let modified = std::fs::metadata(&path)?.modified()?;
+                found.push((modified, path));
+            }
         }
     }
     found.sort();
@@ -51,10 +74,10 @@ pub fn sdk_library() -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::other("cargo built no daedalus-lang-cpp-sdk staticlib"))
 }
 
-/// The shared library a crate builds beside the test binaries, by its file stem (`daedalus_capi`).
-/// A cdylib is not hashed, so the file is the one of that name in the deps folder.
+/// The shared library a crate builds with the test binaries, by its file stem (`daedalus_capi`).
 pub fn shared_library(stem: &str) -> io::Result<PathBuf> {
-    let deps = std::env::current_exe()?
+    let exe = std::env::current_exe()?;
+    let deps = exe
         .parent()
         .map(Path::to_path_buf)
         .ok_or_else(|| io::Error::other("the test binary has no deps folder"))?;
@@ -63,15 +86,44 @@ pub fn shared_library(stem: &str) -> io::Result<PathBuf> {
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_SUFFIX
     );
-    let found = deps.join(name);
-    if found.is_file() {
-        Ok(found)
-    } else {
-        Err(io::Error::other(format!(
-            "{} is not there",
-            found.display()
-        )))
+    let direct = deps.join(&name);
+    if direct.is_file() {
+        return Ok(direct);
     }
+    let pkg = stem.replace('_', "-");
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    for dir in exe.ancestors() {
+        if dir.file_name().and_then(|n| n.to_str()) == Some("build") {
+            if let Ok(entries) = std::fs::read_dir(dir.join(&pkg)) {
+                for entry in entries.flatten() {
+                    let candidate = entry.path().join("out").join(&name);
+                    if candidate.is_file() {
+                        let mtime = std::fs::metadata(&candidate)
+                            .and_then(|m| m.modified())
+                            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                        if best.as_ref().is_none_or(|(t, _)| mtime > *t) {
+                            best = Some((mtime, candidate));
+                        }
+                    }
+                }
+            }
+            if let Some((_, path)) = best {
+                return Ok(path);
+            }
+            if let Some(profile) = dir.parent() {
+                for candidate in [profile.join(&name), profile.join("deps").join(&name)] {
+                    if candidate.is_file() {
+                        return Ok(candidate);
+                    }
+                }
+            }
+            break;
+        }
+    }
+    Err(io::Error::other(format!(
+        "{} is not there",
+        direct.display()
+    )))
 }
 
 /// Configures and builds the fixture worker in `build_dir` with CMake, linked against the Rust C API,
