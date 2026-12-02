@@ -545,9 +545,21 @@ pub fn parse_telemetry_line(raw_line: &str) -> Vec<ChipWireFrame> {
             }
         }
         if let Some((key_raw, val_raw)) = split_kv(tok) {
-            let key = key_raw.to_ascii_lowercase();
             let val = val_raw.trim_end_matches(',');
-            acc.apply_kv(&key, val);
+            if !key_raw.bytes().any(|b| b.is_ascii_uppercase()) {
+                acc.apply_kv(key_raw, val);
+            } else if key_raw.len() <= 32 && key_raw.is_ascii() {
+                let mut lower = [0u8; 32];
+                for (dst, &src) in lower.iter_mut().zip(key_raw.as_bytes()) {
+                    *dst = src.to_ascii_lowercase();
+                }
+                if let Ok(key) = core::str::from_utf8(&lower[..key_raw.len()]) {
+                    acc.apply_kv(key, val);
+                }
+            } else {
+                let key = key_raw.to_ascii_lowercase();
+                acc.apply_kv(&key, val);
+            }
         }
         prev_token = Some(tok);
     }
@@ -608,7 +620,10 @@ fn set_u32(dst: &mut u32, flag: &mut bool, val: Option<u32>) {
     }
 }
 
-fn strip_ansi(input: &str) -> String {
+fn strip_ansi(input: &str) -> alloc::borrow::Cow<'_, str> {
+    if !input.as_bytes().contains(&0x1b) {
+        return alloc::borrow::Cow::Borrowed(input);
+    }
     let mut out = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
     while let Some(ch) = chars.next() {
@@ -623,7 +638,7 @@ fn strip_ansi(input: &str) -> String {
             out.push(ch);
         }
     }
-    out
+    alloc::borrow::Cow::Owned(out)
 }
 
 fn split_kv(tok: &str) -> Option<(&str, &str)> {

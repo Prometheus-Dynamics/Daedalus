@@ -326,13 +326,20 @@ impl FleetBenchTable {
     ) -> Result<Self, FleetLogError> {
         let mut table = Self::with_tiers(tiers);
         let mut fleet = FleetTelemetry::new();
-        for (idx, line_res) in reader.lines().enumerate() {
-            let line = line_res?;
-            if line.trim().is_empty() {
+        let mut reader = reader;
+        let mut line = String::new();
+        let mut line_no = 0usize;
+        loop {
+            line.clear();
+            if reader.read_line(&mut line)? == 0 {
+                break;
+            }
+            line_no += 1;
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
                 continue;
             }
-            let line_no = idx + 1;
-            let entry = parse_log_line(&line).map_err(|reason| FleetLogError::Parse {
+            let entry = parse_log_line(trimmed).map_err(|reason| FleetLogError::Parse {
                 line: line_no,
                 reason,
             })?;

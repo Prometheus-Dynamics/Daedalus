@@ -244,7 +244,7 @@ impl AnomalyReport {
 
     /// Serializes a deterministic zero-dependency RFC 8259 JSON anomaly report.
     pub fn to_json(&self) -> String {
-        let mut out = String::new();
+        let mut out = String::with_capacity(128 + self.events.len() * 160);
         let _ = write!(
             out,
             "{{\"entries_scanned\":{},\"boards_scanned\":{},\"span_ms\":{},\"total\":{},\"crit\":{},\"warn\":{},\"clean\":{},\"events\":[",
@@ -303,19 +303,27 @@ pub(crate) fn detect_anomalies_with_config(
     entries: &[FleetLogEntry],
     config: &AnomalyConfig,
 ) -> Result<AnomalyReport, FleetLogError> {
-    let mut sorted: Vec<&FleetLogEntry> = entries.iter().collect();
-    sorted.sort_by(|a, b| {
-        a.now_ms
-            .cmp(&b.now_ms)
-            .then_with(|| a.device_id.cmp(&b.device_id))
-    });
+    let already_sorted = entries
+        .windows(2)
+        .all(|w| (w[0].now_ms, w[0].device_id.as_str()) <= (w[1].now_ms, w[1].device_id.as_str()));
+    let sorted_buf: Vec<&FleetLogEntry> = if already_sorted {
+        Vec::new()
+    } else {
+        let mut v: Vec<&FleetLogEntry> = entries.iter().collect();
+        v.sort_by(|a, b| (a.now_ms, a.device_id.as_str()).cmp(&(b.now_ms, b.device_id.as_str())));
+        v
+    };
 
-    let mut trackers: BTreeMap<String, BoardTracker> = BTreeMap::new();
+    let mut trackers: BTreeMap<&str, BoardTracker> = BTreeMap::new();
     let mut events = Vec::new();
-    let mut first_ms: Option<u64> = None;
-    let mut last_ms: Option<u64> = None;
+    let (mut first_ms, mut last_ms): (Option<u64>, Option<u64>) = (None, None);
 
-    for (idx, entry) in sorted.iter().enumerate() {
+    for idx in 0..entries.len() {
+        let entry = if already_sorted {
+            &entries[idx]
+        } else {
+            sorted_buf[idx]
+        };
         first_ms = Some(first_ms.map_or(entry.now_ms, |v| v.min(entry.now_ms)));
         last_ms = Some(last_ms.map_or(entry.now_ms, |v| v.max(entry.now_ms)));
 
@@ -323,8 +331,8 @@ pub(crate) fn detect_anomalies_with_config(
             line: idx + 1,
             error,
         })?;
-        let tr = trackers.entry(entry.device_id.clone()).or_default();
-        let device = &entry.device_id;
+        let device = entry.device_id.as_str();
+        let tr = trackers.entry(device).or_default();
         let ts = entry.now_ms;
 
         match frame {
@@ -571,7 +579,7 @@ pub(crate) fn detect_anomalies_with_config(
     };
 
     Ok(AnomalyReport {
-        entries_scanned: sorted.len(),
+        entries_scanned: entries.len(),
         boards_scanned: trackers.len(),
         span_ms,
         events,

@@ -70,11 +70,11 @@ pub fn parse_serial_jsonl_line(raw: &str) -> Result<SerialCaptureRecord, &'stati
     if p.peek() != Some(b'}') {
         loop {
             p.skip_ws();
-            let key = p.parse_string()?;
+            let key = p.parse_str_cow()?;
             p.skip_ws();
             p.expect_byte(b':')?;
             p.skip_ws();
-            match key.as_str() {
+            match key.as_ref() {
                 "ts_ms" => ts_ms = Some(p.parse_u64()?),
                 "seq" => seq = p.parse_u64()?,
                 "port" => port = p.parse_string()?,
@@ -110,20 +110,27 @@ pub fn parse_serial_jsonl_line(raw: &str) -> Result<SerialCaptureRecord, &'stati
 /// telemetry lines into canonical wire-encoded [`FleetLogEntry`] records, and optionally ingests
 /// every decoded frame into a live [`FleetTelemetry`] aggregator.
 pub fn ingest_serial_jsonl<R: BufRead>(
-    reader: R,
+    mut reader: R,
     mut fleet: Option<&mut FleetTelemetry>,
 ) -> Result<SerialIngestSummary, FleetLogError> {
     let mut summary = SerialIngestSummary::default();
     let mut scratch = [0u8; 128];
+    let mut raw = String::new();
+    let mut line_no = 0usize;
 
-    for (idx, line_res) in reader.lines().enumerate() {
-        let raw = line_res?;
-        if raw.trim().is_empty() {
+    loop {
+        raw.clear();
+        if reader.read_line(&mut raw)? == 0 {
+            break;
+        }
+        line_no += 1;
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
             continue;
         }
         summary.lines_read += 1;
-        let rec = parse_serial_jsonl_line(&raw).map_err(|reason| FleetLogError::Parse {
-            line: idx + 1,
+        let rec = parse_serial_jsonl_line(trimmed).map_err(|reason| FleetLogError::Parse {
+            line: line_no,
             reason,
         })?;
         let frames = parse_telemetry_line(&rec.line);
@@ -131,19 +138,19 @@ pub fn ingest_serial_jsonl<R: BufRead>(
             continue;
         }
         summary.telemetry_lines += 1;
-        let dev_id = rec.device_id().to_string();
+        let dev_id = rec.device_id();
 
         for frame in frames {
             if let Some(len) = encode_frame(&frame, &mut scratch) {
                 summary.entries.push(FleetLogEntry {
                     now_ms: rec.ts_ms,
-                    device_id: dev_id.clone(),
+                    device_id: dev_id.to_string(),
                     payload: scratch[..len].to_vec(),
                 });
                 summary.frames_emitted += 1;
             }
             if let Some(f) = fleet.as_deref_mut() {
-                f.ingest(&dev_id, rec.ts_ms, frame);
+                f.ingest(dev_id, rec.ts_ms, frame);
             }
         }
     }
@@ -214,8 +221,13 @@ impl<'a> JsonParser<'a> {
 
     pub(crate) fn parse_u64(&mut self) -> Result<u64, &'static str> {
         let start = self.pos;
-        while let Some(b) = self.peek() {
+        let mut val = 0u64;
+        while let Some(&b) = self.buf.get(self.pos) {
             if b.is_ascii_digit() {
+                val = val
+                    .checked_mul(10)
+                    .and_then(|v| v.checked_add(u64::from(b - b'0')))
+                    .ok_or("integer overflow in JSON")?;
                 self.pos += 1;
             } else {
                 break;
@@ -224,8 +236,7 @@ impl<'a> JsonParser<'a> {
         if self.pos == start {
             return Err("expected unsigned integer in JSON");
         }
-        let s = core::str::from_utf8(&self.buf[start..self.pos]).map_err(|_| "invalid utf8")?;
-        s.parse::<u64>().map_err(|_| "integer overflow in JSON")
+        Ok(val)
     }
 
     pub(crate) fn parse_opt_u64(&mut self) -> Result<Option<u64>, &'static str> {
@@ -246,19 +257,43 @@ impl<'a> JsonParser<'a> {
         self.parse_string().map(Some)
     }
 
-    pub(crate) fn parse_string(&mut self) -> Result<String, &'static str> {
+    /// Scans a JSON string in `O(N)` time, borrowing directly from the input slice when no escape
+    /// sequences occur (zero heap allocation).
+    pub(crate) fn parse_str_cow(&mut self) -> Result<alloc::borrow::Cow<'a, str>, &'static str> {
         self.expect_byte(b'"')?;
-        let mut out = String::new();
-        while self.pos < self.buf.len() {
-            let b = self.buf[self.pos];
-            self.pos += 1;
-            match b {
-                b'"' => return Ok(out),
+        let start = self.pos;
+        let bytes = self.buf;
+        while self.pos < bytes.len() {
+            match bytes[self.pos] {
+                b'"' => {
+                    let s = core::str::from_utf8(&bytes[start..self.pos])
+                        .map_err(|_| "invalid utf8 in JSON string")?;
+                    self.pos += 1;
+                    return Ok(alloc::borrow::Cow::Borrowed(s));
+                }
+                b'\\' => break,
+                _ => self.pos += 1,
+            }
+        }
+        if self.pos >= bytes.len() {
+            return Err("unterminated JSON string");
+        }
+        let prefix = core::str::from_utf8(&bytes[start..self.pos])
+            .map_err(|_| "invalid utf8 in JSON string")?;
+        let mut out = String::with_capacity(prefix.len() + 16);
+        out.push_str(prefix);
+        while self.pos < bytes.len() {
+            match bytes[self.pos] {
+                b'"' => {
+                    self.pos += 1;
+                    return Ok(alloc::borrow::Cow::Owned(out));
+                }
                 b'\\' => {
-                    if self.pos >= self.buf.len() {
+                    self.pos += 1;
+                    if self.pos >= bytes.len() {
                         return Err("unterminated escape in JSON string");
                     }
-                    let esc = self.buf[self.pos];
+                    let esc = bytes[self.pos];
                     self.pos += 1;
                     match esc {
                         b'"' => out.push('"'),
@@ -270,10 +305,10 @@ impl<'a> JsonParser<'a> {
                         b'r' => out.push('\r'),
                         b't' => out.push('\t'),
                         b'u' => {
-                            if self.pos + 4 > self.buf.len() {
+                            if self.pos + 4 > bytes.len() {
                                 return Err("short unicode escape");
                             }
-                            let hex = core::str::from_utf8(&self.buf[self.pos..self.pos + 4])
+                            let hex = core::str::from_utf8(&bytes[self.pos..self.pos + 4])
                                 .map_err(|_| "invalid utf8")?;
                             let code = u32::from_str_radix(hex, 16)
                                 .map_err(|_| "invalid unicode escape")?;
@@ -284,23 +319,31 @@ impl<'a> JsonParser<'a> {
                     }
                 }
                 _ => {
-                    let ch = core::str::from_utf8(&self.buf[self.pos - 1..])
-                        .ok()
-                        .and_then(|s| s.chars().next())
-                        .ok_or("invalid utf8 in JSON string")?;
-                    self.pos += ch.len_utf8() - 1;
-                    out.push(ch);
+                    let seg_start = self.pos;
+                    while self.pos < bytes.len()
+                        && bytes[self.pos] != b'"'
+                        && bytes[self.pos] != b'\\'
+                    {
+                        self.pos += 1;
+                    }
+                    let seg = core::str::from_utf8(&bytes[seg_start..self.pos])
+                        .map_err(|_| "invalid utf8 in JSON string")?;
+                    out.push_str(seg);
                 }
             }
         }
         Err("unterminated JSON string")
     }
 
+    pub(crate) fn parse_string(&mut self) -> Result<String, &'static str> {
+        self.parse_str_cow().map(alloc::borrow::Cow::into_owned)
+    }
+
     pub(crate) fn skip_value(&mut self) -> Result<(), &'static str> {
         self.skip_ws();
         match self.peek() {
             Some(b'"') => {
-                let _ = self.parse_string()?;
+                let _ = self.parse_str_cow()?;
                 Ok(())
             }
             Some(b'{') => {
@@ -312,7 +355,7 @@ impl<'a> JsonParser<'a> {
                 }
                 loop {
                     self.skip_ws();
-                    let _ = self.parse_string()?;
+                    let _ = self.parse_str_cow()?;
                     self.skip_ws();
                     self.expect_byte(b':')?;
                     self.skip_value()?;
