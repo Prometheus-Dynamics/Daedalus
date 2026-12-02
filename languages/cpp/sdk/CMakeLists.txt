@@ -36,7 +36,7 @@ if(UNIX)
   list(APPEND daedalus_platform_libs m)
 elseif(WIN32)
   # What `rustc --print native-static-libs` names for a staticlib there.
-  list(APPEND daedalus_platform_libs kernel32 advapi32 ntdll userenv ws2_32 dbghelp bcrypt)
+  list(APPEND daedalus_platform_libs kernel32 advapi32 ntdll userenv ws2_32 dbghelp bcrypt synchronization)
 endif()
 
 add_library(daedalus INTERFACE)
