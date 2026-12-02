@@ -43,7 +43,7 @@ impl SerialCaptureRecord {
 }
 
 /// Summary and canonical wire-encoded [`FleetLogEntry`] stream produced by
-/// [`crate::FleetLog::ingest_serial_jsonl`].
+/// [`crate::param_host::FleetLog::ingest_serial_jsonl`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SerialIngestSummary {
     pub lines_read: usize,

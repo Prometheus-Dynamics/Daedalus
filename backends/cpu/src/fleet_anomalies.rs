@@ -35,7 +35,7 @@ impl AnomalySeverity {
     }
 }
 
-/// Machine-readable anomaly category emitted by [`detect_anomalies`].
+/// Machine-readable anomaly category emitted by [`crate::param_host::detect_anomalies`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AnomalyKind {
     FpsDrop,
@@ -85,7 +85,8 @@ impl AnomalyKind {
     }
 }
 
-/// Pure-integer threshold configuration for [`detect_anomalies_with_config`].
+/// Pure-integer threshold configuration for
+/// [`crate::param_host::FleetLog::detect_anomalies_with_config`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AnomalyConfig {
     /// Relative FPS drop in permille (`200` = `20.0%` below baseline -> Warn; `2x` -> Crit).
@@ -137,7 +138,7 @@ pub struct AnomalyEvent {
     pub detail: String,
 }
 
-/// Structured anomaly report returned by [`crate::FleetLog::detect_anomalies`].
+/// Structured anomaly report returned by [`crate::param_host::FleetLog::detect_anomalies`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AnomalyReport {
     pub entries_scanned: usize,

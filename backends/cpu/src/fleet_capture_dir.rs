@@ -88,7 +88,8 @@ pub struct FleetCaptureFileReport {
     pub frames_emitted: usize,
 }
 
-/// Complete chronologically merged output of [`crate::FleetLog::ingest_fleet_capture_dir`].
+/// Complete chronologically merged output of
+/// [`crate::param_host::FleetLog::ingest_fleet_capture_dir`].
 #[derive(Clone, Debug)]
 pub struct FleetCaptureIngest {
     /// Parsed `fleet-capture-summary.json`, when present in the capture directory.

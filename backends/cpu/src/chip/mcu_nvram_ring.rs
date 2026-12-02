@@ -456,7 +456,7 @@ impl<const SLOTS: usize> McuNvramRingLog<SLOTS> {
     /// (wrap-safe) and returning `(slot_index, record)`.
     ///
     /// Call `record.to_le_bytes()` to persist the `32`-byte LE slot into retention RAM or NVS,
-    /// or use [`Self::push_into_image`] to write directly into a flat byte image.
+    /// or use [`Self::write_slot_bytes`] to write directly into a flat byte image.
     pub fn push(
         &mut self,
         kind: NvramEventKind,

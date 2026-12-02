@@ -312,13 +312,14 @@ impl FleetBenchTable {
         table
     }
 
-    /// Replays an NDJSON [`crate::fleet_log`] stream and aggregates every `(board, resolution,
-    /// fourcc)` phase encountered during the session using [`STRETCH_LADDER`].
+    /// Replays an NDJSON [`crate::param_host::FleetLogEntry`] stream and aggregates every
+    /// `(board, resolution, fourcc)` phase encountered during the session using [`STRETCH_LADDER`].
     pub fn from_log_reader<R: BufRead>(reader: R) -> Result<Self, FleetLogError> {
         Self::from_log_reader_with_tiers(reader, &STRETCH_LADDER)
     }
 
-    /// Replays an NDJSON [`crate::fleet_log`] stream against a custom [`PerfTier`] ladder.
+    /// Replays an NDJSON [`crate::param_host::FleetLogEntry`] stream against a custom [`PerfTier`]
+    /// ladder.
     pub fn from_log_reader_with_tiers<R: BufRead>(
         reader: R,
         tiers: &[PerfTier],
