@@ -513,6 +513,8 @@ mod fixture;
 mod fusion_equivalence;
 #[path = "handed_bytes.rs"]
 mod handed_bytes;
+#[path = "host_input_policy.rs"]
+mod host_input_policy;
 #[path = "inside.rs"]
 mod inside;
 #[path = "keyed_feed.rs"]
