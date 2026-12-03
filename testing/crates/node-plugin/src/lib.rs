@@ -365,8 +365,29 @@ fn drifted(x: u32, config: &Drifted) -> u32 {
     x.wrapping_add(config.level)
 }
 
+/// A wrapped number made by conversion, for the pin that a plugin's conversion crosses whole.
+#[derive(Clone, Debug, PartialEq, Type, WireForm)]
+#[type_key("np.wrapped")]
+pub struct Wrapped {
+    pub value: u32,
+}
+
+/// Converts a `u32` into a [`Wrapped`], scaling by 10.
+#[node(id = "np.wrap", inputs(x), outputs(wrapped), conversion(cost = 10))]
+fn wrap(x: u32) -> Wrapped {
+    Wrapped {
+        value: x.wrapping_mul(10),
+    }
+}
+
+/// Reads a [`Wrapped`] back as its `u32` value.
+#[node(id = "np.unwrap", inputs(wrapped), outputs(y))]
+fn unwrap(wrapped: &Wrapped) -> u32 {
+    wrapped.value
+}
+
 /// Every node of this crate: what a host that links it registers.
-pub const NODES: [&NodeRecord; 25] = [
+pub const NODES: [&NodeRecord; 27] = [
     &TRIPLE_NODE,
     &TOTAL_NODE,
     &COUNTED_NODE,
@@ -392,6 +413,8 @@ pub const NODES: [&NodeRecord; 25] = [
     &DRESSED_NODE,
     &TWINS_NODE,
     &DRIFTED_NODE,
+    &WRAP_NODE,
+    &UNWRAP_NODE,
 ];
 
 daedalus_cpu_plugin::export_nodes!("node-plugin", NODES);

@@ -21,6 +21,9 @@
 //! | node | 4 reusable, 5 shareable | `u8` 1 |
 //! | node | 6 input, 7 output | a port record, one per port in order |
 //! | node | 8 fan-in, 9 metric, 10 config | a record of each, one per entry |
+//! | node | 11 conversion | a conversion record |
+//! | conversion | 1 cost | `u32` |
+//! | conversion | 2 lossy | `u8` 1 |
 //! | port | 1 name, 2 type key | UTF-8 |
 //! | port | 3 optional, 7 advanced, 13 conditional | `u8` 1 |
 //! | port | 4 label, 5 unit, 6 group, 8 description, 11 source | UTF-8 |
@@ -44,8 +47,8 @@
 
 use daedalus_graph::Lit;
 use daedalus_registry::{
-    Fire, MetricUnit, OwnedConfig, OwnedDecl, OwnedFanIn, OwnedMetric, OwnedPort, OwnedRule,
-    TypeRef,
+    Conversion, Fire, MetricUnit, OwnedConfig, OwnedDecl, OwnedFanIn, OwnedMetric, OwnedPort,
+    OwnedRule, TypeRef,
 };
 use daedalus_types::TypeKey;
 use daedalus_value::Access;
@@ -71,6 +74,13 @@ pub mod node {
     pub const FANIN: u16 = 8;
     pub const METRIC: u16 = 9;
     pub const CONFIG: u16 = 10;
+    pub const CONVERSION: u16 = 11;
+}
+
+/// The tags of a conversion record.
+pub mod conversion {
+    pub const COST: u16 = 1;
+    pub const LOSSY: u16 = 2;
 }
 
 /// The tags of a port record, a node's port or a config's field.
@@ -532,6 +542,31 @@ fn read_fault(value: &[u8], depth: u32, what: &str) -> Result<(String, String), 
     Ok((field, said))
 }
 
+fn read_conversion(value: &[u8], depth: u32, what: &str) -> Result<Conversion, DeclError> {
+    let mut records = Records::new(value, depth, what)?;
+    let (mut cost, mut lossy) = (0, false);
+    while let Some((tag, value)) = records.next()? {
+        match tag {
+            conversion::COST => {
+                records.once(tag, "cost")?;
+                let Ok(bytes) = <[u8; 4]>::try_from(value) else {
+                    return refuse(format!(
+                        "the cost of {what} is {} bytes, not 4",
+                        value.len()
+                    ));
+                };
+                cost = u32::from_le_bytes(bytes);
+            }
+            conversion::LOSSY => {
+                records.once(tag, "lossy")?;
+                lossy = flag(value, what, "lossy")?;
+            }
+            _ => {}
+        }
+    }
+    Ok(Conversion { cost, lossy })
+}
+
 /// Reads a node's declaration into `decl`, whose id, ports and body its `NodeC` gave. Every
 /// field a tag gives is set; a tag absent leaves the field as it is, empty.
 pub fn read_decl(bytes: &[u8], decl: &mut OwnedDecl) -> Result<(), DeclError> {
@@ -614,6 +649,11 @@ pub fn read_decl(bytes: &[u8], decl: &mut OwnedDecl) -> Result<(), DeclError> {
                 let what = format!("config {}", decl.config.len());
                 decl.config
                     .push(read_config(value, records.depth + 1, &what)?);
+            }
+            node::CONVERSION => {
+                records.once(tag, "conversion")?;
+                decl.conversion =
+                    Some(read_conversion(value, records.depth + 1, "the conversion")?);
             }
             _ => {}
         }

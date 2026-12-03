@@ -4,8 +4,8 @@
 
 use daedalus_loader::decl::{self, DeclError, FORMAT, MAGIC, MAX_LEN, read_decl, write_decl};
 use daedalus_registry::{
-    ConfigDecl, FanInDecl, Fire, MetricDecl, MetricUnit, NodeDecl, OwnedBody, OwnedDecl, OwnedPort,
-    PortDecl, PortRule, Provider, Registry, SourceAt, TypeRef,
+    ConfigDecl, Conversion, FanInDecl, Fire, MetricDecl, MetricUnit, NodeDecl, OwnedBody,
+    OwnedDecl, OwnedPort, PortDecl, PortRule, Provider, Registry, SourceAt, TypeRef,
 };
 use daedalus_types::{Literal, TypeKey};
 use daedalus_value::Access;
@@ -159,7 +159,10 @@ static FULL: NodeDecl = NodeDecl {
     fire: Fire::Any,
     reusable: true,
     shareable: true,
-    conversion: None,
+    conversion: Some(Conversion {
+        cost: 12,
+        lossy: true,
+    }),
     group: None,
     metrics: &METRICS,
     provider: Provider::NONE,
@@ -240,8 +243,8 @@ fn a_declaration_reads_back_as_it_was_written() {
     assert_eq!(got.fanin, FULL.fanin);
     assert_eq!(got.metrics, FULL.metrics);
     assert_eq!(
-        (got.fire, got.reusable, got.shareable),
-        (FULL.fire, FULL.reusable, FULL.shareable)
+        (got.fire, got.reusable, got.shareable, got.conversion),
+        (FULL.fire, FULL.reusable, FULL.shareable, FULL.conversion)
     );
     assert!(
         registry.config_faults().is_empty(),
@@ -549,4 +552,66 @@ fn a_fault_repeats_and_its_own_fields_do_not() {
     // A plugin built before faults crossed sends none: no check ran, and none is reported.
     let none = read(&config_with(&[])).expect("it reads");
     assert!(none.config[0].faults.is_empty());
+}
+
+#[test]
+fn conversion_round_trips_and_malformed_records_are_refused() {
+    let mut zero = FULL.clone();
+    zero.conversion = Some(Conversion {
+        cost: 0,
+        lossy: false,
+    });
+    let bytes = write_decl(&zero).expect("it writes");
+    let got = read(&bytes).expect("it reads");
+    assert_eq!(
+        got.conversion,
+        Some(Conversion {
+            cost: 0,
+            lossy: false,
+        })
+    );
+
+    // An unknown tag inside a conversion record is skipped, while known fields are kept.
+    let with_extra = [
+        record(decl::conversion::COST, &7u32.to_le_bytes()),
+        record(99, b"future"),
+    ]
+    .concat();
+    let got = read(&with(&[record(decl::node::CONVERSION, &with_extra)])).expect("skips unknown");
+    assert_eq!(
+        got.conversion,
+        Some(Conversion {
+            cost: 7,
+            lossy: false,
+        })
+    );
+
+    // Duplicate conversion, duplicate cost/lossy, wrong cost width, and invalid lossy byte fail.
+    let dup = with(&[
+        record(decl::node::CONVERSION, &[]),
+        record(decl::node::CONVERSION, &[]),
+    ]);
+    assert_eq!(refused(&dup), "the declaration gives its conversion twice");
+
+    let dup_cost = [
+        record(decl::conversion::COST, &1u32.to_le_bytes()),
+        record(decl::conversion::COST, &2u32.to_le_bytes()),
+    ]
+    .concat();
+    assert_eq!(
+        refused(&with(&[record(decl::node::CONVERSION, &dup_cost)])),
+        "the conversion gives its cost twice"
+    );
+
+    let short_cost = record(decl::conversion::COST, &[1, 2]);
+    assert_eq!(
+        refused(&with(&[record(decl::node::CONVERSION, &short_cost)])),
+        "the cost of the conversion is 2 bytes, not 4"
+    );
+
+    let bad_lossy = record(decl::conversion::LOSSY, &[2]);
+    assert_eq!(
+        refused(&with(&[record(decl::node::CONVERSION, &bad_lossy)])),
+        "the lossy of the conversion is not one byte of 0 or 1: [2]"
+    );
 }

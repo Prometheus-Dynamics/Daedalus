@@ -5,7 +5,7 @@ use daedalus_registry::{Fire, NodeDecl, PortDecl, PortRule, TypeRef};
 use daedalus_types::Literal;
 use daedalus_value::Access;
 
-use super::{FORMAT, MAGIC, MAX_LEN, config, fanin, fault, metric, node, port, rule};
+use super::{FORMAT, MAGIC, MAX_LEN, config, conversion, fanin, fault, metric, node, port, rule};
 
 struct Writer {
     buf: Vec<u8>,
@@ -144,6 +144,14 @@ pub fn write_decl(decl: &NodeDecl) -> Result<Vec<u8>, String> {
     }
     w.flag(node::REUSABLE, decl.reusable)?;
     w.flag(node::SHAREABLE, decl.shareable)?;
+    if let Some(conv) = decl.conversion {
+        w.nest(node::CONVERSION, |w| {
+            if conv.cost != 0 {
+                w.put(conversion::COST, &conv.cost.to_le_bytes())?;
+            }
+            w.flag(conversion::LOSSY, conv.lossy)
+        })?;
+    }
     for (tag, side, ports) in [
         (node::INPUT, "input", decl.inputs),
         (node::OUTPUT, "output", decl.outputs),
