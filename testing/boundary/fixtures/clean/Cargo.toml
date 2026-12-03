@@ -3,4 +3,4 @@ members = ["core/fine", "backends/shm"]
 resolver = "3"
 
 [workspace.dependencies]
-shm-fdpass = { git = "https://github.com/Prometheus-Dynamics/Lemnos", rev = "8ddd1693dac864c943b9f770a470044c2c2c376e" }
+shm-fdpass = { git = "https://github.com/Prometheus-Dynamics/Lemnos", rev = "daa163ae4a8546c7e686d8f2eee62a2807c239b4" }
