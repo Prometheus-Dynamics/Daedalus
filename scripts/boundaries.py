@@ -32,7 +32,7 @@ PRODUCT_NAMES = re.compile(r"\b(lemnos|eidos|ariadne|gaia|orion|helios)\b", re.I
 # revision, is still refused, and the name stays out of every file but the lines that pin them.
 SHM_CRATES = {"shm-fdpass", "shm-ring-buffers", "shm-ring-holds"}
 SHM_URL = "https://github.com/Prometheus-Dynamics/Lemnos"
-SHM_REV = "e37e50c2e2a3145b6aeca74930ab82ad99169025"
+SHM_REV = "8ddd1693dac864c943b9f770a470044c2c2c376e"
 HEAP_TOKENS = re.compile(r"\b(alloc::|std::|Vec<|Box<|extern\s+crate\s+alloc)|\bString::|(?<!:):\s*String\b|->\s*String\b|[<&(]\s*String\b")
 FEATURE_GATE = re.compile(r'#\[cfg\((?:test|(?:any\()?feature\s*=\s*"(?:alloc|std|count-alloc|schema)")')
 
