@@ -259,3 +259,124 @@ fn a_host_that_turns_attaching_off_gets_no_fence_and_a_count_of_it() {
     gate.open().expect("opens");
     ticket.wait().expect("finishes");
 }
+
+#[test]
+fn polled_fence_stays_pending_until_held_sync_fence_signals_and_reaps_owner() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use daedalus_abi::{FencePoll, FenceWord};
+
+    use crate::fence::{Polled, TicketState};
+
+    let Some((_backend, context)) = private(Options::default()) else {
+        return;
+    };
+    let flag = Arc::new(AtomicBool::new(false));
+    let owner: Arc<dyn Any + Send + Sync> = Arc::new(());
+    let kept = Arc::downgrade(&owner);
+    let seq = context.sync.hold_flag(Arc::clone(&flag), owner);
+    let state = TicketState::new();
+    state.set_sync_seq(seq);
+    // Simulate wgpu's queue callback firing before the exported sync_file fd signals.
+    state.finish();
+    let word = Ticket::new(state, Arc::clone(&context), None)
+        .into_fence()
+        .data
+        .addr();
+
+    assert_eq!(Polled::poll(word), FencePoll::Pending);
+    assert!(
+        kept.upgrade().is_some(),
+        "owner stays held while sync fence is unsignalled"
+    );
+
+    flag.store(true, Ordering::Release);
+    assert_eq!(Polled::poll(word), FencePoll::Ready);
+    assert!(
+        kept.upgrade().is_none(),
+        "owner is reaped before the polled fence resolves to Ready"
+    );
+}
+
+#[test]
+fn ticket_wait_waits_for_held_sync_fence_after_queue_callback_and_drops_owner() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use crate::fence::TicketState;
+
+    let Some((_backend, context)) = private(Options::default()) else {
+        return;
+    };
+    let flag = Arc::new(AtomicBool::new(false));
+    let owner: Arc<dyn Any + Send + Sync> = Arc::new(());
+    let kept = Arc::downgrade(&owner);
+    let seq = context.sync.hold_flag(Arc::clone(&flag), owner);
+    let state = TicketState::new();
+    state.set_sync_seq(seq);
+    state.finish();
+    let ticket = Ticket::new(state, Arc::clone(&context), None);
+
+    assert!(!ticket.is_done());
+    assert!(kept.upgrade().is_some());
+
+    let signal = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(5));
+        flag.store(true, Ordering::Release);
+    });
+    ticket.wait().expect("sync fence signals");
+    assert!(
+        kept.upgrade().is_none(),
+        "owner is dropped before Ticket::wait returns"
+    );
+    signal.join().expect("signal thread");
+}
+
+#[test]
+fn chain_fence_stays_pending_until_held_sync_fence_signals_and_reaps_owner() {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use daedalus_abi::{FencePoll, FenceWord};
+    use daedalus_vk_sys::chain::Chain;
+
+    use crate::fence::{ChainPlace, ChainPolled};
+
+    let Some((_backend, context)) = private(Options::default()) else {
+        return;
+    };
+    let pipeline = context
+        .shaders()
+        .chained(&context.device, &BUMP)
+        .expect("a Vulkan device builds a chained compute pipeline");
+    let chain = Chain::new(
+        &context.device,
+        &context.queue,
+        &context.submit,
+        &[pipeline],
+        1,
+    )
+    .expect("a Vulkan device builds a chain");
+    let chain = Arc::new(Mutex::new(chain));
+    let place = ChainPlace::of(&chain, &context).expect("a chain place");
+    let flag = Arc::new(AtomicBool::new(false));
+    let owner: Arc<dyn Any + Send + Sync> = Arc::new(());
+    let kept = Arc::downgrade(&owner);
+    let seq = context.sync.hold_flag(Arc::clone(&flag), owner);
+    place.set_sync_seq(seq);
+    // The chain itself is already idle, simulating a Vulkan submit whose chain fence completed
+    // before the exported sync_file fd signalled.
+    let word = place.fence().data.addr();
+
+    assert_eq!(ChainPolled::poll(word), FencePoll::Pending);
+    assert!(
+        kept.upgrade().is_some(),
+        "owner stays held while sync fence is unsignalled"
+    );
+
+    flag.store(true, Ordering::Release);
+    assert_eq!(ChainPolled::poll(word), FencePoll::Ready);
+    assert!(
+        kept.upgrade().is_none(),
+        "owner is reaped before the chain fence resolves to Ready"
+    );
+}

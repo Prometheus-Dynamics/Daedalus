@@ -303,7 +303,7 @@ impl Texture {
             context.queue.submit([encoder.finish()]);
             context.until_done(lease);
         }
-        context.after_submit();
+        let sync_seq = context.after_submit();
         {
             let _held = context.submit.lock();
             staging
@@ -315,6 +315,11 @@ impl Texture {
         context
             .wait("a readback")
             .map_err(|error| TextureError::Device(error.to_string()))?;
+        if !context.wait_sync(sync_seq) {
+            return Err(TextureError::Device(
+                context.timed_out("an external dma-buf fence").to_string(),
+            ));
+        }
         if !mapped.load(std::sync::atomic::Ordering::Acquire) {
             return Err(lost("could not be mapped"));
         }

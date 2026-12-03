@@ -20,6 +20,9 @@ pub(crate) struct TicketState {
     started: Instant,
     /// Nanoseconds from `started` to the device saying it was done.
     took: AtomicU64,
+    /// Sequence number of the explicit-sync fence attached for this submit (`0` when none).
+    #[cfg(target_os = "linux")]
+    sync_seq: AtomicU64,
 }
 
 impl TicketState {
@@ -28,6 +31,8 @@ impl TicketState {
             done: AtomicBool::new(false),
             started: Instant::now(),
             took: AtomicU64::new(0),
+            #[cfg(target_os = "linux")]
+            sync_seq: AtomicU64::new(0),
         })
     }
 
@@ -40,6 +45,19 @@ impl TicketState {
 
     pub(crate) fn finished(&self) -> bool {
         self.done.load(Ordering::Acquire)
+    }
+
+    /// Records the explicit-sync fence sequence attached for this submit.
+    pub(crate) fn set_sync_seq(&self, seq: u64) {
+        #[cfg(target_os = "linux")]
+        self.sync_seq.store(seq, Ordering::Release);
+        #[cfg(not(target_os = "linux"))]
+        let _ = seq;
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn sync_seq(&self) -> u64 {
+        self.sync_seq.load(Ordering::Acquire)
     }
 }
 
@@ -65,21 +83,36 @@ impl Ticket {
 
     /// Whether the work has finished. Lets the device run its callbacks, and never blocks.
     pub fn is_done(&self) -> bool {
-        if self.state.finished() {
-            return true;
+        if !self.state.finished() {
+            self.context.poll();
+            if !self.state.finished() {
+                return false;
+            }
         }
-        self.context.poll();
-        self.state.finished()
+        #[cfg(target_os = "linux")]
+        {
+            self.context.sync.reap_through(self.state.sync_seq())
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            true
+        }
     }
 
     /// Waits for the work, up to the device's wait bound. For setup, shutdown and tests: a step
     /// polls. A timeout marks the device lost.
     pub fn wait(&self) -> Result<(), WaitError> {
         if !self.is_done() {
-            self.context.wait("a submission")?;
             if !self.state.finished() {
-                // The device went idle without calling back, which only a lost device does.
-                return Err(self.context.timed_out("a submission"));
+                self.context.wait("a submission")?;
+                if !self.state.finished() {
+                    // The device went idle without calling back, which only a lost device does.
+                    return Err(self.context.timed_out("a submission"));
+                }
+            }
+            #[cfg(target_os = "linux")]
+            if !self.context.wait_sync(self.state.sync_seq()) {
+                return Err(self.context.timed_out("an external dma-buf fence"));
             }
         }
         match self.context.errors.take() {
@@ -145,30 +178,48 @@ pub(crate) struct Polled;
 
 impl FenceWord for Polled {
     fn poll(word: usize) -> FencePoll {
-        let mut table = table();
-        let Some(map) = table.0.as_mut() else {
-            return FencePoll::Failed;
+        let (state, context) = {
+            let mut table = table();
+            let Some(map) = table.0.as_mut() else {
+                return FencePoll::Failed;
+            };
+            let Some(waiting) = map.get(&word) else {
+                // Already resolved, or never issued.
+                return FencePoll::Failed;
+            };
+            let Some(context) = waiting.context.upgrade() else {
+                map.remove(&word);
+                return FencePoll::Failed;
+            };
+            (Arc::clone(&waiting.state), context)
         };
-        let Some(waiting) = map.get(&word) else {
-            // Already resolved, or never issued.
-            return FencePoll::Failed;
-        };
-        let Some(context) = waiting.context.upgrade() else {
-            map.remove(&word);
-            return FencePoll::Failed;
-        };
-        if !waiting.state.finished() {
+        if !state.finished() {
             context.poll();
         }
-        if context.is_lost() || context.errors.pending() {
-            map.remove(&word);
-            return FencePoll::Failed;
+        let outcome = if context.is_lost() || context.errors.pending() {
+            #[cfg(target_os = "linux")]
+            context.sync.reap();
+            FencePoll::Failed
+        } else if state.finished() {
+            #[cfg(target_os = "linux")]
+            let sync_done = context.sync.reap_through(state.sync_seq());
+            #[cfg(not(target_os = "linux"))]
+            let sync_done = true;
+            if sync_done {
+                FencePoll::Ready
+            } else {
+                FencePoll::Pending
+            }
+        } else {
+            FencePoll::Pending
+        };
+        if outcome != FencePoll::Pending {
+            let mut table = table();
+            if let Some(map) = table.0.as_mut() {
+                map.remove(&word);
+            }
         }
-        if waiting.state.finished() {
-            map.remove(&word);
-            return FencePoll::Ready;
-        }
-        FencePoll::Pending
+        outcome
     }
 }
 
@@ -188,6 +239,8 @@ struct ChainEntry {
     live: Option<(Weak<Chain>, Weak<Context>)>,
     /// The last run's part of the host's lease, until its fence is seen ready.
     lease: Option<crate::lease::LeaseUse>,
+    /// Sequence number of the explicit-sync fence attached for the chain's last run.
+    sync_seq: u64,
 }
 
 /// The places a word has room to name.
@@ -211,12 +264,14 @@ impl ChainPlace {
                     generation: 0,
                     live: None,
                     lease: None,
+                    sync_seq: 0,
                 });
                 chains.len() - 1
             }
             None => return None,
         };
         chains[slot].live = live;
+        chains[slot].sync_seq = 0;
         Some(ChainPlace {
             slot,
             generation: chains[slot].generation,
@@ -237,6 +292,17 @@ impl ChainPlace {
         drop(before);
     }
 
+    /// Records the explicit-sync fence sequence attached for the chain's last run.
+    pub(crate) fn set_sync_seq(&self, seq: u64) {
+        let mut chains = CHAINS.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(entry) = chains
+            .get_mut(self.slot)
+            .filter(|entry| entry.generation == self.generation)
+        {
+            entry.sync_seq = seq;
+        }
+    }
+
     /// The fence for the chain's last run. A region runs again only once its fence is ready,
     /// so the last run is the one the fence is for.
     pub(crate) fn fence(&self) -> Fence {
@@ -251,6 +317,7 @@ impl Drop for ChainPlace {
             let mut chains = CHAINS.lock().unwrap_or_else(PoisonError::into_inner);
             chains.get_mut(self.slot).and_then(|entry| {
                 entry.live = None;
+                entry.sync_seq = 0;
                 // Wraps where a word has no more room, long after a fence that old is gone.
                 entry.generation = (entry.generation + 1) & (usize::MAX >> 16);
                 entry.lease.take()
@@ -261,51 +328,51 @@ impl Drop for ChainPlace {
 }
 
 #[cfg(target_os = "linux")]
-struct ChainPolled;
+pub(crate) struct ChainPolled;
 
 #[cfg(target_os = "linux")]
 impl FenceWord for ChainPolled {
     fn poll(word: usize) -> FencePoll {
-        let (poll, lease) = {
+        let snapshot = {
+            let chains = CHAINS.lock().unwrap_or_else(PoisonError::into_inner);
+            let entry = chains
+                .get(word % PLACES)
+                .filter(|entry| entry.generation == word >> 16);
+            entry.and_then(|entry| {
+                let (chain, context) = entry.live.as_ref()?;
+                Some((chain.upgrade()?, context.upgrade()?, entry.sync_seq))
+            })
+        };
+        let poll = match snapshot {
+            None => FencePoll::Failed,
+            Some((chain, context, sync_seq)) => {
+                if context.is_lost() || context.errors.pending() {
+                    context.sync.reap();
+                    FencePoll::Failed
+                } else {
+                    // A chain that is busy recording isn't asked: its fence is polled again.
+                    let idle = matches!(chain.try_lock(), Ok(chain) if chain.is_idle());
+                    if idle && context.sync.reap_through(sync_seq) {
+                        FencePoll::Ready
+                    } else {
+                        FencePoll::Pending
+                    }
+                }
+            }
+        };
+        // The work is over, however it ended: its part of the host's lease is given back.
+        let lease = if poll == FencePoll::Pending {
+            None
+        } else {
             let mut chains = CHAINS.lock().unwrap_or_else(PoisonError::into_inner);
-            let poll = ChainPolled::state(&chains, word);
-            // The work is over, however it ended: its part of the host's lease is given back.
-            let lease = match poll {
-                FencePoll::Pending => None,
-                _ => chains
-                    .get_mut(word % PLACES)
-                    .filter(|entry| entry.generation == word >> 16)
-                    .and_then(|entry| entry.lease.take()),
-            };
-            (poll, lease)
+            chains
+                .get_mut(word % PLACES)
+                .filter(|entry| entry.generation == word >> 16)
+                .and_then(|entry| entry.lease.take())
         };
         // Outside the table's lock: the host's hook runs here.
         drop(lease);
         poll
-    }
-}
-
-#[cfg(target_os = "linux")]
-impl ChainPolled {
-    fn state(chains: &[ChainEntry], word: usize) -> FencePoll {
-        let entry = chains
-            .get(word % PLACES)
-            .filter(|entry| entry.generation == word >> 16);
-        // A fence of a region that is gone.
-        let Some((chain, context)) = entry.and_then(|entry| entry.live.as_ref()) else {
-            return FencePoll::Failed;
-        };
-        let (Some(chain), Some(context)) = (chain.upgrade(), context.upgrade()) else {
-            return FencePoll::Failed;
-        };
-        if context.is_lost() || context.errors.pending() {
-            return FencePoll::Failed;
-        }
-        // A chain that is busy recording isn't asked: its fence is polled again.
-        match chain.try_lock() {
-            Ok(chain) if chain.is_idle() => FencePoll::Ready,
-            _ => FencePoll::Pending,
-        }
     }
 }
 

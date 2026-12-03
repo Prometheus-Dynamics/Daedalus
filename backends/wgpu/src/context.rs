@@ -274,11 +274,32 @@ impl Context {
     }
 
     /// Attaches the fence of what was just submitted to the dma-bufs from outside that this
-    /// thread bound for it. Called after every submit, with the submit lock let go.
+    /// thread bound for it. Called after every submit, with the submit lock let go. Returns the
+    /// sequence number of the held sync fence, or `0` when nothing had to be held.
     #[inline]
-    pub(crate) fn after_submit(&self) {
+    pub(crate) fn after_submit(&self) -> u64 {
         #[cfg(target_os = "linux")]
-        crate::explicit_sync::after_submit(self);
+        {
+            crate::explicit_sync::after_submit(self)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            0
+        }
+    }
+
+    /// Waits for every held explicit-sync fence up to `seq` and drops its owners.
+    #[inline]
+    pub(crate) fn wait_sync(&self, seq: u64) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            self.sync.wait_through(seq, self.wait_timeout)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = seq;
+            true
+        }
     }
 
     pub(crate) fn count_submit(&self) {
@@ -413,7 +434,11 @@ impl Context {
     /// Waits for everything submitted, up to the bound. A timeout marks the device lost.
     pub(crate) fn wait(&self, what: &'static str) -> Result<(), WaitError> {
         match crate::wait::wait_idle(&self.device, self.wait_timeout) {
-            crate::wait::Polled::Answered(_) if self.chains_idle() => Ok(()),
+            crate::wait::Polled::Answered(_) if self.chains_idle() => {
+                #[cfg(target_os = "linux")]
+                self.sync.reap();
+                Ok(())
+            }
             crate::wait::Polled::Lost(why) => {
                 self.mark_lost(&why);
                 Err(WaitError::Device(format!("the device was lost: {why}")))

@@ -323,7 +323,7 @@ impl WgpuBackend {
     #[cfg(target_os = "linux")]
     pub fn attach_after_submit(&self) {
         if let Some(context) = self.open_context() {
-            crate::explicit_sync::after_submit(&context);
+            let _ = crate::explicit_sync::after_submit(&context);
         }
     }
 

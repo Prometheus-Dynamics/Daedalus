@@ -128,7 +128,7 @@ impl RegionStep {
             }
             chained.place.hold(lease);
         }
-        self.context.after_submit();
+        chained.place.set_sync_seq(self.context.after_submit());
         self.context.count_submit();
         self.context.count_pass();
         Ok(Some(chained.place.fence()))

@@ -701,7 +701,7 @@ impl Storage {
             context.queue.submit([encoder.finish()]);
             context.until_done(lease);
         }
-        context.after_submit();
+        let sync_seq = context.after_submit();
         {
             // Mapping flushes pending writes, which is a submit.
             let _held = context.submit.lock();
@@ -714,6 +714,11 @@ impl Storage {
         context
             .wait("a readback")
             .map_err(|error| StorageError::Device(error.to_string()))?;
+        if !context.wait_sync(sync_seq) {
+            return Err(StorageError::Device(
+                context.timed_out("an external dma-buf fence").to_string(),
+            ));
+        }
         if !mapped.load(Ordering::Acquire) {
             return Err(lost("could not be mapped"));
         }
