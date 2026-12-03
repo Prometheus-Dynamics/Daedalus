@@ -715,3 +715,32 @@ fn a_region_keeps_what_it_read_until_its_next_run() {
     release(unit.step);
     assert_eq!(Arc::strong_count(&other_x), alone);
 }
+
+#[test]
+fn concurrent_writes_and_chained_submits_never_read_zeroes() {
+    let Some(backend) = private() else { return };
+    let backend = Arc::new(backend);
+    let threads: Vec<_> = (0..4u32)
+        .map(|tid| {
+            let backend = Arc::clone(&backend);
+            std::thread::spawn(move || {
+                let made = chain(1);
+                let mut unit = compile(&backend, &made, &[port(0, 0)]);
+                for iter in 0..24u32 {
+                    let base = (tid + 1) * 1000 + iter * 7 + 1;
+                    let a = [base, base + 1, base + 2, base + 3];
+                    let b = [10, 20, 30, 40];
+                    let (x, y) = (filled(&backend, &a), filled(&backend, &b));
+                    let out = run(&mut unit, made.inputs.len(), 1, &x, &y);
+                    let got = words(&out[0]);
+                    let want = [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]];
+                    assert_eq!(got, want, "thread {tid} iter {iter}");
+                }
+                release(unit.step);
+            })
+        })
+        .collect();
+    for handle in threads {
+        handle.join().expect("worker thread");
+    }
+}

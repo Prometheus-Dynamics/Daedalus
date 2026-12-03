@@ -48,6 +48,7 @@ mod timer;
 mod transfer;
 mod upload;
 mod wait;
+mod write_flush;
 
 pub use adapter::{
     AdapterInfo, Api, Apis, Candidate, DEFAULT_KEPT_IMPORTS, DeviceKind, Options, is_software, rank,

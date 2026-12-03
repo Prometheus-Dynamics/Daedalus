@@ -100,12 +100,8 @@ pub(crate) struct Context {
     #[cfg(target_os = "linux")]
     signal: std::sync::OnceLock<Result<daedalus_vk_sys::semaphore::SyncFdSignal, String>>,
     pub(crate) temp: Mutex<TempPool>,
-    /// Set when bytes were given to the queue to write, which reach the device only with the
-    /// queue's next submit.
-    unsent: AtomicBool,
-    /// Bytes given to the queue to write since its last submit. Their staging memory is only freed
-    /// by a submit, so past [`WRITE_BUDGET`] the queue is submitted.
-    unsent_bytes: AtomicU64,
+    /// Tracks `Queue::write_buffer` staging writes that must be flushed before raw Vulkan submits.
+    writes: crate::write_flush::WriteFlush,
     /// Buffers of device memory nothing has cleared, let go by their last holder and kept to be
     /// handed out again: allocating device memory is slow on some devices.
     #[cfg(target_os = "linux")]
@@ -114,10 +110,6 @@ pub(crate) struct Context {
     #[cfg(target_os = "linux")]
     chains: Mutex<Vec<Weak<Mutex<daedalus_vk_sys::chain::Chain>>>>,
 }
-
-/// Bytes the queue may hold for writing before it is submitted. A 16 MiB write alone is over the
-/// budget, so it is submitted with the write that made it.
-const WRITE_BUDGET: u64 = 8 << 20;
 
 /// A buffer kept to hand out again, with its mapping where it has one.
 #[cfg(target_os = "linux")]
@@ -244,8 +236,7 @@ impl Context {
             staging: Mutex::new(StagingPool::new(options.staging)),
             shaders: Mutex::default(),
             temp: Mutex::new(TempPool::new(options.temp_pool)),
-            unsent: AtomicBool::new(false),
-            unsent_bytes: AtomicU64::new(0),
+            writes: crate::write_flush::WriteFlush::default(),
             #[cfg(target_os = "linux")]
             spare: Mutex::default(),
             #[cfg(target_os = "linux")]
@@ -351,26 +342,28 @@ impl Context {
             .map_err(String::as_str)
     }
 
-    /// Notes that the queue was given `bytes` to write. Past [`WRITE_BUDGET`] the queue is
+    /// Notes that the queue was given `bytes` to write. Past `WRITE_BUDGET` the queue is
     /// submitted here: a long run of uploads with no submit would hold every staging copy at once.
     pub(crate) fn note_write(&self, bytes: u64) {
-        self.unsent.store(true, Ordering::Release);
-        let total = self.unsent_bytes.fetch_add(bytes, Ordering::AcqRel) + bytes;
-        if total >= WRITE_BUDGET {
+        if self.writes.note_write(bytes) {
             self.flush_writes();
         }
     }
 
     /// Sends what the queue was given to write, if anything was. Work recorded with Vulkan
-    /// itself doesn't go through the queue's submit, so it calls this first.
+    /// itself doesn't go through the queue's submit, so it calls this first. Serialized under
+    /// `self.submit` so a second thread cannot observe cleared state before `queue.submit([])`
+    /// completes.
     pub(crate) fn flush_writes(&self) {
-        if self.unsent.swap(false, Ordering::AcqRel) {
-            self.unsent_bytes.store(0, Ordering::Release);
-            let lease = self.leased();
-            let _held = self.submit.lock();
-            self.queue.submit([]);
-            self.until_done(lease);
+        if !self.writes.has_unsent() {
+            return;
         }
+        let mut lease = self.leased();
+        self.writes.flush(&self.submit, || {
+            self.queue.submit([]);
+            self.until_done(lease.take());
+        });
+        drop(lease);
     }
 
     /// Keeps a buffer of uncleared device memory that its last holder let go.
@@ -390,6 +383,9 @@ impl Context {
     /// everything it was given: then nothing still reads or writes a buffer that was let go.
     #[cfg(target_os = "linux")]
     pub(crate) fn take_spare(&self, size: u64) -> Option<Spare> {
+        if self.writes.has_unsent() {
+            return None;
+        }
         let mut spare = self.spare.lock().unwrap_or_else(PoisonError::into_inner);
         let at = spare.iter().position(|(buffer, _)| buffer.size() == size)?;
         let idle = match crate::wait::poll(&self.device, wgpu::PollType::Poll) {
