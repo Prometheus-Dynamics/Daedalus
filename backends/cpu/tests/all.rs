@@ -501,6 +501,8 @@ mod compound_ports;
 mod config_faults;
 #[path = "const_shapes.rs"]
 mod const_shapes;
+#[path = "conversion_copy_refused.rs"]
+mod conversion_copy_refused;
 #[path = "convert_once.rs"]
 mod convert_once;
 #[path = "default_fallback.rs"]

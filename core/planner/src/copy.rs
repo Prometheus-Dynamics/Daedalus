@@ -10,7 +10,8 @@ use std::fmt;
 
 use daedalus_backend::{Compiled, UnitInfo};
 use daedalus_registry::{Registry, TypeRef};
-use daedalus_types::{CopyRule, TypeExpr, TypeKey};
+use daedalus_types::{CopyRule, Scalar, TypeExpr, TypeKey};
+use daedalus_value::Access;
 
 use crate::assign::Placed;
 use crate::regions::Regions;
@@ -170,9 +171,13 @@ pub fn check_decodes(
         }
     }
     // A conversion the planner inserts (a codec's decode, or an encode) copies the value it
-    // converts, so a conversion of a refused type is refused. It is named by the input it serves.
+    // converts, so a conversion of a refused type is refused unless it is a same-backend,
+    // non-codec node that borrows its input by `Access::Read` to derive a distinct type.
     for (index, node) in graph.nodes.iter().enumerate() {
         if node.inserted != Inserted::Conversion {
+            continue;
+        }
+        if is_borrowing_conversion(graph, regions, registry, index) {
             continue;
         }
         let served = graph
@@ -315,6 +320,72 @@ pub(crate) fn check_worker_ends(
         ));
     }
     Ok(())
+}
+
+/// Whether `ty` is raw wire bytes (`bytes` / `Scalar::Bytes`): converting a copy-refused type to
+/// or from bytes encodes or decodes it, which is a copy.
+fn is_bytes_type(ty: &TypeRef) -> bool {
+    match ty {
+        TypeRef::Key(key) | TypeRef::Expr(TypeExpr::Opaque(key)) => key.as_str() == "bytes",
+        TypeRef::Expr(TypeExpr::Scalar(Scalar::Bytes)) => true,
+        _ => false,
+    }
+}
+
+/// Whether `id` is a plugin codec conversion (`{key}.to_value` / `.from_value` / `.to_bytes` /
+/// `.from_bytes`), which encodes or decodes its value across a wire or host value representation.
+fn is_codec_conversion(registry: &Registry, id: &str) -> bool {
+    const SUFFIXES: [(&str, &str); 4] = [
+        (".to_value", "to_value"),
+        (".from_value", "from_value"),
+        (".to_bytes", "to_bytes"),
+        (".from_bytes", "from_bytes"),
+    ];
+    let Some((_, kind)) = SUFFIXES.iter().find(|(suffix, _)| id.ends_with(suffix)) else {
+        return false;
+    };
+    registry
+        .entry(id)
+        .is_some_and(|entry| entry.bodies.iter().any(|body| body.text == *kind))
+}
+
+/// Whether an `Inserted::Conversion` node at `index` is a same-backend, non-codec node that
+/// borrows its input by `Access::Read` (zero copy) to produce a distinct output type.
+fn is_borrowing_conversion(
+    graph: &Graph,
+    regions: &Regions,
+    registry: &Registry,
+    index: usize,
+) -> bool {
+    let node = &graph.nodes[index];
+    let ([input], [output]) = (node.inputs.as_slice(), node.outputs.as_slice()) else {
+        return false;
+    };
+    if input.ty == output.ty || input.access != Access::Read {
+        return false;
+    }
+    if is_bytes_type(&input.ty) || is_bytes_type(&output.ty) {
+        return false;
+    }
+    if is_codec_conversion(registry, &node.doc.id) {
+        return false;
+    }
+    let Placed::Backend(conv_backend) = regions.assignment.placed[index] else {
+        return false;
+    };
+    let same_backend = |other: usize| match regions.assignment.placed[other] {
+        Placed::Backend(b) => b == conv_backend,
+        Placed::Host => true,
+    };
+    graph.edges.iter().all(|edge| {
+        if edge.to.node as usize == index {
+            same_backend(edge.from.node as usize)
+        } else if edge.from.node as usize == index {
+            same_backend(edge.to.node as usize)
+        } else {
+            true
+        }
+    })
 }
 
 /// A port's type as the words of a refusal name it.

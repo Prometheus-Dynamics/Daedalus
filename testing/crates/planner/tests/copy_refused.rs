@@ -413,3 +413,148 @@ fn a_refused_copy_carries_its_code_and_place_to_the_diagnostics() {
     assert_eq!(diagnostic.node.as_deref(), Some("t.b"));
     assert_eq!(diagnostic.port.as_deref(), Some("x"));
 }
+
+#[test]
+fn a_same_backend_borrowing_conversion_of_refused_types_is_allowed_and_shared() {
+    let pyramid = TypeRef::Key(TypeKey::shared("t:pyramid").unwrap());
+    let mut reg = Registry::new();
+    decl("t.src")
+        .output("frame", frame())
+        .body("a")
+        .add(&mut reg);
+    decl("t.pyramid_build")
+        .input("frame", frame())
+        .output("pyramid", pyramid.clone())
+        .conversion(10, false)
+        .body("a")
+        .add(&mut reg);
+    decl("t.det_a")
+        .input("pyramid", pyramid.clone())
+        .body("a")
+        .add(&mut reg);
+    decl("t.det_b")
+        .input("pyramid", pyramid)
+        .body("a")
+        .add(&mut reg);
+    reg.refuse_copy(refused_key()).unwrap();
+    reg.refuse_copy(TypeKey::shared("t:pyramid").unwrap())
+        .unwrap();
+
+    let a = source();
+    let nodes = vec![node("t.src"), node("t.det_a"), node("t.det_b")];
+    let edges = vec![
+        edge(0, "frame", 1, "pyramid"),
+        edge(0, "frame", 2, "pyramid"),
+    ];
+    let planned = plan_of(&reg, nodes, edges, &[&a]).expect("borrowing conversion is allowed");
+    let inserted: Vec<&str> = planned
+        .graph
+        .nodes
+        .iter()
+        .filter(|n| n.doc.id == "t.pyramid_build")
+        .map(|n| n.doc.id.as_str())
+        .collect();
+    assert_eq!(
+        inserted,
+        ["t.pyramid_build"],
+        "spliced once for both readers"
+    );
+}
+
+#[test]
+fn codec_by_value_and_cross_backend_conversions_of_refused_types_are_still_refused() {
+    let bytes = TypeRef::Key(TypeKey::shared("bytes").unwrap());
+    let pyramid = TypeRef::Key(TypeKey::shared("t:pyramid").unwrap());
+
+    // 1. Wire/bytes codec conversion: refused.
+    let mut reg = Registry::new();
+    decl("t.src")
+        .output("frame", frame())
+        .body("a")
+        .add(&mut reg);
+    decl("t.encode_bytes")
+        .input("frame", frame())
+        .output("raw", bytes.clone())
+        .conversion(10, false)
+        .body("a")
+        .add(&mut reg);
+    decl("t.sink_bytes")
+        .input("raw", bytes)
+        .body("a")
+        .add(&mut reg);
+    reg.refuse_copy(refused_key()).unwrap();
+
+    let a = source();
+    let err = plan_of(
+        &reg,
+        vec![node("t.src"), node("t.sink_bytes")],
+        vec![edge(0, "frame", 1, "raw")],
+        &[&a],
+    )
+    .expect_err("bytes codec conversion must be refused");
+    assert!(matches!(
+        err,
+        PlanError::Copy(ref c) if matches!(**c, CopyError::CopyRefused { copy: CopyKind::Decode, .. })
+    ));
+
+    // 2. By-value (`Access::Move`) conversion of a refused input: refused.
+    let mut reg = Registry::new();
+    decl("t.src")
+        .output("frame", frame())
+        .body("a")
+        .add(&mut reg);
+    decl("t.move_conv")
+        .input_move("frame", frame())
+        .output("pyramid", pyramid.clone())
+        .conversion(10, false)
+        .body("a")
+        .add(&mut reg);
+    decl("t.det")
+        .input("pyramid", pyramid.clone())
+        .body("a")
+        .add(&mut reg);
+    reg.refuse_copy(refused_key()).unwrap();
+
+    let err = plan_of(
+        &reg,
+        vec![node("t.src"), node("t.det")],
+        vec![edge(0, "frame", 1, "pyramid")],
+        &[&a],
+    )
+    .expect_err("by-value conversion of a refused input must be refused");
+    assert!(matches!(
+        err,
+        PlanError::Copy(ref c) if matches!(**c, CopyError::CopyRefused { copy: CopyKind::Decode, .. })
+    ));
+
+    // 3. Cross-backend conversion (producer on `a`, conversion + consumer on `b`): refused.
+    let mut reg = Registry::new();
+    decl("t.src")
+        .output("frame", frame())
+        .body("a")
+        .add(&mut reg);
+    decl("t.cross_conv")
+        .input("frame", frame())
+        .output("pyramid", pyramid.clone())
+        .conversion(10, false)
+        .body("b")
+        .add(&mut reg);
+    decl("t.det")
+        .input("pyramid", pyramid)
+        .body("b")
+        .add(&mut reg);
+    reg.refuse_copy(refused_key()).unwrap();
+
+    let b = sink("b", handoff());
+    let err = plan_of(
+        &reg,
+        vec![node("t.src"), node("t.det")],
+        vec![edge(0, "frame", 1, "pyramid")],
+        &[&a, &b],
+    )
+    .expect_err("cross-backend conversion of a refused input must be refused");
+    assert!(matches!(
+        err,
+        PlanError::Copy(ref c) if matches!(**c, CopyError::CopyRefused { copy: CopyKind::Decode, .. })
+    ));
+}
