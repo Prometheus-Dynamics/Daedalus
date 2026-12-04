@@ -193,16 +193,21 @@ fn plan_options(form: &str, rest: &[&str]) -> Result<PlanOptions, String> {
     Ok(options)
 }
 
-/// The start options: `fifo=N`, `faults=N`, `telemetry=LEVEL`, `unmerged`, `priority=A,B`.
+/// The start options: `fifo=N`, `faults=N`, `telemetry=LEVEL`, `unmerged`, `priority=A,B`,
+/// `node_metrics`, `overhead_window=N`.
 fn start_config(words: &[&str]) -> Result<StartConfig, String> {
     let mut config = StartConfig::default();
     for word in words {
         if *word == "unmerged" {
             config.unmerged = true;
+        } else if *word == "node_metrics" {
+            config.node_metrics = true;
         } else if let Some(value) = word.strip_prefix("fifo=") {
             config.fifo_capacity = value.parse().map_err(|_| format!("bad `{word}`"))?;
         } else if let Some(value) = word.strip_prefix("faults=") {
             config.fault_reports = value.parse().map_err(|_| format!("bad `{word}`"))?;
+        } else if let Some(value) = word.strip_prefix("overhead_window=") {
+            config.overhead_window = value.parse().map_err(|_| format!("bad `{word}`"))?;
         } else if let Some(value) = word.strip_prefix("telemetry=") {
             config.telemetry = match value {
                 "off" => TelemetryLevel::Off,

@@ -619,6 +619,15 @@ export class Client {
         timeNs: safe(row.timeNs),
         bytes: safe(row.bytes),
       })),
+      metrics: (info.metrics ?? []).map((metric) => ({
+        node: metric.node,
+        name: metric.name,
+        unit: metric.unit,
+        sum: safe(metric.sum),
+        count: safe(metric.count),
+        max: safe(metric.max),
+      })),
+      metricsOmitted: info.metricsOmitted ?? 0,
     };
   }
 
@@ -662,5 +671,7 @@ function startConfig(config) {
     telemetry: config.telemetry ?? "basic",
     unmerged: config.unmerged ?? false,
     priority: config.priority ?? [],
+    nodeMetrics: config.nodeMetrics ?? false,
+    overheadWindow: config.overheadWindow ?? 0,
   };
 }

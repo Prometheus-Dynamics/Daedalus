@@ -30,6 +30,10 @@ pub struct Config {
     pub unmerged: u8,
     pub priority: *const Text,
     pub priority_len: usize,
+    /// Non-zero records metrics reported by node bodies.
+    pub node_metrics: u8,
+    /// Ticks of per-step overhead the run keeps, 0 for none.
+    pub overhead_window: u32,
 }
 
 /// How a plan is asked for.
@@ -151,8 +155,8 @@ pub(crate) unsafe fn start_config(config: *const Config) -> Result<StartConfig, 
         telemetry: telemetry(config.telemetry)?,
         unmerged: config.unmerged != 0,
         priority,
-        // The C config has no metrics or overhead fields yet: the product half is its own work.
-        ..StartConfig::default()
+        node_metrics: config.node_metrics != 0,
+        overhead_window: config.overhead_window,
     })
 }
 

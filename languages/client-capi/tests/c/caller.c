@@ -57,6 +57,8 @@ int main(int argc, char **argv) {
     config.unmerged = 0;
     config.priority = NULL;
     config.priority_len = 0;
+    config.node_metrics = 0;
+    config.overhead_window = 0;
     uint64_t run = 0;
     CHECK(daedalus_client_start(client, text("g"), 1, &config, &run));
 

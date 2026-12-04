@@ -294,15 +294,28 @@ fn telemetry(info: &TelemetryInfo) -> String {
             )
         })
         .collect();
+    let metrics: Vec<String> = info
+        .metrics
+        .iter()
+        .map(|metric| {
+            format!(
+                "{}|{}|{}|{}|{}|{}",
+                metric.node, metric.name, metric.unit, metric.sum, metric.count, metric.max
+            )
+        })
+        .collect();
     format!(
-        "inspect telemetry run={} level={} tick={} step_calls={} faults={} skipped={} rows={}",
+        "inspect telemetry run={} level={} tick={} step_calls={} faults={} skipped={} rows={} \
+         metrics={} metrics_omitted={}",
         info.run,
         info.level.name(),
         info.tick,
         info.step_calls,
         info.faults,
         info.skipped,
-        list(&rows)
+        list(&rows),
+        list(&metrics),
+        info.metrics_omitted
     )
 }
 

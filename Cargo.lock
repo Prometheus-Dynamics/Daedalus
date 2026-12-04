@@ -800,6 +800,7 @@ dependencies = [
 name = "daedalus-drive-conformance"
 version = "3.0.1-dev"
 dependencies = [
+ "daedalus-abi",
  "daedalus-backend",
  "daedalus-client",
  "daedalus-host",

@@ -258,6 +258,8 @@ pub fn config() -> Config {
         unmerged: 0,
         priority: std::ptr::null(),
         priority_len: 0,
+        node_metrics: 0,
+        overhead_window: 0,
     }
 }
 

@@ -171,6 +171,27 @@ pub fn telemetry(found: &Value) -> Option<TelemetryInfo> {
             })
         })
         .collect::<Option<Vec<_>>>()?;
+    let metrics = match found.get("metrics") {
+        Some(value) => value
+            .as_array()?
+            .iter()
+            .map(|row| {
+                Some(daedalus_wire::service::MetricRow::new(
+                    text(row, "node")?,
+                    text(row, "name")?,
+                    text(row, "unit")?,
+                    number(row, "sum")?,
+                    number(row, "count")?,
+                    number(row, "max")?,
+                ))
+            })
+            .collect::<Option<Vec<_>>>()?,
+        None => Vec::new(),
+    };
+    let metrics_omitted = match found.get("metrics_omitted") {
+        Some(_) => number(found, "metrics_omitted")?,
+        None => 0,
+    };
     Some(TelemetryInfo {
         run: number(found, "run")?,
         level: named(found, "level", TelemetryLevel::ALL, TelemetryLevel::name)?,
@@ -179,7 +200,8 @@ pub fn telemetry(found: &Value) -> Option<TelemetryInfo> {
         faults: number(found, "faults")?,
         skipped: number(found, "skipped")?,
         rows,
-        ..TelemetryInfo::default()
+        metrics,
+        metrics_omitted,
     })
 }
 

@@ -105,6 +105,8 @@ fn config(config: &StartConfig, priority: &[c::Text]) -> c::Config {
         unmerged: u8::from(config.unmerged),
         priority: list(priority),
         priority_len: priority.len(),
+        node_metrics: u8::from(config.node_metrics),
+        overhead_window: config.overhead_window,
     }
 }
 

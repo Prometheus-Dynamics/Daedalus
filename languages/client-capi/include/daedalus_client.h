@@ -160,6 +160,10 @@ typedef struct daedalus_client_config_t {
     uint8_t unmerged;
     const daedalus_client_text_t *priority;
     size_t priority_len;
+    /* Non-zero records metrics reported by node bodies. */
+    uint8_t node_metrics;
+    /* Ticks of per-step overhead the run keeps, 0 for none. */
+    uint32_t overhead_window;
 } daedalus_client_config_t;
 
 /* How a plan is asked for. */

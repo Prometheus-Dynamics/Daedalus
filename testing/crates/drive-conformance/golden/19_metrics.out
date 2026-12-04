@@ -1,0 +1,20 @@
+graph name="metered" diagnostics=[]
+started run=1
+fed woke=1 dropped=false
+stepped ticks=1 tick=1 step_calls=1 faults=0 skipped=0 idle=false
+fed woke=1 dropped=false
+stepped ticks=1 tick=2 step_calls=1 faults=0 skipped=0 idle=false
+inspect telemetry run=1 level=detailed tick=2 step_calls=2 faults=0 skipped=0 rows=["0|work|2|0|false|false|false"] metrics=["work|seen|count|25|2|21","work|span|ns|250|2|210"] metrics_omitted=0
+started run=2
+fed woke=1 dropped=false
+stepped ticks=1 tick=1 step_calls=1 faults=0 skipped=0 idle=false
+inspect telemetry run=2 level=detailed tick=1 step_calls=1 faults=0 skipped=0 rows=["0|work|1|0|false|false|false"] metrics=[] metrics_omitted=0
+started run=3
+fed woke=1 dropped=false
+stepped ticks=1 tick=1 step_calls=1 faults=0 skipped=0 idle=false
+inspect telemetry run=3 level=basic tick=1 step_calls=1 faults=0 skipped=0 rows=[] metrics=[] metrics_omitted=0
+started run=4
+fed woke=1 dropped=false
+stepped ticks=1 tick=1 step_calls=1 faults=0 skipped=0 idle=false
+inspect telemetry run=4 level=detailed tick=1 step_calls=1 faults=0 skipped=0 rows=["0|work|1|0|false|false|false"] metrics=["work|seen|count|7|1|7","work|span|ns|70|1|70"] metrics_omitted=0
+error invalid_request

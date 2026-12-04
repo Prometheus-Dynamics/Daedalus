@@ -29,13 +29,23 @@ function priority(word) {
 
 const TELEMETRY = { off: "off", basic: "basic", detailed: "detailed", trace: "trace" };
 
-/** Start options: `fifo=N`, `faults=N`, `telemetry=LEVEL`, `unmerged`, `priority=A,B`. */
+/** Start options: `fifo=N`, `faults=N`, `telemetry=LEVEL`, `unmerged`, `priority=A,B`, `node_metrics`, `overhead_window=N`. */
 function startConfig(words) {
-  const config = { fifoCapacity: 0, faultReports: 0, telemetry: "basic", unmerged: false, priority: [] };
+  const config = {
+    fifoCapacity: 0,
+    faultReports: 0,
+    telemetry: "basic",
+    unmerged: false,
+    priority: [],
+    nodeMetrics: false,
+    overheadWindow: 0,
+  };
   for (const word of words) {
     if (word === "unmerged") config.unmerged = true;
+    else if (word === "node_metrics") config.nodeMetrics = true;
     else if (word.startsWith("fifo=")) config.fifoCapacity = u32(word.slice(5));
     else if (word.startsWith("faults=")) config.faultReports = u32(word.slice(7));
+    else if (word.startsWith("overhead_window=")) config.overheadWindow = u32(word.slice(16));
     else if (word.startsWith("telemetry=")) {
       const level = TELEMETRY[word.slice(10)];
       if (level === undefined) throw new Usage(word);

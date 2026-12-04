@@ -115,3 +115,48 @@ test("a watch with bits no event kind has is refused", () => {
   const body = Buffer.concat([Buffer.from([svc.KIND.REQUEST]), Buffer.alloc(8), Buffer.from([0]), Buffer.from([9, 0, 0, 0, 0, 0, 0, 0, 0, 8])]);
   assert.throws(() => svc.decodeClient(body), wire.WireError);
 });
+
+test("start config nodeMetrics/overheadWindow and telemetry metrics/metricsOmitted round trip", () => {
+  const start = {
+    kind: "request",
+    request: {
+      id: 9n,
+      session: "default",
+      op: {
+        op: "start",
+        graph: "g",
+        config: {
+          fifoCapacity: 4,
+          faultReports: 2,
+          telemetry: "detailed",
+          unmerged: true,
+          priority: ["cpu"],
+          nodeMetrics: true,
+          overheadWindow: 16,
+        },
+      },
+    },
+  };
+  assert.deepEqual(svc.decodeClient(svc.encodeClient(start)), start);
+
+  const reply = {
+    kind: "response",
+    id: 10n,
+    reply: {
+      reply: "inspection",
+      inspection: {
+        kind: "telemetry",
+        run: 1n,
+        level: "detailed",
+        tick: 2n,
+        stepCalls: 2n,
+        faults: 0n,
+        skipped: 0n,
+        rows: [],
+        metrics: [{ node: "work", name: "seen", unit: "count", sum: 25n, count: 2n, max: 21n }],
+        metricsOmitted: 3,
+      },
+    },
+  };
+  assert.deepEqual(svc.decodeServer(svc.encodeServer(reply)), reply);
+});

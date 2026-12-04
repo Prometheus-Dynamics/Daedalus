@@ -97,7 +97,17 @@ class LibraryTests(unittest.TestCase):
 class ConfigTests(unittest.TestCase):
     def test_a_start_config_has_the_protocol_defaults(self):
         config = StartConfig()
-        self.assertEqual((config.fifo, config.faults, config.telemetry, config.unmerged), (0, 0, "basic", False))
+        self.assertEqual(
+            (
+                config.fifo,
+                config.faults,
+                config.telemetry,
+                config.unmerged,
+                config.node_metrics,
+                config.overhead_window,
+            ),
+            (0, 0, "basic", False, False, 0),
+        )
         self.assertEqual(tuple(config.priority), ())
 
     def test_telemetry_is_one_of_four_words(self):
@@ -109,6 +119,10 @@ class ConfigTests(unittest.TestCase):
             StartConfig(fifo=-1)
         with self.assertRaises(ValueError):
             StartConfig(faults=2**32)
+        with self.assertRaises(ValueError):
+            StartConfig(overhead_window=-1)
+        with self.assertRaises(ValueError):
+            StartConfig(overhead_window=2**32)
         with self.assertRaises(TypeError):
             StartConfig(fifo=True)
 

@@ -105,7 +105,7 @@
 //! | `cancel RUN` | `ack` |
 //! | `stop RUN drain` or `stop RUN immediate` | `stopped tick=N dropped=N` |
 //! | `inspect run RUN` | `inspect run run=N session=S graph=S state=A tick=N faults=N ports=L nodes=L` |
-//! | `inspect telemetry RUN` | `inspect telemetry run=N level=A tick=N step_calls=N faults=N skipped=N rows=L` |
+//! | `inspect telemetry RUN` | `inspect telemetry run=N level=A tick=N step_calls=N faults=N skipped=N rows=L metrics=L metrics_omitted=N` |
 //! | `inspect graph NAME` | `inspect graph name=S json=S` |
 //! | `inspect cache` | `inspect cache entries=N hits=N misses=N` |
 //! | `inspect host` | `inspect host sessions=L graphs=L runs=L plugins=L` |
@@ -113,9 +113,10 @@
 //! | `trace LIMIT` | `trace entries=L` |
 //!
 //! Option words for `start` and `make_plan` (`OPTIONS`): `fifo=N`, `faults=N`,
-//! `telemetry=off|basic|detailed|trace`, `unmerged`, `priority=A,B`. With none of them the start
-//! config is the protocol's default: `fifo` and `faults` are 0 (the host's own), `telemetry` is
-//! `basic`, `unmerged` is false, and there is no priority. For `plan`, the words after `FORM` are
+//! `telemetry=off|basic|detailed|trace`, `unmerged`, `priority=A,B`, `node_metrics`,
+//! `overhead_window=N`. With none of them the start config is the protocol's default: `fifo`,
+//! `faults` and `overhead_window` are 0 (the host's own), `telemetry` is `basic`, `unmerged` and
+//! `node_metrics` are false, and there is no priority. For `plan`, the words after `FORM` are
 //! `inspect` (also return the explanation) and `priority=A,B`.
 //!
 //! Words in answers:
@@ -132,6 +133,8 @@
 //! - `rows` in `inspect telemetry` is a list of `step|node+node|calls|failures|backing_off|disabled|auto_off`
 //!   (the numbers are decimal and the flags are `true` or `false`). Timings and byte counts are
 //!   measured, so they are not in the line.
+//! - `metrics` in `inspect telemetry` is a list of `node|name|unit|sum|count|max`, and
+//!   `metrics_omitted` is how many metric rows the host's reply budget left out.
 //! - `trace` entries are a list of `seq|op|target|error`, where `op` is the op's name (`ping`,
 //!   `put_graph` and so on), `target` is the op's target as the host names it, and `error` is an
 //!   error code name or `none`.

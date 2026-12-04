@@ -8,6 +8,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+daedalus-abi = { path = "../../../core/abi" }
 daedalus-backend = { path = "../../../core/backend" }
 daedalus-client = { path = "../../../core/client" }
 daedalus-host = { path = "../../../core/host", features = ["listen"] }

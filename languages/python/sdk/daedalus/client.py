@@ -133,10 +133,13 @@ class StartConfig:
     telemetry: str = "basic"
     unmerged: bool = False
     priority: Sequence[str] = ()
+    node_metrics: bool = False
+    overhead_window: int = 0
 
     def __post_init__(self) -> None:
         u32_range(self.fifo, "fifo")
         u32_range(self.faults, "faults")
+        u32_range(self.overhead_window, "overhead_window")
         if self.telemetry not in _TELEMETRY:
             raise ValueError(f"telemetry must be one of {sorted(_TELEMETRY)}, not {self.telemetry!r}")
 
@@ -164,6 +167,8 @@ class _Config(ctypes.Structure):
         ("unmerged", c_uint8),
         ("priority", POINTER(_Text)),
         ("priority_len", c_size_t),
+        ("node_metrics", c_uint8),
+        ("overhead_window", c_uint32),
     ]
 
 
@@ -358,6 +363,8 @@ def _start_config(config: Optional[StartConfig]) -> tuple[_Config, list]:
         unmerged=1 if config.unmerged else 0,
         priority=array,
         priority_len=len(keep),
+        node_metrics=1 if config.node_metrics else 0,
+        overhead_window=config.overhead_window,
     )
     return struct, [array, keep]
 

@@ -53,10 +53,16 @@ int run(const std::string& endpoint, const std::string& plugin) {
         std::vector<std::uint8_t> bytes(kLarge);
         for (std::size_t i = 0; i < bytes.size(); i++) bytes[i] = static_cast<std::uint8_t>(i * 7 + i / 251);
         daedalus_client_config_t config{};
-        config.telemetry = DAEDALUS_CLIENT_TELEMETRY_BASIC;
+        config.telemetry = DAEDALUS_CLIENT_TELEMETRY_DETAILED;
+        config.node_metrics = 1;
+        config.overhead_window = 8;
         std::uint64_t run = client.start("g", config);
         client.feed_bytes(run, "in", bytes);
         if (client.step(run, 1).ticks != 1) return fail("one tick runs");
+        std::string telemetry = client.inspect_telemetry(run);
+        if (telemetry.find("\"level\":\"detailed\"") == std::string::npos) {
+            return fail("inspect_telemetry returns detailed telemetry JSON");
+        }
         std::optional<std::vector<std::uint8_t>> taken = client.take_bytes(run, "out");
         if (!taken || *taken != bytes) return fail("a large value comes back whole");
         if (client.take_bytes(run, "out")) return fail("the port is empty after the take");

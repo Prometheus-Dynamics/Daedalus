@@ -305,21 +305,27 @@ public final class Drive {
         return List.of(word.substring("priority=".length()).split(",", -1));
     }
 
-    /** The start options, from word {@code from} on: {@code fifo=N}, {@code faults=N}, {@code telemetry=L}, {@code unmerged}, {@code priority=A,B}. */
+    /** The start options, from word {@code from} on: {@code fifo=N}, {@code faults=N}, {@code telemetry=L}, {@code unmerged}, {@code priority=A,B}, {@code node_metrics}, {@code overhead_window=N}. */
     private static StartConfig startConfig(String[] words, int from) throws Usage {
         long fifo = 0;
         long faults = 0;
         TelemetryLevel telemetry = TelemetryLevel.BASIC;
         boolean unmerged = false;
         List<String> priority = List.of();
+        boolean nodeMetrics = false;
+        long overheadWindow = 0;
         for (int i = from; i < words.length; i++) {
             String word = words[i];
             if ("unmerged".equals(word)) {
                 unmerged = true;
+            } else if ("node_metrics".equals(word)) {
+                nodeMetrics = true;
             } else if (word.startsWith("fifo=")) {
                 fifo = u32(word.substring(5));
             } else if (word.startsWith("faults=")) {
                 faults = u32(word.substring(7));
+            } else if (word.startsWith("overhead_window=")) {
+                overheadWindow = u32(word.substring(16));
             } else if (word.startsWith("telemetry=")) {
                 telemetry = switch (word.substring(10)) {
                     case "off" -> TelemetryLevel.OFF;
@@ -334,7 +340,7 @@ public final class Drive {
                 throw new Usage();
             }
         }
-        return new StartConfig(fifo, faults, telemetry, unmerged, priority);
+        return new StartConfig(fifo, faults, telemetry, unmerged, priority, nodeMetrics, overheadWindow);
     }
 
     /** The watch kinds after the target: none or {@code all}, {@code fault}, or {@code telemetry}. */

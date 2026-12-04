@@ -11,6 +11,8 @@ pub struct Scenario {
     pub commands: Vec<(usize, String)>,
     /// Whether the host loads plugins (`@host plugins`, the default, or `@host none`).
     pub plugins: bool,
+    /// Whether the host carries the built-in metered node (`@host metrics`).
+    pub metrics: bool,
     /// The proxy the driver is put behind, if any. A scenario behind a proxy runs TCP only.
     pub proxy: Proxy,
 }
@@ -64,6 +66,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
         name: name.to_owned(),
         commands: Vec::new(),
         plugins: true,
+        metrics: false,
         proxy: Proxy::None,
     };
     for (index, line) in text.lines().enumerate() {
@@ -74,8 +77,18 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
         }
         if let Some(directive) = line.strip_prefix('@') {
             match directive.split(' ').collect::<Vec<_>>().as_slice() {
-                ["host", "plugins"] => scenario.plugins = true,
-                ["host", "none"] => scenario.plugins = false,
+                ["host", "plugins"] => {
+                    scenario.plugins = true;
+                    scenario.metrics = false;
+                }
+                ["host", "none"] => {
+                    scenario.plugins = false;
+                    scenario.metrics = false;
+                }
+                ["host", "metrics"] => {
+                    scenario.plugins = false;
+                    scenario.metrics = true;
+                }
                 ["proxy", "newer"] => scenario.proxy = Proxy::Newer,
                 ["proxy", "frames", cap] => {
                     let cap = cap

@@ -53,9 +53,17 @@ public final class Model {
         record Row(long step, List<String> nodes, long calls, long failures, boolean backingOff, boolean disabled,
                    boolean autoOff, long timedRuns, long timeNs, long bytes) {}
 
+        /** One metric reported by a node body in a run's telemetry. */
+        record MetricRow(String node, String name, String unit, long sum, long count, long max) {}
+
         /** A run's telemetry. */
         record Telemetry(long run, TelemetryLevel level, long tick, long stepCalls, long faults, long skipped,
-                         List<Row> rows) implements Inspection {}
+                         List<Row> rows, List<MetricRow> metrics, long metricsOmitted) implements Inspection {
+            public Telemetry(long run, TelemetryLevel level, long tick, long stepCalls, long faults, long skipped,
+                             List<Row> rows) {
+                this(run, level, tick, stepCalls, faults, skipped, rows, List.of(), 0);
+            }
+        }
 
         /** The host as a whole. */
         record Host(List<String> sessions, List<String> graphs, List<RunBrief> runs, List<String> plugins)

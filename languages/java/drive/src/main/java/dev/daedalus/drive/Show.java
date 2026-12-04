@@ -208,9 +208,13 @@ final class Show {
             .map(row -> row.step() + "|" + String.join("+", row.nodes()) + "|" + row.calls() + "|" + row.failures()
                 + "|" + bool(row.backingOff()) + "|" + bool(row.disabled()) + "|" + bool(row.autoOff()))
             .toList();
+        List<String> metrics = info.metrics().stream()
+            .map(metric -> metric.node() + "|" + metric.name() + "|" + metric.unit() + "|" + u(metric.sum())
+                + "|" + u(metric.count()) + "|" + u(metric.max()))
+            .toList();
         return "inspect telemetry run=" + u(info.run()) + " level=" + info.level().label() + " tick=" + u(info.tick())
             + " step_calls=" + u(info.stepCalls()) + " faults=" + u(info.faults()) + " skipped=" + u(info.skipped())
-            + " rows=" + list(rows);
+            + " rows=" + list(rows) + " metrics=" + list(metrics) + " metrics_omitted=" + info.metricsOmitted();
     }
 
     static String trace(List<TraceEntry> entries) {

@@ -436,8 +436,21 @@ class Driver:
                 )
                 for row in found["rows"]
             ]
+            metrics = [
+                "%s|%s|%s|%d|%d|%d"
+                % (
+                    metric["node"],
+                    metric["name"],
+                    metric["unit"],
+                    metric["sum"],
+                    metric["count"],
+                    metric["max"],
+                )
+                for metric in found.get("metrics", [])
+            ]
             return (
-                "inspect telemetry run=%d level=%s tick=%d step_calls=%d faults=%d skipped=%d rows=%s"
+                "inspect telemetry run=%d level=%s tick=%d step_calls=%d faults=%d skipped=%d "
+                "rows=%s metrics=%s metrics_omitted=%d"
             ) % (
                 found["run"],
                 found["level"],
@@ -446,6 +459,8 @@ class Driver:
                 found["faults"],
                 found["skipped"],
                 items(rows),
+                items(metrics),
+                found.get("metrics_omitted", 0),
             )
         if args[:1] == ["graph"] and len(args) == 2:
             text = self.current.graph_text(args[1])
@@ -483,16 +498,20 @@ class Driver:
 
 
 def start_config(words):
-    """The start options, as the suite writes them: `unmerged`, `fifo=N`, `faults=N`,
-    `telemetry=LEVEL` and `priority=A,B`, in any order."""
+    """The start options, as the suite writes them: `unmerged`, `node_metrics`, `fifo=N`,
+    `faults=N`, `overhead_window=N`, `telemetry=LEVEL` and `priority=A,B`, in any order."""
     fields = {}
     for word in words:
         if word == "unmerged":
             fields["unmerged"] = True
+        elif word == "node_metrics":
+            fields["node_metrics"] = True
         elif word.startswith("fifo="):
             fields["fifo"] = number(word[len("fifo="):])
         elif word.startswith("faults="):
             fields["faults"] = number(word[len("faults="):])
+        elif word.startswith("overhead_window="):
+            fields["overhead_window"] = number(word[len("overhead_window="):])
         elif word.startswith("telemetry="):
             fields["telemetry"] = word[len("telemetry="):]
         elif word.startswith("priority="):

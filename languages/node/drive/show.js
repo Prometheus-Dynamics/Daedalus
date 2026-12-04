@@ -119,9 +119,13 @@ export function inspectTelemetry(info) {
       `${row.step}|${row.nodes.join("+")}|${row.calls}|${row.failures}|${bool(row.backingOff)}|` +
       `${bool(row.disabled)}|${bool(row.autoOff)}`,
   );
+  const metrics = (info.metrics ?? []).map(
+    (metric) => `${metric.node}|${metric.name}|${metric.unit}|${metric.sum}|${metric.count}|${metric.max}`,
+  );
   return (
     `inspect telemetry run=${info.run} level=${info.level} tick=${info.tick} step_calls=${info.stepCalls} ` +
-    `faults=${info.faults} skipped=${info.skipped} rows=${list(rows)}`
+    `faults=${info.faults} skipped=${info.skipped} rows=${list(rows)} metrics=${list(metrics)} ` +
+    `metrics_omitted=${info.metricsOmitted ?? 0}`
   );
 }
 

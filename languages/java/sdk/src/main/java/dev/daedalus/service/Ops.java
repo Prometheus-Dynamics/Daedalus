@@ -28,9 +28,14 @@ public final class Ops {
      * How to start a run. A zero leaves the host's default; {@code telemetry} is what a run records.
      */
     public record StartConfig(long fifoCapacity, long faultReports, TelemetryLevel telemetry, boolean unmerged,
-                              List<String> priority) {
+                              List<String> priority, boolean nodeMetrics, long overheadWindow) {
+        public StartConfig(long fifoCapacity, long faultReports, TelemetryLevel telemetry, boolean unmerged,
+                           List<String> priority) {
+            this(fifoCapacity, faultReports, telemetry, unmerged, priority, false, 0);
+        }
+
         public static StartConfig defaults() {
-            return new StartConfig(0, 0, TelemetryLevel.BASIC, false, List.of());
+            return new StartConfig(0, 0, TelemetryLevel.BASIC, false, List.of(), false, 0);
         }
     }
 

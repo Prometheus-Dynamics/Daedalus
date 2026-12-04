@@ -181,8 +181,22 @@ public final class ServiceTest {
             w.u8(0);
         });
         Reply.Inspected inspected = (Reply.Inspected) ((ServerMsg.Response) Codec.decodeServer(telemetry.toByteArray(), Set.of())).outcome();
-        check(inspected.inspection() instanceof Inspection.Telemetry t && t.rows().get(0).timeNs() == 0,
-            "a row without timing reads them as zero");
+        check(inspected.inspection() instanceof Inspection.Telemetry t && t.rows().get(0).timeNs() == 0
+                && t.metrics().isEmpty() && t.metricsOmitted() == 0,
+            "a row without timing or metrics tail reads them as empty/zero");
+
+        // StartConfig nodeMetrics/overheadWindow and telemetry metrics/metricsOmitted round trip.
+        Ops.StartConfig metricCfg = new Ops.StartConfig(4, 2, Protocol.TelemetryLevel.DETAILED, true, List.of("cpu"), true, 16);
+        ClientMsg.Request startReq = new ClientMsg.Request(11, "default", new Ops.Start("g", metricCfg));
+        ClientMsg decodedStart = Codec.decodeClient(Codec.encodeClient(startReq, Set.of()), Set.of());
+        check(decodedStart.equals(startReq), "StartConfig nodeMetrics and overheadWindow round trip");
+
+        Inspection.Telemetry metricTel = new Inspection.Telemetry(
+            1, Protocol.TelemetryLevel.DETAILED, 2, 2, 0, 0, List.of(),
+            List.of(new Inspection.MetricRow("work", "seen", "count", 25, 2, 21)), 3);
+        ServerMsg.Response telResp = new ServerMsg.Response(12, new Reply.Inspected(metricTel));
+        ServerMsg decodedTel = Codec.decodeServer(Codec.encodeServer(telResp, Set.of()), Set.of());
+        check(decodedTel.equals(telResp), "Telemetry metrics and metricsOmitted round trip");
 
         // The session names are refused when they are empty or over the bound.
         check(refused(() -> Codec.encodeClient(new ClientMsg.Request(1, "x".repeat(65), new Ops.Ping()), Set.of())),
