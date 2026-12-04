@@ -355,15 +355,26 @@ impl PluginBackend {
     ) -> Result<Vec<StepUnit>, Refusal> {
         let ids: Vec<&str> = theirs.iter().map(id_of).collect();
         // A plugin's steps are one a node, so each node's ports are named: the region's
-        // boundary, and both ends of every edge inside it. Every input a node has is named,
-        // wired or not, so a step finds input `k` and its outputs where it builds them for: an
-        // input given a constant, or left unwired, has its cell too.
-        let declared = cx
+        // boundary, and both ends of every edge inside it. Every declared input and output a node
+        // has is named, wired or not, so a step finds input `k` and output `j` at their declared
+        // positions: an input given a constant or left unwired, or an unwired output on a
+        // multi-output node, has its cell too.
+        let declared_inputs = cx
             .bodies
             .iter()
             .filter(|body| theirs.contains(&body.node))
             .flat_map(|body| {
                 (0..body.inputs).map(|port| PortRef {
+                    node: body.node,
+                    port: PortIndex(port),
+                })
+            });
+        let declared_outputs = cx
+            .bodies
+            .iter()
+            .filter(|body| theirs.contains(&body.node))
+            .flat_map(|body| {
+                (0..body.outputs).map(|port| PortRef {
                     node: body.node,
                     port: PortIndex(port),
                 })
@@ -375,7 +386,7 @@ impl PluginBackend {
                 .iter()
                 .copied()
                 .chain(cx.edges.iter().map(|edge| edge.to))
-                .chain(declared),
+                .chain(declared_inputs),
         );
         let outputs = ports(
             theirs,
@@ -383,7 +394,8 @@ impl PluginBackend {
                 .outputs
                 .iter()
                 .copied()
-                .chain(cx.edges.iter().map(|edge| edge.from)),
+                .chain(cx.edges.iter().map(|edge| edge.from))
+                .chain(declared_outputs),
         );
         // The constants the graph gives these nodes, each as a stored plan keeps it, with the
         // node named by its place among those the plugin is given.

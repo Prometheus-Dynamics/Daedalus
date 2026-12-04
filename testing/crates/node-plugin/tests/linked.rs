@@ -367,3 +367,37 @@ fn any_other_value_reaches_a_plugin_in_its_wire_form() {
     let mut host = load(planned);
     assert_eq!(tick(&mut host, 5, &["out"]), [Some(15)]);
 }
+
+#[test]
+fn multi_output_plugin_node_with_unwired_output_runs_without_panicking() {
+    // Trailing output (`rem`) unwired: only output 0 (`quot`) is wired.
+    let trailing_unwired = graph(
+        &["x", "out"],
+        &["np.divmod"],
+        vec![edge(0, "x", 1, "x"), edge(1, "quot", 0, "out")],
+    );
+    let mut host = load(mixed(&trailing_unwired, &[], Registry::new()));
+    assert_eq!(tick(&mut host, 47, &["out"]), [Some(4)]);
+
+    // Leading output (`quot`) unwired: only output 1 (`rem`) is wired.
+    let leading_unwired = graph(
+        &["x", "out"],
+        &["np.divmod"],
+        vec![edge(0, "x", 1, "x"), edge(1, "rem", 0, "out")],
+    );
+    let mut host = load(mixed(&leading_unwired, &[], Registry::new()));
+    assert_eq!(tick(&mut host, 47, &["out"]), [Some(7)]);
+
+    // Both outputs wired.
+    let both_wired = graph(
+        &["x", "q", "r"],
+        &["np.divmod"],
+        vec![
+            edge(0, "x", 1, "x"),
+            edge(1, "quot", 0, "q"),
+            edge(1, "rem", 0, "r"),
+        ],
+    );
+    let mut host = load(mixed(&both_wired, &[], Registry::new()));
+    assert_eq!(tick(&mut host, 47, &["q", "r"]), [Some(4), Some(7)]);
+}

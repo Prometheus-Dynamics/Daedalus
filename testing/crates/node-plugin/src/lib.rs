@@ -431,8 +431,15 @@ fn unwrap(wrapped: &Wrapped) -> u32 {
     wrapped.value
 }
 
+/// Multi-output node returning `(x / 10, x % 10)`, for verifying a `cdylib` plugin node when one
+/// of its outputs is left unwired.
+#[node(id = "np.divmod", inputs(x), outputs(quot, rem))]
+fn divmod(x: u32) -> (u32, u32) {
+    (x / 10, x % 10)
+}
+
 /// Every node of this crate: what a host that links it registers.
-pub const NODES: [&NodeRecord; 28] = [
+pub const NODES: [&NodeRecord; 29] = [
     &TRIPLE_NODE,
     &TOTAL_NODE,
     &COUNTED_NODE,
@@ -461,6 +468,7 @@ pub const NODES: [&NodeRecord; 28] = [
     &DRIFTED_NODE,
     &WRAP_NODE,
     &UNWRAP_NODE,
+    &DIVMOD_NODE,
 ];
 
 daedalus_cpu_plugin::export_nodes!("node-plugin", NODES);
