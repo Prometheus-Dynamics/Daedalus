@@ -188,7 +188,7 @@ Rows ruled 2026-11-21 to 2026-11-23, in working order. Each is its own PR. No br
 
 ## Held and parked
 
-- [ ] Remove `daedalus_cpu::literal_bytes_kept()` (always 0 since the borrowed `Literal`): held until HeliOS lib-ai (`backend/src/libs/lib-ai`) stops reading it; HeliOS is the user's tree, so the removal waits on the user's word.
+- [x] Remove `daedalus_cpu::literal_bytes_kept()` (always 0 since the borrowed `Literal`).
 - [x] Port rule, second PR (debt list "B15 PR B"): a constant that breaks its port's rule (min, max, odd) is refused at the plan and at a patch, a config field's too, in one set of words; `CHECKERS` run in `read_config`, at the plan and at a patch. The step stays a hint: `step` refuses nothing. The borrowed `Literal` row landed with #422. The first PR landed as #345.
 - [x] Node metrics over the service, Rust half: `StartConfig` gains `node_metrics` and `overhead_window` (capped), `TelemetryInfo` gains metric rows (names, units, sum, count, max; saturating) up to a byte budget with `metrics_omitted`, the Rust client and `daedalus-ctl`. Opened by the coordinator; next after K11.
 - [x] Per-tick metric values in the in-process trace: `LoadedHost::set_metric_trace`, a bounded ring of `MetricEvent { tick: u64, metric, sum_added, count_added }` (default 4,096 records, capped at `METRIC_TRACE_CAP`), drops counted; no per-tick max ([host.md](docs/host.md)).

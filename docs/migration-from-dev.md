@@ -154,8 +154,8 @@ A constant is decoded without keeping its text, bytes, lists, structs or enum na
   decode it as any other `Lit`; or decode the whole config with `read_config`.
 - `&'static str` and `&'static [u8]` no longer implement `FromLiteral`, since a decode can't hand
   out a borrow that outlives it. Decode into `String` or `Vec<u8>` instead.
-- `daedalus_cpu::literal_bytes_kept()` always reads 0. It is kept only for HeliOS's diagnostics,
-  and is removed once they stop reading it (see TODO.md).
+- `daedalus_cpu::literal_bytes_kept()` is gone (it always read 0 once decodes borrowed from the
+  plan value).
 
 ## A constant is checked against its port's rule (a consumer break)
 

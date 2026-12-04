@@ -1,8 +1,7 @@
 //! Constants of every shape, patched a thousand times: each decodes as itself, and the heap
-//! this build holds is no bigger at the end than after the first patch. The counter that
-//! `literal_bytes_kept()` reads is always 0, so the heap is what would show a leak: a decode that
-//! kept its bytes would leave blocks this build made and never freed. Its own process: it
-//! installs its own global allocator.
+//! this build holds is no bigger at the end than after the first patch. A decode that kept its
+//! bytes would leave blocks this build made and never freed. Its own process: it installs its
+//! own global allocator.
 
 use std::sync::Arc;
 
@@ -208,8 +207,6 @@ fn constants_patched_many_times_leave_no_block_behind() {
 }
 
 fn every_shape_a_thousand_times() {
-    let flat = daedalus_cpu::literal_bytes_kept();
-
     let mut host = host_of(&[&EIGHT_SUM_NODE], "p.eight", vec![("eight", eight(0))]);
     host.patch_const("p.eight", "eight", eight(1)).unwrap();
     // The first tick after a patch is taken before the count: a tick may keep what it needs.
@@ -221,7 +218,6 @@ fn every_shape_a_thousand_times() {
         assert_eq!(through(&mut host, 1), 1 + 8 * v + 28, "round {round}");
     }
     no_more_than(held, "a struct constant");
-    assert_eq!(daedalus_cpu::literal_bytes_kept(), flat);
 
     let mut host = host_of(
         &[&LABEL_LEN_NODE],
@@ -244,7 +240,6 @@ fn every_shape_a_thousand_times() {
         assert_eq!(through(&mut host, 0), text.len() as i64, "round {round}");
     }
     no_more_than(held, "a text config field");
-    assert_eq!(daedalus_cpu::literal_bytes_kept(), flat);
 
     let mut host = host_of(
         &[&LIST_SUM_NODE],
@@ -263,7 +258,6 @@ fn every_shape_a_thousand_times() {
         assert_eq!(through(&mut host, 0), 4 * v + 6, "round {round}");
     }
     no_more_than(held, "a list constant");
-    assert_eq!(daedalus_cpu::literal_bytes_kept(), flat);
 
     let mut host = host_of(&[&MODE_VALUE_NODE], "p.mode", vec![("mode", mode(None))]);
     // Both values are taken before the count, and the loop ends on the one it began with: a
@@ -284,13 +278,11 @@ fn every_shape_a_thousand_times() {
         assert_eq!(through(&mut host, 2), expect, "round {round}");
     }
     no_more_than(held, "an enum constant with a payload");
-    assert_eq!(daedalus_cpu::literal_bytes_kept(), flat);
 }
 
 /// A list of ten thousand items, patched a hundred times: the arena each decode uses is freed
 /// when the decode returns, so the list leaves no block behind, and each patch is read as itself.
 fn a_large_list_a_hundred_times() {
-    let flat = daedalus_cpu::literal_bytes_kept();
     let mut host = host_of(
         &[&LIST_SUM_NODE],
         "p.list",
@@ -313,5 +305,4 @@ fn a_large_list_a_hundred_times() {
         );
     }
     no_more_than(held, "a large list constant");
-    assert_eq!(daedalus_cpu::literal_bytes_kept(), flat);
 }

@@ -69,13 +69,6 @@ impl<'a> Setup<'a> {
     }
 }
 
-/// The bytes decoding constants keeps for the life of this process. Always 0: a decode borrows
-/// from the plan value and frees its arena when it returns, so it keeps nothing. Kept only so a
-/// consumer that reads it still builds.
-pub fn literal_bytes_kept() -> usize {
-    0
-}
-
 /// The rule a node's port declares, by its name. A transfer's ports declare none.
 pub trait PortRules {
     fn rule_of(&self, port: &str) -> PortRule;

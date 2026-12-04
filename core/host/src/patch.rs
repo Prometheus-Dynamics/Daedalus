@@ -280,9 +280,8 @@ impl LoadedHost {
     ///
     /// Decoding keeps nothing. Text, bytes and names are borrowed from the value, and a list or
     /// a struct's slices live in an arena that is freed when the decode returns, so a decoded
-    /// config or constant owns its own values and a patch leaves no memory behind.
-    /// `daedalus_cpu::literal_bytes_kept` always reads 0. A value that changes often belongs on
-    /// a host input, which keeps nothing either.
+    /// config or constant owns its own values and a patch leaves no memory behind. A value that
+    /// changes often belongs on a host input, which keeps nothing either.
     pub fn patch_const(
         &mut self,
         node: &str,

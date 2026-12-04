@@ -236,8 +236,7 @@ Nothing is turned off automatically.
   - Memory: decoding a constant keeps nothing. A decode borrows text, bytes and names from the
     plan value it reads, and builds any list or struct slice in a scratch arena that is freed
     when the decode returns. A decoded config or constant owns its values (`String`, `Vec<u8>`,
-    numbers), so a value that changes often costs its decode and nothing that stays.
-    `daedalus_cpu::literal_bytes_kept()` is kept for compatibility and always reads 0. A value
+    numbers), so a value that changes often costs its decode and nothing that stays. A value
     that changes often belongs on a host input, held with `feed_typed`, which keeps nothing
     either.
 

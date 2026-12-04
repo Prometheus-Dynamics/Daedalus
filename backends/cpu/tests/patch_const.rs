@@ -202,10 +202,8 @@ fn a_struct_constant_patched_keeps_no_bytes() {
     assert_eq!(through(&mut host, 9), 5);
 
     // A decode borrows from the plan value and frees what it made when it returns, so a patch
-    // keeps nothing: the count stays 0.
-    assert_eq!(daedalus_cpu::literal_bytes_kept(), 0);
+    // keeps nothing.
     host.patch_const("clamp", "window", window(0, 7)).unwrap();
-    assert_eq!(daedalus_cpu::literal_bytes_kept(), 0);
     assert_eq!(through(&mut host, 9), 7);
 }
 

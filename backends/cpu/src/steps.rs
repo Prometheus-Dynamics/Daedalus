@@ -34,7 +34,7 @@ pub use out_view::{OutSlot, OutView, Refused};
 #[cfg(feature = "alloc")]
 pub use setup::{
     Consts, Lit, OutputNames, PortRules, Setup, StepString, check_wire, config_refusal, consts_for,
-    field, literal_bytes_kept, read_config, store_const,
+    field, read_config, store_const,
 };
 
 /// In a build with no allocator there are no literals, so nothing can be decoded from one.
