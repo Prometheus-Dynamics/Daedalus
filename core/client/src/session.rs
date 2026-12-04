@@ -95,6 +95,29 @@ impl Client {
         }
     }
 
+    /// Deletes a stored graph or made plan from the client's session. Running runs are untouched.
+    pub fn delete_graph(&self, name: &str) -> Result<(), ClientError> {
+        let op = Op::DeleteGraph {
+            name: name.to_owned(),
+        };
+        match self.call(op)? {
+            Reply::Ack => Ok(()),
+            other => unexpected("delete_graph", other),
+        }
+    }
+
+    /// Renames a stored graph or made plan within the client's session.
+    pub fn rename_graph(&self, from: &str, to: &str) -> Result<(), ClientError> {
+        let op = Op::RenameGraph {
+            from: from.to_owned(),
+            to: to.to_owned(),
+        };
+        match self.call(op)? {
+            Reply::Ack => Ok(()),
+            other => unexpected("rename_graph", other),
+        }
+    }
+
     pub fn plan(&self, graph: &str, options: PlanOptions) -> Result<PlanSummary, ClientError> {
         let graph = graph.to_owned();
         match self.call(Op::Plan { graph, options })? {
@@ -163,6 +186,15 @@ impl Client {
         match self.call(Op::Take { run, port })? {
             Reply::Value(value) => Ok(value),
             other => unexpected("take", other),
+        }
+    }
+
+    /// Reads the latest value emitted on an output port without stealing it from other readers.
+    pub fn peek(&self, run: RunId, port: &str) -> Result<Option<TypedValue>, ClientError> {
+        let port = port.to_owned();
+        match self.call(Op::Peek { run, port })? {
+            Reply::Value(value) => Ok(value),
+            other => unexpected("peek", other),
         }
     }
 

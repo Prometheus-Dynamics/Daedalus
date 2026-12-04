@@ -365,8 +365,8 @@ fn a_corpus_of_malformed_requests_gives_typed_errors() {
         ),
         (
             "an op past the last",
-            request_body(&[21]),
-            WireError::UnknownOp(21),
+            request_body(&[24]),
+            WireError::UnknownOp(24),
         ),
         (
             "a session over the bound",
@@ -482,6 +482,8 @@ fn every_truncation_and_noise_gives_an_error_and_never_a_panic() {
                     {
                         info.metrics.clear();
                         info.metrics_omitted = 0;
+                        info.elapsed_ns = 0;
+                        info.timed_tick_ns = 0;
                     }
                     let first = service_support::as_first_sent(message.clone());
                     assert!(

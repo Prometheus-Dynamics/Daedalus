@@ -186,6 +186,8 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
                     },
                 ],
                 nodes: vec!["io".to_owned(), "work".to_owned()],
+                plan_explain: None,
+                auto_step: false,
             })),
         ),
         (
@@ -230,6 +232,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
                     timed_runs: 3,
                     time_ns: 900,
                     bytes: 64,
+                    ..TelemetryRow::default()
                 }],
                 ..TelemetryInfo::default()
             })),
@@ -244,6 +247,7 @@ pub fn fixtures() -> Vec<(&'static str, Fixture)> {
                     session: "default".to_owned(),
                     graph: "g".to_owned(),
                     state: RunState::Stopped,
+                    auto_step: false,
                 }],
                 plugins: vec!["dylib-fixture".to_owned()],
             })),

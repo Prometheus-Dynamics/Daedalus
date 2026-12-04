@@ -647,6 +647,17 @@ mod with_daemon {
             shape(&["take", "1", "out"], &["value"])["value"],
             Value::Null
         );
+        shape(&["feed", "1", "in", "u32:9"], &["dropped", "woke"]);
+        shape(
+            &["step", "1"],
+            &["faults", "idle", "skipped", "step_calls", "tick", "ticks"],
+        );
+        let peeked = shape(&["peek", "1", "out"], &["value"]);
+        assert_eq!(peeked["value"]["value"], 9);
+        assert_eq!(
+            shape(&["peek", "1", "out"], &["value"])["value"]["value"],
+            9
+        );
         let reloaded = shape(
             &["reload", "1", "g"],
             &[
@@ -664,10 +675,22 @@ mod with_daemon {
         let run = shape(
             &["inspect", "run", "1"],
             &[
-                "faults", "graph", "nodes", "ports", "run", "session", "state", "tick",
+                "faults",
+                "graph",
+                "nodes",
+                "plan_explain",
+                "ports",
+                "run",
+                "session",
+                "state",
+                "tick",
             ],
         );
         assert_eq!(keys(&run["ports"][0]), ["input", "name", "type"]);
+        assert_eq!(
+            keys(&run["plan_explain"]),
+            ["concerns", "edges", "nodes", "regions", "units"]
+        );
         assert_eq!(run["state"], "running");
         let stored = shape(&["inspect", "graph", "g"], &["graph", "name"]);
         assert!(
@@ -677,13 +700,16 @@ mod with_daemon {
         let telemetry = shape(
             &["inspect", "telemetry", "1"],
             &[
+                "elapsed_ns",
                 "faults",
+                "heatmap",
                 "level",
                 "rows",
                 "run",
                 "skipped",
                 "step_calls",
                 "tick",
+                "timed_tick_ns",
             ],
         );
         assert_eq!(
@@ -750,33 +776,17 @@ mod with_daemon {
         );
         assert_eq!(watching.wait().unwrap().code(), Some(0));
         shape(&["stop", "1", "--immediate"], &["dropped", "run", "tick"]);
+        shape(&["rename-graph", "g", "g2"], &["from", "to"]);
+        shape(&["delete-graph", "g2"], &["graph"]);
         let taken = ["backends", "generation", "library_closed", "name", "nodes"];
         shape(&["take-out-plugin", "dylib-fixture"], &taken);
 
         // Every command was covered: the usage text lists these and no others.
-        let listed: BTreeSet<&str> = [
-            "ping",
-            "load-plugin",
-            "take-out-plugin",
-            "put-graph",
-            "make-plan",
-            "put-plan",
-            "patch-graph",
-            "plan",
-            "start",
-            "feed",
-            "step",
-            "take",
-            "watch",
-            "reload",
-            "cancel",
-            "stop",
-            "inspect",
-            "nodes",
-            "trace",
-            "cache",
-        ]
-        .into();
+        let listed: BTreeSet<&str> = "ping load-plugin take-out-plugin put-graph delete-graph \
+            rename-graph make-plan put-plan patch-graph plan start feed step take peek watch \
+            reload cancel stop inspect nodes trace cache"
+            .split_whitespace()
+            .collect();
         let help = stdout(&ctl().arg("--help").output().unwrap());
         let shown: BTreeSet<&str> = help
             .lines()

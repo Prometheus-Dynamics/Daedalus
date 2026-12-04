@@ -552,6 +552,27 @@ impl<'a> Host<'a> {
         report
     }
 
+    /// Wakes consumers of any non-context input port that still holds queued values, so an
+    /// auto-stepping run drains backlogged FIFO inputs continuously.
+    #[cfg(feature = "listen")]
+    pub(crate) fn wake_queued_inputs(&mut self) -> bool {
+        let mut woke = false;
+        for at in 0..self.ports.len() {
+            let Some(spec) = self.ports.at(at) else {
+                continue;
+            };
+            if spec.dir != Dir::Input || self.is_context(spec.slot) || self.waiting(spec.slot) == 0
+            {
+                continue;
+            }
+            for &step in spec.wake {
+                self.runner.wake(step);
+                woke = true;
+            }
+        }
+        woke
+    }
+
     /// Sets the failure policy: the backoff, and whether a fault stops the run (`fail_fast`).
     /// Every step's own recovery still applies first.
     pub fn set_failure_policy(&mut self, policy: daedalus_runner::FailurePolicy) {

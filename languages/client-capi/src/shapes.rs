@@ -157,6 +157,7 @@ pub(crate) unsafe fn start_config(config: *const Config) -> Result<StartConfig, 
         priority,
         node_metrics: config.node_metrics != 0,
         overhead_window: config.overhead_window,
+        ..StartConfig::default()
     })
 }
 

@@ -11,6 +11,7 @@ pub struct TickOverheadWindow {
     limit: usize,
     next: usize,
     recorded: u64,
+    timed_tick_ns: u64,
 }
 
 /// What the window's ticks cost. The timing figures are over the timed ticks only, and
@@ -39,6 +40,7 @@ impl TickOverheadWindow {
             limit: limit.max(1),
             next: 0,
             recorded: 0,
+            timed_tick_ns: 0,
         }
     }
 
@@ -55,6 +57,11 @@ impl TickOverheadWindow {
         self.recorded
     }
 
+    /// Total duration of every timed tick recorded since the window was created or cleared, in ns.
+    pub fn timed_tick_ns(&self) -> u64 {
+        self.timed_tick_ns
+    }
+
     /// Folds in the tick `probe` has finished, if there is one.
     pub fn record(&mut self, probe: &TickProbe<'_>) {
         if !probe.has_tick() {
@@ -62,6 +69,9 @@ impl TickOverheadWindow {
         }
         let mut sample = TickSample::default();
         probe.take_tick(&mut sample);
+        if sample.timed {
+            self.timed_tick_ns = self.timed_tick_ns.saturating_add(sample.tick_ns);
+        }
         if self.samples.len() < self.limit {
             self.samples.push(sample);
         } else {
@@ -80,6 +90,7 @@ impl TickOverheadWindow {
     pub fn clear(&mut self) {
         self.samples.clear();
         self.next = 0;
+        self.timed_tick_ns = 0;
     }
 
     /// Aggregates the window: the step count over every tick, and percentiles of the tick time and

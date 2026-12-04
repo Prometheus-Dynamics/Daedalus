@@ -238,6 +238,8 @@ fn service_cases(cases: &mut Vec<Case>) {
         {
             info.metrics.clear();
             info.metrics_omitted = 0;
+            info.elapsed_ns = 0;
+            info.timed_tick_ns = 0;
             tolerated.push(format!("{before_metrics:?}"));
         }
         let owned = schema.clone();

@@ -5,15 +5,18 @@ mod listen_support;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use daedalus_client::{Client, ClientError, Endpoint, Options};
 use daedalus_host::listen::{ListenOptions, OVERHEAD_WINDOW_CAP, ServiceHost};
 use daedalus_runner::TickSample;
+use daedalus_types::Scalar;
 use daedalus_wire::service::{
-    ErrorCode, InspectTarget, Inspection, MetricRow, StartConfig, TelemetryInfo, TelemetryLevel,
-    telemetry_answer_len,
+    ErrorCode, InspectTarget, Inspection, MetricRow, StartConfig, StopMode, TelemetryInfo,
+    TelemetryLevel, TypedValue, telemetry_answer_len,
 };
-use listen_support::{FakeLoader, TestBackend, graph, registry, u32_value};
+use daedalus_wire::{WireType, WireValue};
+use listen_support::{FakeLoader, TestBackend, graph, graph_typed, registry, u32_value};
 
 /// The label of the node the graph runs, which is its key in a run's metric rows.
 const NODE: &str = "work";
@@ -135,7 +138,7 @@ fn an_overhead_window_over_the_service_times_each_step_and_none_times_nothing() 
     );
 }
 
-fn refused(result: Result<u64, ClientError>) -> (ErrorCode, String) {
+fn refused<T: std::fmt::Debug>(result: Result<T, ClientError>) -> (ErrorCode, String) {
     match result {
         Err(ClientError::Service(error)) => (error.code, error.message),
         other => panic!("expected a refusal, got {other:?}"),
@@ -219,4 +222,192 @@ fn metric_rows_fill_to_the_budget_and_the_rest_are_counted_never_dropped() {
     assert!(info.metrics.is_empty());
     assert_eq!(info.metrics_omitted, 2);
     assert_eq!(info.rows.len(), full.rows.len(), "the step rows still come");
+}
+
+#[test]
+fn graph_rename_and_delete_work_live_without_disrupting_active_runs() {
+    let (_host, addr) = serving_with(None);
+    let client = connect(addr);
+    assert!(
+        client
+            .put_graph("alpha", &graph("t.double"))
+            .unwrap()
+            .is_empty()
+    );
+    let run = client.start("alpha", StartConfig::default()).unwrap();
+
+    // Rename while active run is ticking.
+    client.rename_graph("alpha", "beta").unwrap();
+    let graphs = match client.inspect(InspectTarget::Host).unwrap() {
+        Inspection::Host(info) => info.graphs,
+        other => panic!("expected host, got {other:?}"),
+    };
+    assert_eq!(graphs, ["beta"]);
+
+    // Collision and missing source are refused cleanly.
+    assert!(
+        client
+            .put_graph("gamma", &graph("t.double"))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        refused(client.rename_graph("beta", "gamma")).0,
+        ErrorCode::InvalidRequest
+    );
+    assert_eq!(
+        refused(client.rename_graph("missing", "delta")).0,
+        ErrorCode::UnknownGraph
+    );
+
+    // Delete stored graphs while active run keeps running.
+    client.delete_graph("beta").unwrap();
+    assert_eq!(
+        refused(client.delete_graph("beta")).0,
+        ErrorCode::UnknownGraph
+    );
+    client.feed(run, "in", u32_value(21)).unwrap();
+    client.step(run, 1).unwrap();
+    assert_eq!(client.take(run, "out").unwrap(), Some(u32_value(42)));
+    client.stop(run, StopMode::Immediate).unwrap();
+}
+
+#[test]
+fn active_run_exposes_plan_explain_and_per_step_timing_heatmap() {
+    let (_host, addr) = serving_with(None);
+    let client = connect(addr);
+    let run = start(&client, detailed(true, 1024));
+    for value in 1..=64u32 {
+        tick(&client, run, value);
+    }
+
+    // Active run inspection carries structured plan_explain JSON with edges and concerns.
+    let run_info = match client.inspect(InspectTarget::Run(run)).unwrap() {
+        Inspection::Run(info) => info,
+        other => panic!("expected run info, got {other:?}"),
+    };
+    assert!(!run_info.auto_step);
+    let explain_str = run_info
+        .plan_explain
+        .as_deref()
+        .expect("plan_explain populated at start");
+    let explain: serde_json::Value = serde_json::from_str(explain_str).expect("valid JSON");
+    assert!(
+        explain["edges"].is_array() && !explain["edges"].as_array().unwrap().is_empty(),
+        "plan_explain lists active edges: {explain}"
+    );
+    assert!(explain["concerns"].is_array());
+
+    // Telemetry exposes monotonic percentiles, elapsed_ns, timed_tick_ns, and derived heatmap.
+    let info = telemetry(&client, run);
+    assert!(info.elapsed_ns > 0, "elapsed_ns recorded");
+    assert!(info.timed_tick_ns > 0, "timed_tick_ns recorded");
+    let heatmap = info.heatmap();
+    assert_eq!(heatmap.len(), info.rows.len());
+    let row = &info.rows[0];
+    assert_eq!(row.timed_runs, 64);
+    assert!(row.max_ns > 0, "max_ns recorded");
+    assert!(
+        row.p50_ns <= row.p90_ns && row.p90_ns <= row.p99_ns && row.p99_ns <= row.max_ns,
+        "monotonic percentiles: {row:?}"
+    );
+    let hm = &heatmap[0];
+    assert_eq!(hm.node_id, NODE);
+    assert!(hm.avg_us > 0.0 && hm.max_us >= hm.p99_us && hm.p99_us >= hm.p50_us);
+    assert!(hm.pct_of_tick > 0.0 && hm.pct_of_tick <= 100.1, "{hm:?}");
+    assert!(hm.runs_per_sec > 0.0, "{hm:?}");
+}
+
+#[test]
+fn auto_step_runs_continuously_and_peek_shares_latest_outputs_across_clients() {
+    let (_host, addr) = serving_with(None);
+    let client_a = connect(addr);
+    let client_b = connect(addr);
+
+    // Preview bytes graph + structured JSON string graph, both running with auto_step: true.
+    assert!(
+        client_a
+            .put_graph("preview", &graph_typed("t.typed.bytes", "bytes"))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        client_a
+            .put_graph("detections", &graph_typed("t.typed.string", "string"))
+            .unwrap()
+            .is_empty()
+    );
+    let auto_cfg = StartConfig {
+        telemetry: TelemetryLevel::Detailed,
+        overhead_window: 256,
+        auto_step: true,
+        ..StartConfig::default()
+    };
+    let preview_run = client_a.start("preview", auto_cfg.clone()).unwrap();
+    let json_run = client_a.start("detections", auto_cfg).unwrap();
+
+    // Host and run inspection report auto_step: true.
+    let host_info = match client_a.inspect(InspectTarget::Host).unwrap() {
+        Inspection::Host(info) => info,
+        other => panic!("expected host, got {other:?}"),
+    };
+    assert!(host_info.runs.iter().all(|r| r.auto_step));
+
+    // Feed values WITHOUT calling step(): background drivers process them immediately.
+    let raw_bytes = vec![0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4];
+    let expected_bytes = TypedValue::new(
+        WireType::Scalar(Scalar::Bytes),
+        WireValue::Bytes(raw_bytes.iter().rev().copied().collect()),
+    );
+    let preview_bytes =
+        TypedValue::new(WireType::Scalar(Scalar::Bytes), WireValue::Bytes(raw_bytes));
+    let raw_json = r#"{"tags":[{"id":7,"tx":0.12}]}"#;
+    let det_json = TypedValue::new(
+        WireType::Scalar(Scalar::String),
+        WireValue::String(raw_json.to_owned()),
+    );
+    let expected_json = TypedValue::new(
+        WireType::Scalar(Scalar::String),
+        WireValue::String(format!("{raw_json}!")),
+    );
+    client_a.feed(preview_run, "in", preview_bytes).unwrap();
+    client_a.feed(json_run, "in", det_json).unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let p = client_a.peek(preview_run, "out").unwrap();
+        let j = client_a.peek(json_run, "out").unwrap();
+        if p == Some(expected_bytes.clone()) && j == Some(expected_json.clone()) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "auto_step driver produced latest outputs: preview={p:?} json={j:?}",
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    // Two concurrent readers peek the same latest outputs repeatedly without stealing.
+    for _ in 0..5 {
+        assert_eq!(
+            client_a.peek(preview_run, "out").unwrap(),
+            Some(expected_bytes.clone())
+        );
+        assert_eq!(
+            client_b.peek(preview_run, "out").unwrap(),
+            Some(expected_bytes.clone())
+        );
+        assert_eq!(
+            client_a.peek(json_run, "out").unwrap(),
+            Some(expected_json.clone())
+        );
+        assert_eq!(
+            client_b.peek(json_run, "out").unwrap(),
+            Some(expected_json.clone())
+        );
+    }
+
+    // Clean stop in both Drain and Immediate modes joins the background drivers.
+    client_a.stop(preview_run, StopMode::Drain).unwrap();
+    client_a.stop(json_run, StopMode::Immediate).unwrap();
 }

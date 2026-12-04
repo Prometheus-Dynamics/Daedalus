@@ -133,6 +133,7 @@ test("start config nodeMetrics/overheadWindow and telemetry metrics/metricsOmitt
           priority: ["cpu"],
           nodeMetrics: true,
           overheadWindow: 16,
+          autoStep: true,
         },
       },
     },
@@ -155,6 +156,8 @@ test("start config nodeMetrics/overheadWindow and telemetry metrics/metricsOmitt
         rows: [],
         metrics: [{ node: "work", name: "seen", unit: "count", sum: 25n, count: 2n, max: 21n }],
         metricsOmitted: 3,
+        elapsedNs: 5000n,
+        timedTickNs: 1200n,
       },
     },
   };

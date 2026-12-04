@@ -619,6 +619,9 @@ impl ServiceHost {
         for entry in runs.values() {
             entry.cancel();
         }
+        for entry in runs.values() {
+            entry.join_driver();
+        }
         lock(&self.watchers).end_all(EndReason::Shutdown);
         let sessions = std::mem::take(&mut *lock(&self.sessions));
         for session in sessions.values() {

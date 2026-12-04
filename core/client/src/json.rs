@@ -9,9 +9,9 @@
 use serde_json::{Value, json};
 
 use crate::protocol::{
-    CarryReport, Diagnostic, ErrorCode, Event, EventBody, Inspection, Lit, Names, NodeInfo,
-    PlanSummary, PluginInfo, PluginOut, RunState, Severity, StepSummary, TraceEntry, TypedValue,
-    nodes,
+    CarryReport, Diagnostic, ErrorCode, Event, EventBody, HeatmapRow, Inspection, Lit, Names,
+    NodeInfo, PlanSummary, PluginInfo, PluginOut, RunState, Severity, StepSummary, TelemetryInfo,
+    TraceEntry, TypedValue, nodes,
 };
 use crate::{WireType, WireValue};
 use daedalus_types::Scalar;
@@ -219,22 +219,54 @@ fn state(state: RunState) -> &'static str {
     state.name()
 }
 
+fn heatmap_row(row: &HeatmapRow) -> Value {
+    json!({
+        "node_id": row.node_id,
+        "step": row.step,
+        "nodes": row.nodes,
+        "calls": row.calls,
+        "timed_runs": row.timed_runs,
+        "avg_us": row.avg_us,
+        "p50_us": row.p50_us,
+        "p90_us": row.p90_us,
+        "p99_us": row.p99_us,
+        "max_us": row.max_us,
+        "pct_of_tick": row.pct_of_tick,
+        "runs_per_sec": row.runs_per_sec,
+    })
+}
+
+/// Per-step timing heatmap derived from a telemetry snapshot, as a JSON array.
+pub fn heatmap(info: &TelemetryInfo) -> Value {
+    Value::Array(info.heatmap().iter().map(heatmap_row).collect())
+}
+
 pub fn inspection(found: &Inspection) -> Value {
     match found {
-        Inspection::Run(info) => json!({
-            "run": info.run,
-            "session": info.session,
-            "graph": info.graph,
-            "state": state(info.state),
-            "tick": info.tick,
-            "faults": info.faults,
-            "ports": info.ports.iter().map(|port| json!({
-                "name": port.name,
-                "input": port.input,
-                "type": port.type_key,
-            })).collect::<Vec<_>>(),
-            "nodes": info.nodes,
-        }),
+        Inspection::Run(info) => {
+            let mut out = json!({
+                "run": info.run,
+                "session": info.session,
+                "graph": info.graph,
+                "state": state(info.state),
+                "tick": info.tick,
+                "faults": info.faults,
+                "ports": info.ports.iter().map(|port| json!({
+                    "name": port.name,
+                    "input": port.input,
+                    "type": port.type_key,
+                })).collect::<Vec<_>>(),
+                "nodes": info.nodes,
+            });
+            if info.auto_step {
+                out["auto_step"] = json!(true);
+            }
+            if let Some(text) = &info.plan_explain {
+                out["plan_explain"] =
+                    serde_json::from_str::<Value>(text).unwrap_or_else(|_| json!(text));
+            }
+            out
+        }
         Inspection::Graph { name, json } => json!({
             "name": name,
             "graph": serde_json::from_str::<Value>(json).unwrap_or_else(|_| json!(json)),
@@ -252,19 +284,36 @@ pub fn inspection(found: &Inspection) -> Value {
                 "step_calls": info.step_calls,
                 "faults": info.faults,
                 "skipped": info.skipped,
-                "rows": info.rows.iter().map(|row| json!({
-                    "step": row.step,
-                    "nodes": row.nodes,
-                    "calls": row.calls,
-                    "failures": row.failures,
-                    "backing_off": row.backing_off,
-                    "disabled": row.disabled,
-                    "auto_off": row.auto_off,
-                    "timed_runs": row.timed_runs,
-                    "time_ns": row.time_ns,
-                    "bytes": row.bytes,
-                })).collect::<Vec<_>>(),
+                "rows": info.rows.iter().map(|row| {
+                    let mut obj = json!({
+                        "step": row.step,
+                        "nodes": row.nodes,
+                        "calls": row.calls,
+                        "failures": row.failures,
+                        "backing_off": row.backing_off,
+                        "disabled": row.disabled,
+                        "auto_off": row.auto_off,
+                        "timed_runs": row.timed_runs,
+                        "time_ns": row.time_ns,
+                        "bytes": row.bytes,
+                    });
+                    if row.p50_ns > 0 || row.p90_ns > 0 || row.p99_ns > 0 || row.max_ns > 0 {
+                        obj["p50_ns"] = row.p50_ns.into();
+                        obj["p90_ns"] = row.p90_ns.into();
+                        obj["p99_ns"] = row.p99_ns.into();
+                        obj["max_ns"] = row.max_ns.into();
+                    }
+                    obj
+                }).collect::<Vec<_>>(),
             });
+            if info.elapsed_ns > 0
+                || info.timed_tick_ns > 0
+                || info.rows.iter().any(|row| row.max_ns > 0)
+            {
+                out["elapsed_ns"] = info.elapsed_ns.into();
+                out["timed_tick_ns"] = info.timed_tick_ns.into();
+                out["heatmap"] = heatmap(info);
+            }
             // The metric keys come only when a reply has metrics or left some out, so a reply
             // without them is the same JSON it was before metrics.
             if !info.metrics.is_empty() || info.metrics_omitted > 0 {
@@ -290,12 +339,18 @@ pub fn inspection(found: &Inspection) -> Value {
         Inspection::Host(info) => json!({
             "sessions": info.sessions,
             "graphs": info.graphs,
-            "runs": info.runs.iter().map(|run| json!({
-                "run": run.run,
-                "session": run.session,
-                "graph": run.graph,
-                "state": state(run.state),
-            })).collect::<Vec<_>>(),
+            "runs": info.runs.iter().map(|run| {
+                let mut obj = json!({
+                    "run": run.run,
+                    "session": run.session,
+                    "graph": run.graph,
+                    "state": state(run.state),
+                });
+                if run.auto_step {
+                    obj["auto_step"] = json!(true);
+                }
+                obj
+            }).collect::<Vec<_>>(),
             "plugins": info.plugins,
         }),
         Inspection::Nodes { nodes, next } => json!({

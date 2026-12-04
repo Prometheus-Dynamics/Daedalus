@@ -305,6 +305,7 @@ public final class Codec {
             strs(w, config.priority());
             w.bool(config.nodeMetrics());
             w.u32(config.overheadWindow());
+            w.bool(config.autoStep());
         });
     }
 
@@ -317,13 +318,17 @@ public final class Codec {
             List<String> priority = strList(r);
             boolean nodeMetrics = false;
             long overheadWindow = 0;
+            boolean autoStep = false;
             // Added together, so both or neither.
             if (r.more()) {
                 nodeMetrics = flag(r, "node metrics flag");
                 overheadWindow = r.u32();
             }
+            if (r.more()) {
+                autoStep = flag(r, "auto step flag");
+            }
             return new Ops.StartConfig(fifoCapacity, faultReports, telemetry, unmerged, priority,
-                nodeMetrics, overheadWindow);
+                nodeMetrics, overheadWindow, autoStep);
         });
     }
 
@@ -515,6 +520,8 @@ public final class Codec {
                         p.str(port.typeKey());
                     }));
                     strs(w, run.nodes());
+                    optStr(w, run.planExplain());
+                    w.bool(run.autoStep());
                 });
             }
             case Inspection.Graph graph -> {
@@ -547,6 +554,10 @@ public final class Codec {
                     r.u32(row.timedRuns());
                     r.u64(row.timeNs());
                     r.u64(row.bytes());
+                    r.u64(row.p50Ns());
+                    r.u64(row.p90Ns());
+                    r.u64(row.p99Ns());
+                    r.u64(row.maxNs());
                 }));
                 out.record(r -> {
                     list(r, telemetry.metrics(), (w, metric) -> w.record(f -> {
@@ -558,6 +569,8 @@ public final class Codec {
                         f.u64(metric.max());
                     }));
                     r.u32(telemetry.metricsOmitted());
+                    r.u64(telemetry.elapsedNs());
+                    r.u64(telemetry.timedTickNs());
                 });
             }
             case Inspection.Host host -> {
@@ -569,6 +582,7 @@ public final class Codec {
                     r.str(run.session());
                     r.str(run.graph());
                     r.u8(run.state().code());
+                    r.bool(run.autoStep());
                 }));
                 strs(out, host.plugins());
             }
@@ -578,10 +592,21 @@ public final class Codec {
     private static Inspection readInspection(Bytes.Reader in) {
         int tag = in.u8();
         return switch (tag) {
-            case 0 -> in.record(r -> new Inspection.Run(r.u64(), r.str(), r.str(),
-                byCode(RunState.values(), r.u8(), "run state"), r.u64(), r.u64(),
-                list(r, p -> p.record(f -> new Inspection.Port(f.str(), flag(f, "port direction"), f.str()))),
-                strList(r)));
+            case 0 -> in.record(r -> {
+                long run = r.u64();
+                String session = r.str();
+                String graph = r.str();
+                RunState state = byCode(RunState.values(), r.u8(), "run state");
+                long tick = r.u64();
+                long faults = r.u64();
+                List<Inspection.Port> ports = list(r, p -> p.record(f ->
+                    new Inspection.Port(f.str(), flag(f, "port direction"), f.str())));
+                List<String> nodes = strList(r);
+                String planExplain = r.more() ? optStr(r) : null;
+                boolean autoStep = r.more() && flag(r, "auto step flag");
+                return new Inspection.Run(run, session, graph, state, tick, faults, ports, nodes,
+                    planExplain, autoStep);
+            });
             case 1 -> new Inspection.Graph(in.str(), in.str());
             case 2 -> new Inspection.Cache(in.u32(), in.u64(), in.u64());
             case 3 -> {
@@ -594,20 +619,37 @@ public final class Codec {
                 List<Inspection.Row> rows = list(in, r -> r.record(Codec::readRow));
                 List<Inspection.MetricRow> metrics = List.of();
                 long metricsOmitted = 0;
+                long elapsedNs = 0;
+                long timedTickNs = 0;
                 if (in.more()) {
-                    record Tail(List<Inspection.MetricRow> metrics, long omitted) {}
-                    Tail tail = in.record(r -> new Tail(
-                        list(r, w -> w.record(f -> new Inspection.MetricRow(
-                            f.str(), f.str(), f.str(), f.u64(), f.u64(), f.u64()))),
-                        r.u32()));
+                    record Tail(List<Inspection.MetricRow> metrics, long omitted, long elapsedNs, long timedTickNs) {}
+                    Tail tail = in.record(r -> {
+                        List<Inspection.MetricRow> m = list(r, w -> w.record(f -> new Inspection.MetricRow(
+                            f.str(), f.str(), f.str(), f.u64(), f.u64(), f.u64())));
+                        long omitted = r.u32();
+                        long elapsed = 0, timedTick = 0;
+                        if (r.more()) {
+                            elapsed = r.u64();
+                            timedTick = r.u64();
+                        }
+                        return new Tail(m, omitted, elapsed, timedTick);
+                    });
                     metrics = tail.metrics();
                     metricsOmitted = tail.omitted();
+                    elapsedNs = tail.elapsedNs();
+                    timedTickNs = tail.timedTickNs();
                 }
                 yield new Inspection.Telemetry(run, level, tick, stepCalls, faults, skipped, rows,
-                    metrics, metricsOmitted);
+                    metrics, metricsOmitted, elapsedNs, timedTickNs);
             }
-            case 4 -> new Inspection.Host(strList(in), strList(in), list(in, r -> r.record(f -> new RunBrief(
-                f.u64(), f.str(), f.str(), byCode(RunState.values(), f.u8(), "run state")))), strList(in));
+            case 4 -> new Inspection.Host(strList(in), strList(in), list(in, r -> r.record(f -> {
+                long run = f.u64();
+                String session = f.str();
+                String graph = f.str();
+                RunState state = byCode(RunState.values(), f.u8(), "run state");
+                boolean autoStep = f.more() && flag(f, "auto step flag");
+                return new RunBrief(run, session, graph, state, autoStep);
+            })), strList(in));
             default -> throw new IllegalArgumentException("bad inspection " + tag);
         };
     }
@@ -622,12 +664,20 @@ public final class Codec {
         boolean disabled = flag(r, "disabled");
         boolean autoOff = flag(r, "auto off");
         long timedRuns = 0, timeNs = 0, bytes = 0;
+        long p50Ns = 0, p90Ns = 0, p99Ns = 0, maxNs = 0;
         if (r.more()) {
             timedRuns = r.u32();
             timeNs = r.u64();
             bytes = r.u64();
         }
-        return new Inspection.Row(step, nodes, calls, failures, backingOff, disabled, autoOff, timedRuns, timeNs, bytes);
+        if (r.more()) {
+            p50Ns = r.u64();
+            p90Ns = r.u64();
+            p99Ns = r.u64();
+            maxNs = r.u64();
+        }
+        return new Inspection.Row(step, nodes, calls, failures, backingOff, disabled, autoOff,
+            timedRuns, timeNs, bytes, p50Ns, p90Ns, p99Ns, maxNs);
     }
 
     // ---- events -----------------------------------------------------------------------------

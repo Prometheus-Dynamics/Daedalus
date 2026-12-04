@@ -63,6 +63,7 @@ pub fn ops() -> Vec<Op> {
                 // a test of their own sends them set (see service_additive).
                 node_metrics: false,
                 overhead_window: 0,
+                auto_step: false,
             },
         },
         Op::Feed {
@@ -149,6 +150,17 @@ pub fn ops() -> Vec<Op> {
                 limit: 0,
             },
         },
+        Op::DeleteGraph {
+            name: "g".to_owned(),
+        },
+        Op::RenameGraph {
+            from: "g".to_owned(),
+            to: "g2".to_owned(),
+        },
+        Op::Peek {
+            run: 7,
+            port: "out".to_owned(),
+        },
     ]
 }
 
@@ -222,6 +234,8 @@ pub fn inspections() -> Vec<Inspection> {
                 type_key: "u32".to_owned(),
             }],
             nodes: vec!["demo.add#0".to_owned()],
+            plan_explain: Some("{\"edges\":[]}".to_owned()),
+            auto_step: true,
         }),
         Inspection::Graph {
             name: "g".to_owned(),
@@ -250,12 +264,18 @@ pub fn inspections() -> Vec<Inspection> {
                 timed_runs: 12,
                 time_ns: 3400,
                 bytes: 4096,
+                p50_ns: 250,
+                p90_ns: 320,
+                p99_ns: 400,
+                max_ns: 450,
             }],
             metrics: vec![
                 MetricRow::new("work", "threshold", "ns", 3_400, 2, 2_000),
                 MetricRow::new("work", "candidates", "count", u64::MAX, u64::MAX, 9),
             ],
             metrics_omitted: 3,
+            elapsed_ns: 1_000_000,
+            timed_tick_ns: 4_000,
         }),
         Inspection::Host(HostInfo {
             sessions: vec![DEFAULT_SESSION.to_owned()],
@@ -265,6 +285,7 @@ pub fn inspections() -> Vec<Inspection> {
                 session: "s".to_owned(),
                 graph: "g".to_owned(),
                 state: RunState::Running,
+                auto_step: true,
             }],
             plugins: vec!["demo".to_owned()],
         }),
@@ -466,14 +487,34 @@ pub fn as_first_sent(mut message: ServerMsg) -> ServerMsg {
             fault.code = 0;
             fault.own_code = false;
         }
-        // The first version's hello offers no made-plan ops, and no take-out.
+        // The first version's hello offers no made-plan ops, take-out, graph CRUD or peek.
         ServerMsg::Hello(hello) => {
             hello.capabilities.ops.retain(|op| {
                 !matches!(
                     op,
-                    OpKind::MakePlan | OpKind::PutPlan | OpKind::TakeOutPlugin
+                    OpKind::MakePlan
+                        | OpKind::PutPlan
+                        | OpKind::TakeOutPlugin
+                        | OpKind::DeleteGraph
+                        | OpKind::RenameGraph
+                        | OpKind::Peek
                 )
             });
+        }
+        ServerMsg::Response(Response {
+            result: Ok(Reply::Inspection(Inspection::Run(info))),
+            ..
+        }) => {
+            info.plan_explain = None;
+            info.auto_step = false;
+        }
+        ServerMsg::Response(Response {
+            result: Ok(Reply::Inspection(Inspection::Host(info))),
+            ..
+        }) => {
+            for run in &mut info.runs {
+                run.auto_step = false;
+            }
         }
         ServerMsg::Response(Response {
             result: Ok(Reply::Inspection(Inspection::Telemetry(info))),
@@ -483,10 +524,16 @@ pub fn as_first_sent(mut message: ServerMsg) -> ServerMsg {
                 row.timed_runs = 0;
                 row.time_ns = 0;
                 row.bytes = 0;
+                row.p50_ns = 0;
+                row.p90_ns = 0;
+                row.p99_ns = 0;
+                row.max_ns = 0;
             }
-            // Metric rows and their omitted count came after the first version.
+            // Metric rows, their omitted count and timing totals came after the first version.
             info.metrics.clear();
             info.metrics_omitted = 0;
+            info.elapsed_ns = 0;
+            info.timed_tick_ns = 0;
         }
         _ => {}
     }

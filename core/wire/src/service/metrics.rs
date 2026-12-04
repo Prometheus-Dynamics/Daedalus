@@ -79,12 +79,85 @@ impl MetricRow {
     }
 }
 
-/// The metric rows and the omitted count of a telemetry answer, encoded at the end of it. Always
+/// One step's derived timing heatmap entry, computed from a [`TelemetryInfo`] snapshot.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HeatmapRow {
+    /// Display identifier: the node name for a single-node step, `a+b` for a merged step, or
+    /// `step:N` when unnamed.
+    pub node_id: String,
+    pub step: u32,
+    pub nodes: Vec<String>,
+    pub calls: u32,
+    pub timed_runs: u32,
+    pub avg_us: f64,
+    pub p50_us: f64,
+    pub p90_us: f64,
+    pub p99_us: f64,
+    pub max_us: f64,
+    /// Percentage of total timed tick time spent in this step.
+    pub pct_of_tick: f64,
+    pub runs_per_sec: f64,
+}
+
+impl TelemetryInfo {
+    /// Per-step execution timing heatmap derived from this telemetry snapshot.
+    pub fn heatmap(&self) -> Vec<HeatmapRow> {
+        let total_tick_ns: u64 = if self.timed_tick_ns > 0 {
+            self.timed_tick_ns
+        } else {
+            self.rows.iter().map(|row| row.time_ns).sum()
+        };
+        let elapsed_s = self.elapsed_ns as f64 / 1e9;
+        self.rows
+            .iter()
+            .map(|row| {
+                let node_id = match row.nodes.as_slice() {
+                    [] => format!("step:{}", row.step),
+                    [only] => only.clone(),
+                    many => many.join("+"),
+                };
+                let avg_us = if row.timed_runs > 0 {
+                    (row.time_ns as f64 / f64::from(row.timed_runs)) / 1_000.0
+                } else {
+                    0.0
+                };
+                let pct_of_tick = if total_tick_ns > 0 {
+                    (row.time_ns as f64 / total_tick_ns as f64) * 100.0
+                } else {
+                    0.0
+                };
+                let runs_per_sec = if elapsed_s > 0.0 {
+                    f64::from(row.calls) / elapsed_s
+                } else {
+                    0.0
+                };
+                HeatmapRow {
+                    node_id,
+                    step: row.step,
+                    nodes: row.nodes.clone(),
+                    calls: row.calls,
+                    timed_runs: row.timed_runs,
+                    avg_us,
+                    p50_us: row.p50_ns as f64 / 1_000.0,
+                    p90_us: row.p90_ns as f64 / 1_000.0,
+                    p99_us: row.p99_ns as f64 / 1_000.0,
+                    max_us: row.max_ns as f64 / 1_000.0,
+                    pct_of_tick,
+                    runs_per_sec,
+                }
+            })
+            .collect()
+    }
+}
+
+/// The metric rows and timing totals of a telemetry answer, encoded at the end of it. Always
 /// written, as every record's fields are: a later field after it is read after these.
 pub(crate) fn encode_tail(info: &TelemetryInfo, out: &mut Writer) -> Result<(), WireError> {
     out.record(|out| {
         put_list(out, &info.metrics, |out, row| row.encode(out))?;
         out.u32(info.metrics_omitted);
+        out.u64(info.elapsed_ns);
+        out.u64(info.timed_tick_ns);
         Ok(())
     })
 }
@@ -101,6 +174,10 @@ pub(crate) fn decode_tail(
     input.record(|input| {
         info.metrics = get_list(input, MetricRow::decode)?;
         info.metrics_omitted = input.u32()?;
+        if input.more() {
+            info.elapsed_ns = input.u64()?;
+            info.timed_tick_ns = input.u64()?;
+        }
         Ok(())
     })
 }

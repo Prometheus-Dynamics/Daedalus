@@ -8,7 +8,7 @@ use std::vec::Vec;
 
 use daedalus_backend::Backend;
 use daedalus_made::{Bound, bind, decode};
-use daedalus_wire::service::{ErrorCode, ServiceError, StartConfig};
+use daedalus_wire::service::{ErrorCode, Reply, ServiceError, StartConfig};
 
 use super::{Engine, ServiceHost, lock};
 
@@ -21,22 +21,28 @@ impl Engine {
         self.backends.iter().map(|backend| &**backend).collect()
     }
 
-    /// The bound plan a run of `name` starts on. With the planner, a stored graph is planned now;
-    /// otherwise a stored made plan is bound to this host's backends and registry. A made plan
-    /// was planned with its merging and priority already, so a run can't ask for other ones.
-    pub(crate) fn bound(
+    /// The bound plan a run of `name` starts on, along with its served plan explanation JSON
+    /// when planned from a stored graph on this host. With the planner, a stored graph is planned
+    /// now; otherwise a stored made plan is bound to this host's backends and registry. A made
+    /// plan was planned with its merging and priority already, so a run can't ask for other ones.
+    pub(crate) fn bound_explained(
         &self,
         session: &str,
         name: &str,
         config: &StartConfig,
-    ) -> Result<Bound, ServiceError> {
+    ) -> Result<(Bound, Option<String>), ServiceError> {
         #[cfg(feature = "planner")]
         if self
             .graphs
             .get(session)
             .is_some_and(|graphs| graphs.contains_key(name))
         {
-            return self.plan_steps(session, name, config).map(Bound::from);
+            let planned = self.plan_steps(session, name, config)?;
+            let explain = daedalus_planner::explain::json::to_json(
+                &daedalus_planner::explain::explain_served_plan(&planned),
+            )
+            .ok();
+            return Ok((Bound::from(planned), explain));
         }
         let Some(made) = self.plans.get(session).and_then(|plans| plans.get(name)) else {
             return Err(refuse(
@@ -51,7 +57,7 @@ impl Engine {
                  with the options a run needs",
             ));
         }
-        bind(made, &self.registry, &self.backends()).map_err(|error| {
+        let bound = bind(made, &self.registry, &self.backends()).map_err(|error| {
             let why = match &error {
                 daedalus_made::BindError::NoBackend { backend } => self
                     .plugins
@@ -67,7 +73,8 @@ impl Engine {
                 },
                 Vec::new(),
             )
-        })
+        })?;
+        Ok((bound, None))
     }
 
     /// The sessions that hold a graph or a plan.
@@ -118,6 +125,101 @@ impl ServiceHost {
             .or_default()
             .insert(String::from(name), Arc::new(made));
         Ok(())
+    }
+
+    pub(super) fn delete_graph(&self, session: &str, name: &str) -> Result<Reply, ServiceError> {
+        if name.is_empty() {
+            return Err(refuse(ErrorCode::InvalidRequest, "a graph needs a name"));
+        }
+        let mut engine = lock(&self.engine);
+        let mut removed = false;
+        #[cfg(feature = "planner")]
+        if let Some(graphs) = engine.graphs.get_mut(session) {
+            if graphs.remove(name).is_some() {
+                removed = true;
+            }
+            if graphs.is_empty() {
+                engine.graphs.remove(session);
+            }
+        }
+        if let Some(plans) = engine.plans.get_mut(session) {
+            if plans.remove(name).is_some() {
+                removed = true;
+            }
+            if plans.is_empty() {
+                engine.plans.remove(session);
+            }
+        }
+        if !removed {
+            return Err(refuse(
+                ErrorCode::UnknownGraph,
+                std::format!("session `{session}` has no graph or plan `{name}`"),
+            ));
+        }
+        Ok(Reply::Ack)
+    }
+
+    pub(super) fn rename_graph(
+        &self,
+        session: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<Reply, ServiceError> {
+        if from.is_empty() || to.is_empty() {
+            return Err(refuse(ErrorCode::InvalidRequest, "a graph needs a name"));
+        }
+        let mut engine = lock(&self.engine);
+        #[cfg(feature = "planner")]
+        let in_graphs = engine
+            .graphs
+            .get(session)
+            .is_some_and(|graphs| graphs.contains_key(from));
+        #[cfg(not(feature = "planner"))]
+        let in_graphs = false;
+        let in_plans = engine
+            .plans
+            .get(session)
+            .is_some_and(|plans| plans.contains_key(from));
+        if !in_graphs && !in_plans {
+            return Err(refuse(
+                ErrorCode::UnknownGraph,
+                std::format!("session `{session}` has no graph or plan `{from}`"),
+            ));
+        }
+        if from == to {
+            return Ok(Reply::Ack);
+        }
+        #[cfg(feature = "planner")]
+        let target_in_graphs = engine
+            .graphs
+            .get(session)
+            .is_some_and(|graphs| graphs.contains_key(to));
+        #[cfg(not(feature = "planner"))]
+        let target_in_graphs = false;
+        let target_in_plans = engine
+            .plans
+            .get(session)
+            .is_some_and(|plans| plans.contains_key(to));
+        if target_in_graphs || target_in_plans {
+            return Err(refuse(
+                ErrorCode::InvalidRequest,
+                std::format!("session `{session}` already has a graph or plan `{to}`"),
+            ));
+        }
+        #[cfg(feature = "planner")]
+        if in_graphs
+            && let Some(graphs) = engine.graphs.get_mut(session)
+            && let Some(graph) = graphs.remove(from)
+        {
+            graphs.insert(String::from(to), graph);
+        }
+        if in_plans
+            && let Some(plans) = engine.plans.get_mut(session)
+            && let Some(plan) = plans.remove(from)
+        {
+            plans.insert(String::from(to), plan);
+        }
+        Ok(Reply::Ack)
     }
 }
 

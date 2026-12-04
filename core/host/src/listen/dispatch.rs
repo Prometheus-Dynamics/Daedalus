@@ -4,6 +4,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::string::String;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use std::vec::Vec;
 
 use daedalus_wire::service::{
@@ -81,9 +82,16 @@ fn port_error(error: &HostError) -> ServiceError {
     refuse(code, crate::render_error(error))
 }
 
+const AUTO_STEP_IDLE_WAIT: Duration = Duration::from_millis(1);
+const AUTO_STEP_TELEMETRY_PERIOD: Duration = Duration::from_millis(50);
+
 impl ServiceHost {
     /// Serves one request. The answer always carries the request's id, whatever happens.
-    pub(crate) fn dispatch(&self, session: &Arc<Session>, request: RequestRef<'_>) -> Response {
+    pub(crate) fn dispatch(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        request: RequestRef<'_>,
+    ) -> Response {
         let served = catch_unwind(AssertUnwindSafe(|| self.serve(session, &request)));
         let result = served.unwrap_or_else(|panic| {
             let what = daedalus_abi::panic_message(&*panic);
@@ -107,7 +115,7 @@ impl ServiceHost {
             .ok_or_else(|| refuse(ErrorCode::UnknownRun, std::format!("no run {run}")))
     }
 
-    fn serve(&self, session: &Arc<Session>, request: &RequestRef<'_>) -> Answer {
+    fn serve(self: &Arc<Self>, session: &Arc<Session>, request: &RequestRef<'_>) -> Answer {
         if self.is_stopping() {
             return Err(refuse(ErrorCode::Stopped, "the host is shutting down"));
         }
@@ -120,7 +128,7 @@ impl ServiceHost {
         };
         // Every op the wire knows is handled above the wildcard arm. A new op fails this until
         // its arm is added and the count moved with it.
-        const _: () = assert!(daedalus_wire::service::OpKind::ALL.len() == 20);
+        const _: () = assert!(daedalus_wire::service::OpKind::ALL.len() == 23);
         match op {
             Op::Ping => Ok(Reply::Pong {
                 version: daedalus_wire::service::SERVICE_VERSION,
@@ -129,6 +137,8 @@ impl ServiceHost {
             Op::TakeOutPlugin { name } => self.take_out_plugin(name).map(Reply::PluginOut),
             Op::PutGraph { name, json } => self.put_graph(space, name, json),
             Op::PatchGraph { graph, patch } => self.patch_graph(space, graph, patch),
+            Op::DeleteGraph { name } => self.delete_graph(space, name),
+            Op::RenameGraph { from, to } => self.rename_graph(space, from, to),
             Op::Plan { graph, options } => self.plan(space, graph, options),
             Op::MakePlan { graph, options } => self.make_plan(space, graph, options),
             Op::PutPlan { name, bytes } => self.put_plan(space, name, bytes).map(|()| Reply::Ack),
@@ -136,6 +146,7 @@ impl ServiceHost {
             Op::Feed { run, port, value } => self.feed(&self.run(*run)?, port, value),
             Op::Step { run, count } => self.step(&self.run(*run)?, *count),
             Op::Take { run, port } => self.take(&self.run(*run)?, port),
+            Op::Peek { run, port } => self.peek(&self.run(*run)?, port),
             Op::Watch { target, kinds } => {
                 if let daedalus_wire::service::WatchTarget::Run(run) = target {
                     self.run(*run)?;
@@ -216,7 +227,7 @@ impl ServiceHost {
         }
     }
 
-    fn start(&self, session: &str, name: &str, config: &StartConfig) -> Answer {
+    fn start(self: &Arc<Self>, session: &str, name: &str, config: &StartConfig) -> Answer {
         if config.overhead_window > OVERHEAD_WINDOW_CAP {
             return Err(refuse(
                 ErrorCode::InvalidRequest,
@@ -237,7 +248,7 @@ impl ServiceHost {
         // The engine stays locked until the run is listed, so a plugin's take-out either sees
         // the run and is refused, or comes first and this start finds its nodes gone.
         let engine = lock(&self.engine);
-        let bound = engine.bound(session, name, config)?;
+        let (bound, plan_explain) = engine.bound_explained(session, name, config)?;
         let uses = super::take_out::uses(&bound);
         let mut host = LoadedHost::load(bound, Self::load_options(config))
             .map_err(|error| ServiceError::planning(error.to_string(), Vec::new()))?;
@@ -254,10 +265,79 @@ impl ServiceHost {
             host,
             config.clone(),
             uses,
+            plan_explain,
         ));
-        lock(&self.runs).insert(run, entry);
+        if config.auto_step {
+            self.spawn_auto_step(&entry);
+        }
+        {
+            let mut runs = lock(&self.runs);
+            if self.is_stopping() {
+                drop(runs);
+                drop(engine);
+                entry.cancel();
+                entry.join_driver();
+                return Err(refuse(ErrorCode::Stopped, "the host is shutting down"));
+            }
+            runs.insert(run, entry);
+        }
         drop(engine);
         Ok(Reply::Started { run })
+    }
+
+    /// Starts the dedicated background stepping thread for a run launched with `auto_step: true`.
+    /// There is no artificial frame-rate cap: busy ticks run back-to-back, and idle ticks wait on
+    /// the run's wake condvar (waking immediately on `feed`, `reload`, `cancel`, or `stop`).
+    fn spawn_auto_step(self: &Arc<Self>, entry: &Arc<RunEntry>) {
+        let host = Arc::clone(self);
+        let run = Arc::clone(entry);
+        let name = std::format!("daedalus-run-{}", entry.id);
+        if let Ok(handle) = std::thread::Builder::new().name(name).spawn(move || {
+            let mut wake_seen = 0u64;
+            let mut pending_calls = 0u64;
+            let mut pending_faults = 0u64;
+            let mut pending_skipped = 0u64;
+            let mut pending_ticks = 0u64;
+            let mut last_emit = Instant::now();
+            while !host.is_stopping() && !run.driver_should_stop() {
+                match run.tick_and_capture(host.now_ns(), &host.codecs) {
+                    Ok(ticked) => {
+                        pending_ticks += 1;
+                        pending_calls += u64::from(ticked.report.step_calls);
+                        pending_faults += u64::from(ticked.report.faults);
+                        pending_skipped += u64::from(ticked.report.skipped);
+                        if !ticked.faults.is_empty() {
+                            let mut watchers = lock(&host.watchers);
+                            for fault in ticked.faults {
+                                watchers.emit(run.id, EventKinds::FAULT, &EventBody::Fault(fault));
+                            }
+                        }
+                        if pending_ticks > 0 && last_emit.elapsed() >= AUTO_STEP_TELEMETRY_PERIOD {
+                            let tick = lock(&run.run).tick;
+                            let event = EventBody::Telemetry(TelemetryEvent {
+                                run: run.id,
+                                tick,
+                                step_calls: pending_calls,
+                                faults: pending_faults,
+                                skipped: pending_skipped,
+                            });
+                            lock(&host.watchers).emit(run.id, EventKinds::TELEMETRY, &event);
+                            pending_ticks = 0;
+                            pending_calls = 0;
+                            pending_faults = 0;
+                            pending_skipped = 0;
+                            last_emit = Instant::now();
+                        }
+                        if ticked.report.idle && !run.driver_should_stop() {
+                            run.wait_wake(&mut wake_seen, AUTO_STEP_IDLE_WAIT);
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        }) {
+            *lock(&entry.driver) = Some(handle);
+        }
     }
 
     fn feed(&self, entry: &Arc<RunEntry>, port: &str, value: &TypedValue) -> Answer {
@@ -279,10 +359,16 @@ impl ServiceHost {
             ));
         }
         match (codec.feed)(host, port, &value.value) {
-            Ok(outcome) => Ok(Reply::Fed {
-                woke: outcome.woke,
-                dropped: outcome.dropped.is_some(),
-            }),
+            Ok(outcome) => {
+                drop(run);
+                if entry.auto_step && outcome.woke > 0 {
+                    entry.wake();
+                }
+                Ok(Reply::Fed {
+                    woke: outcome.woke,
+                    dropped: outcome.dropped.is_some(),
+                })
+            }
             Err(FeedRefusal::Shape) => {
                 let key = port_key(host, port, crate::Dir::Input);
                 Err(refuse(
@@ -376,6 +462,55 @@ impl ServiceHost {
         Ok(Reply::Value(Some(TypedValue::new(codec.ty.clone(), wire))))
     }
 
+    fn peek(&self, entry: &Arc<RunEntry>, port: &str) -> Answer {
+        if entry.auto_step {
+            let type_key = lock(&entry.output_ports)
+                .get(port)
+                .cloned()
+                .ok_or_else(|| {
+                    refuse(
+                        ErrorCode::UnknownPort,
+                        std::format!("run {} has no output port `{port}`", entry.id),
+                    )
+                })?;
+            if self.codecs.get(&type_key).is_none() {
+                return Err(refuse(
+                    ErrorCode::Unsupported,
+                    std::format!("port `{port}` carries `{type_key}`, which has no wire codec"),
+                ));
+            }
+            return Ok(Reply::Value(lock(&entry.latest).get(port).cloned()));
+        }
+        let mut run = lock(&entry.run);
+        let host = run.host.host();
+        let codec = self.port_codec(host, port, crate::Dir::Output, entry.id)?;
+        let mut last = None;
+        while let Some(value) = host.take_value(port).map_err(|error| port_error(&error))? {
+            last = Some(value);
+        }
+        let updated = match last {
+            None => None,
+            Some(value) => {
+                let wire = (codec.read)(&value).ok_or_else(|| {
+                    let key = port_key(host, port, crate::Dir::Output);
+                    refuse(
+                        ErrorCode::ValueType,
+                        std::format!("the value in `{port}` is not held as a `{key}`"),
+                    )
+                })?;
+                Some(TypedValue::new(codec.ty.clone(), wire))
+            }
+        };
+        drop(run);
+        let mut latest = lock(&entry.latest);
+        if let Some(typed) = updated {
+            latest.insert(String::from(port), typed.clone());
+            Ok(Reply::Value(Some(typed)))
+        } else {
+            Ok(Reply::Value(latest.get(port).cloned()))
+        }
+    }
+
     fn reload(&self, session: &str, entry: &Arc<RunEntry>, name: &str) -> Answer {
         entry.live()?;
         // The run first, then the engine, held through the reload as a start holds it, so a
@@ -384,7 +519,7 @@ impl ServiceHost {
         let mut run = lock(&entry.run);
         let config = run.config.clone();
         let engine = lock(&self.engine);
-        let bound = engine.bound(session, name, &config)?;
+        let (bound, plan_explain) = engine.bound_explained(session, name, &config)?;
         let uses = super::take_out::uses(&bound);
         let report = run.host.reload(bound).map_err(|error| match error {
             ReloadError::OtherBridges { .. } => {
@@ -392,15 +527,24 @@ impl ServiceHost {
             }
             ReloadError::Load(_) => ServiceError::planning(error.to_string(), Vec::new()),
         })?;
+        run.started = Instant::now();
+        entry.refresh_output_ports(&mut run.host);
         drop(run);
         *lock(&entry.graph) = String::from(name);
         *lock(&entry.uses) = uses;
+        *lock(&entry.plan_explain) = plan_explain;
         drop(engine);
+        if entry.auto_step {
+            entry.wake();
+        }
         Ok(Reply::Reloaded(carry(&report)))
     }
 
     fn stop(&self, entry: &Arc<RunEntry>, mode: StopMode) -> Answer {
         if mode == StopMode::Drain {
+            // Pause any background driver cleanly before running the bounded drain ticks.
+            entry.pause_driver();
+            entry.join_driver();
             // Finish what is waiting: tick until a tick finds nothing to do. A graph that never
             // goes idle is stopped after the bound, and a cancelled run is not ticked at all.
             for _ in 0..self.options().drain_ticks {
@@ -413,6 +557,7 @@ impl ServiceHost {
         }
         entry.mark_stopped();
         entry.cancel();
+        entry.join_driver();
         let removed = lock(&self.runs).remove(&entry.id).is_some();
         if !removed {
             return Err(refuse(

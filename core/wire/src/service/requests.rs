@@ -124,6 +124,10 @@ pub struct StartConfig {
     /// it is the default: a client built before this field sends none, which is zero. A host
     /// refuses a value above its cap, naming both (see the host's `OVERHEAD_WINDOW_CAP`).
     pub overhead_window: u32,
+    /// Drive the run continuously on a background thread in the host with no artificial pacing,
+    /// snapshotting each host output port's latest value for non-destructive `Peek`. Off by
+    /// default: a client built before this field sends none, which is off.
+    pub auto_step: bool,
 }
 
 impl StartConfig {
@@ -138,6 +142,7 @@ impl StartConfig {
             // record is read after them. A server built before them reads the record without.
             out.bool(self.node_metrics);
             out.u32(self.overhead_window);
+            out.bool(self.auto_step);
             Ok(())
         })
     }
@@ -156,6 +161,9 @@ impl StartConfig {
             if input.more() {
                 config.node_metrics = flag(input, "node metrics flag")?;
                 config.overhead_window = input.u32()?;
+            }
+            if input.more() {
+                config.auto_step = flag(input, "auto step flag")?;
             }
             Ok(config)
         })
@@ -324,6 +332,20 @@ pub enum Op {
     TakeOutPlugin {
         name: String,
     },
+    /// Removes a stored graph or made plan from the request's session. Running runs are untouched.
+    DeleteGraph {
+        name: String,
+    },
+    /// Renames a stored graph or made plan within the request's session.
+    RenameGraph {
+        from: String,
+        to: String,
+    },
+    /// Reads the latest value emitted on an output port without stealing it from other readers.
+    Peek {
+        run: RunId,
+        port: String,
+    },
 }
 
 /// Which op a request is, without its fields. The discriminant is the op's kind byte.
@@ -350,13 +372,16 @@ pub enum OpKind {
     MakePlan = 18,
     PutPlan = 19,
     TakeOutPlugin = 20,
+    DeleteGraph = 21,
+    RenameGraph = 22,
+    Peek = 23,
     /// An op a newer side has and this one doesn't, where one is only named: in what a server
     /// says it serves, and in a trace. It is never sent, and a request for it is refused.
     Other = 255,
 }
 
 impl OpKind {
-    pub const ALL: [OpKind; 20] = [
+    pub const ALL: [OpKind; 23] = [
         OpKind::LoadPlugin,
         OpKind::PutGraph,
         OpKind::PatchGraph,
@@ -377,6 +402,9 @@ impl OpKind {
         OpKind::MakePlan,
         OpKind::PutPlan,
         OpKind::TakeOutPlugin,
+        OpKind::DeleteGraph,
+        OpKind::RenameGraph,
+        OpKind::Peek,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -401,6 +429,9 @@ impl OpKind {
             OpKind::MakePlan => "make_plan",
             OpKind::PutPlan => "put_plan",
             OpKind::TakeOutPlugin => "take_out_plugin",
+            OpKind::DeleteGraph => "delete_graph",
+            OpKind::RenameGraph => "rename_graph",
+            OpKind::Peek => "peek",
             OpKind::Other => "other",
         }
     }
@@ -424,9 +455,12 @@ impl OpKind {
     }
 
     /// True when sending the op twice does what sending it once does, so a client may resend it
-    /// after a disconnect: ping, inspect and trace.
+    /// after a disconnect: ping, inspect, trace and peek.
     pub const fn idempotent(self) -> bool {
-        matches!(self, OpKind::Ping | OpKind::Inspect | OpKind::Trace)
+        matches!(
+            self,
+            OpKind::Ping | OpKind::Inspect | OpKind::Trace | OpKind::Peek
+        )
     }
 }
 
@@ -453,6 +487,9 @@ impl Op {
             Op::MakePlan { .. } => OpKind::MakePlan,
             Op::PutPlan { .. } => OpKind::PutPlan,
             Op::TakeOutPlugin { .. } => OpKind::TakeOutPlugin,
+            Op::DeleteGraph { .. } => OpKind::DeleteGraph,
+            Op::RenameGraph { .. } => OpKind::RenameGraph,
+            Op::Peek { .. } => OpKind::Peek,
         }
     }
 
@@ -464,7 +501,9 @@ impl Op {
             Op::PatchGraph { graph, .. } | Op::Plan { graph, .. } | Op::Start { graph, .. } => {
                 graph.clone()
             }
-            Op::Feed { run, port, .. } | Op::Take { run, port } => format!("{run}:{port}"),
+            Op::Feed { run, port, .. } | Op::Take { run, port } | Op::Peek { run, port } => {
+                format!("{run}:{port}")
+            }
             Op::Step { run, .. } | Op::Cancel { run } | Op::Stop { run, .. } => run.to_string(),
             Op::Reload { run, graph } => format!("{run}:{graph}"),
             Op::Watch { target, .. } => match target {
@@ -483,7 +522,10 @@ impl Op {
                 }
             },
             Op::MakePlan { graph, .. } => graph.clone(),
-            Op::PutPlan { name, .. } | Op::TakeOutPlugin { name } => name.clone(),
+            Op::PutPlan { name, .. } | Op::TakeOutPlugin { name } | Op::DeleteGraph { name } => {
+                name.clone()
+            }
+            Op::RenameGraph { from, to } => format!("{from}:{to}"),
             Op::Cache { .. } | Op::Trace { .. } | Op::Ping => String::new(),
         }
     }
@@ -492,7 +534,11 @@ impl Op {
         out.u8(self.kind() as u8);
         match self {
             Op::LoadPlugin { path } => out.str(path)?,
-            Op::TakeOutPlugin { name } => out.str(name)?,
+            Op::TakeOutPlugin { name } | Op::DeleteGraph { name } => out.str(name)?,
+            Op::RenameGraph { from, to } => {
+                out.str(from)?;
+                out.str(to)?;
+            }
             Op::PutGraph { name, json } => {
                 out.str(name)?;
                 out.str(json)?;
@@ -526,7 +572,7 @@ impl Op {
                 out.u64(*run);
                 out.u32(*count);
             }
-            Op::Take { run, port } => {
+            Op::Take { run, port } | Op::Peek { run, port } => {
                 out.u64(*run);
                 out.str(port)?;
             }
@@ -597,6 +643,15 @@ impl Op {
         Ok(match OpKind::from_byte(input.u8()?)? {
             OpKind::LoadPlugin => Op::LoadPlugin { path: input.str()? },
             OpKind::TakeOutPlugin => Op::TakeOutPlugin { name: input.str()? },
+            OpKind::DeleteGraph => Op::DeleteGraph { name: input.str()? },
+            OpKind::RenameGraph => Op::RenameGraph {
+                from: input.str()?,
+                to: input.str()?,
+            },
+            OpKind::Peek => Op::Peek {
+                run: input.u64()?,
+                port: input.str()?,
+            },
             OpKind::PutGraph => Op::PutGraph {
                 name: input.str()?,
                 json: input.str()?,

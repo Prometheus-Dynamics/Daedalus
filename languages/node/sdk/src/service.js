@@ -199,6 +199,7 @@ function encodeStartConfig(out, config) {
     putStrs(r, config.priority);
     r.bool(config.nodeMetrics ?? false);
     r.u32(config.overheadWindow ?? 0);
+    r.bool(config.autoStep ?? false);
   });
 }
 
@@ -217,11 +218,15 @@ function decodeStartConfig(input) {
       priority: getStrs(r),
       nodeMetrics: false,
       overheadWindow: 0,
+      autoStep: false,
     };
     // Added together, so both or neither.
     if (r.more()) {
       config.nodeMetrics = flag(r, "node metrics flag");
       config.overheadWindow = r.u32();
+    }
+    if (r.more()) {
+      config.autoStep = flag(r, "auto step flag");
     }
     return config;
   });
@@ -433,20 +438,29 @@ function encodeRunInfo(out, info) {
       p.str(port.typeKey);
     }));
     putStrs(r, info.nodes);
+    putOptStr(r, info.planExplain ?? null);
+    r.bool(info.autoStep ?? false);
   });
 }
 
 function decodeRunInfo(input) {
-  return input.record((r) => ({
-    run: r.u64(),
-    session: r.str(),
-    graph: r.str(),
-    state: decodeRunState(r),
-    tick: r.u64(),
-    faults: r.u64(),
-    ports: getList(r, (w) => w.record((p) => ({ name: p.str(), input: flag(p, "port direction"), typeKey: p.str() }))),
-    nodes: getStrs(r),
-  }));
+  return input.record((r) => {
+    const info = {
+      run: r.u64(),
+      session: r.str(),
+      graph: r.str(),
+      state: decodeRunState(r),
+      tick: r.u64(),
+      faults: r.u64(),
+      ports: getList(r, (w) => w.record((p) => ({ name: p.str(), input: flag(p, "port direction"), typeKey: p.str() }))),
+      nodes: getStrs(r),
+      planExplain: null,
+      autoStep: false,
+    };
+    if (r.more()) info.planExplain = getOptStr(r);
+    if (r.more()) info.autoStep = flag(r, "auto step flag");
+    return info;
+  });
 }
 
 function decodeRunState(input) {
@@ -479,6 +493,10 @@ function encodeInspection(out, inspection) {
         r.u32(row.timedRuns);
         r.u64(row.timeNs);
         r.u64(row.bytes);
+        r.u64(row.p50Ns ?? 0n);
+        r.u64(row.p90Ns ?? 0n);
+        r.u64(row.p99Ns ?? 0n);
+        r.u64(row.maxNs ?? 0n);
       }));
       out.record((r) => {
         putList(r, inspection.metrics ?? [], (w, metric) => w.record((f) => {
@@ -490,6 +508,8 @@ function encodeInspection(out, inspection) {
           f.u64(metric.max);
         }));
         r.u32(inspection.metricsOmitted ?? 0);
+        r.u64(inspection.elapsedNs ?? 0n);
+        r.u64(inspection.timedTickNs ?? 0n);
       });
       break;
     case "host":
@@ -501,6 +521,7 @@ function encodeInspection(out, inspection) {
         r.str(run.session);
         r.str(run.graph);
         r.u8(indexOf(RUN_STATES, run.state, "run state"));
+        r.bool(run.autoStep ?? false);
       }));
       putStrs(out, inspection.plugins);
       break;
@@ -531,6 +552,10 @@ function decodeInspection(input) {
           timedRuns: 0,
           timeNs: 0n,
           bytes: 0n,
+          p50Ns: 0n,
+          p90Ns: 0n,
+          p99Ns: 0n,
+          maxNs: 0n,
         };
         // Added together: all three are there, or none is.
         if (r.more()) {
@@ -538,10 +563,18 @@ function decodeInspection(input) {
           row.timeNs = r.u64();
           row.bytes = r.u64();
         }
+        if (r.more()) {
+          row.p50Ns = r.u64();
+          row.p90Ns = r.u64();
+          row.p99Ns = r.u64();
+          row.maxNs = r.u64();
+        }
         return row;
       }));
       info.metrics = [];
       info.metricsOmitted = 0;
+      info.elapsedNs = 0n;
+      info.timedTickNs = 0n;
       if (input.more()) {
         input.record((r) => {
           info.metrics = getList(r, (w) => w.record((f) => ({
@@ -553,6 +586,10 @@ function decodeInspection(input) {
             max: f.u64(),
           })));
           info.metricsOmitted = r.u32();
+          if (r.more()) {
+            info.elapsedNs = r.u64();
+            info.timedTickNs = r.u64();
+          }
         });
       }
       return info;
@@ -561,7 +598,11 @@ function decodeInspection(input) {
       kind: "host",
       sessions: getStrs(input),
       graphs: getStrs(input),
-      runs: getList(input, (w) => w.record((r) => ({ run: r.u64(), session: r.str(), graph: r.str(), state: decodeRunState(r) }))),
+      runs: getList(input, (w) => w.record((r) => {
+        const run = { run: r.u64(), session: r.str(), graph: r.str(), state: decodeRunState(r), autoStep: false };
+        if (r.more()) run.autoStep = flag(r, "auto step flag");
+        return run;
+      })),
       plugins: getStrs(input),
     };
     default: throw badTag("inspection", tag);

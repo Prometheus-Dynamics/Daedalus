@@ -639,6 +639,13 @@ impl LoadedHost {
         self.overhead.as_ref().map(TickOverheadWindow::report)
     }
 
+    /// Total duration of every timed tick recorded since load or reload, in nanoseconds.
+    pub fn timed_tick_ns(&self) -> u64 {
+        self.overhead
+            .as_ref()
+            .map_or(0, TickOverheadWindow::timed_tick_ns)
+    }
+
     pub fn host(&mut self) -> &mut Host<'static> {
         &mut self.host
     }

@@ -20,6 +20,11 @@ pub struct NodeRow {
     /// The bytes the step published: the lengths of its outputs. A value handed on by reference
     /// counts its length and is not copied, and a typed value counts as nothing.
     pub bytes: u64,
+    /// Per-step timing percentiles and exact maximum over timed runs, in nanoseconds.
+    pub p50_ns: u64,
+    pub p90_ns: u64,
+    pub p99_ns: u64,
+    pub max_ns: u64,
 }
 
 /// One row for every step of `runner`.
@@ -38,6 +43,10 @@ pub fn rows(runner: &Runner<'_>) -> Vec<NodeRow> {
                 timed_runs: figures.timed_runs,
                 time_ns: figures.time_ns,
                 bytes: figures.bytes,
+                p50_ns: figures.p50_ns,
+                p90_ns: figures.p90_ns,
+                p99_ns: figures.p99_ns,
+                max_ns: figures.max_ns,
             })
         })
         .collect()

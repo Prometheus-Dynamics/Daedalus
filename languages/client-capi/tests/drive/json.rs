@@ -142,6 +142,15 @@ pub fn run(found: &Value) -> Option<RunInfo> {
         faults: number(found, "faults")?,
         ports,
         nodes: texts(found, "nodes")?,
+        plan_explain: found.get("plan_explain").and_then(|v| match v {
+            Value::Null => None,
+            Value::String(text) => Some(text.clone()),
+            other => Some(other.to_string()),
+        }),
+        auto_step: found
+            .get("auto_step")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     })
 }
 
@@ -168,6 +177,10 @@ pub fn telemetry(found: &Value) -> Option<TelemetryInfo> {
                 timed_runs: number(row, "timed_runs")?,
                 time_ns: number(row, "time_ns")?,
                 bytes: number(row, "bytes")?,
+                p50_ns: row.get("p50_ns").and_then(Value::as_u64).unwrap_or(0),
+                p90_ns: row.get("p90_ns").and_then(Value::as_u64).unwrap_or(0),
+                p99_ns: row.get("p99_ns").and_then(Value::as_u64).unwrap_or(0),
+                max_ns: row.get("max_ns").and_then(Value::as_u64).unwrap_or(0),
             })
         })
         .collect::<Option<Vec<_>>>()?;
@@ -202,6 +215,11 @@ pub fn telemetry(found: &Value) -> Option<TelemetryInfo> {
         rows,
         metrics,
         metrics_omitted,
+        elapsed_ns: found.get("elapsed_ns").and_then(Value::as_u64).unwrap_or(0),
+        timed_tick_ns: found
+            .get("timed_tick_ns")
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
     })
 }
 
@@ -214,6 +232,10 @@ pub fn host(found: &Value) -> Option<HostInfo> {
                 session: text(run, "session")?,
                 graph: text(run, "graph")?,
                 state: state(run)?,
+                auto_step: run
+                    .get("auto_step")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
             })
         })
         .collect::<Option<Vec<_>>>()?;

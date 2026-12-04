@@ -19,15 +19,19 @@ commands:
   load-plugin PATH
   take-out-plugin NAME
   put-graph NAME FILE
+  delete-graph NAME
+  rename-graph FROM TO
   make-plan GRAPH --out FILE [--unmerged] [--priority ID,ID]
   put-plan NAME FILE
   patch-graph GRAPH FILE
   plan GRAPH [--form steps|blob|source] [--inspect] [--priority ID,ID]
   start GRAPH [--fifo N] [--fault-reports N] [--telemetry off|basic|detailed|trace]
               [--unmerged] [--priority ID,ID] [--node-metrics] [--overhead-window N]
+              [--auto-step]
   feed RUN PORT TYPE:VALUE      for example u32:5, f64:1.5, bool:true, string:hello, bytes:00ff
   step RUN [COUNT]
   take RUN PORT
+  peek RUN PORT
   watch RUN|all [--kinds fault,telemetry] [--count N]
   reload RUN GRAPH
   cancel RUN
@@ -51,6 +55,13 @@ pub enum Command {
     PutGraph {
         name: String,
         file: String,
+    },
+    DeleteGraph {
+        name: String,
+    },
+    RenameGraph {
+        from: String,
+        to: String,
     },
     MakePlan {
         graph: String,
@@ -83,6 +94,10 @@ pub enum Command {
         count: u32,
     },
     Take {
+        run: RunId,
+        port: String,
+    },
+    Peek {
         run: RunId,
         port: String,
     },
@@ -285,6 +300,21 @@ impl Command {
                     file: words.at(1).to_owned(),
                 }
             }
+            "delete-graph" => {
+                let words = words(&[], &[])?;
+                words.arity(&["NAME"], 0)?;
+                Command::DeleteGraph {
+                    name: words.at(0).to_owned(),
+                }
+            }
+            "rename-graph" => {
+                let words = words(&[], &[])?;
+                words.arity(&["FROM", "TO"], 0)?;
+                Command::RenameGraph {
+                    from: words.at(0).to_owned(),
+                    to: words.at(1).to_owned(),
+                }
+            }
             "make-plan" => {
                 let words = words(&["--out", "--priority"], &["--unmerged"])?;
                 words.arity(&["GRAPH"], 0)?;
@@ -347,7 +377,7 @@ impl Command {
                         "--priority",
                         "--overhead-window",
                     ],
-                    &["--unmerged", "--node-metrics"],
+                    &["--unmerged", "--node-metrics", "--auto-step"],
                 )?;
                 words.arity(&["GRAPH"], 0)?;
                 let telemetry = match words.flag("--telemetry") {
@@ -377,6 +407,7 @@ impl Command {
                         overhead_window: words
                             .flag("--overhead-window")
                             .map_or(Ok(0), |text| number("--overhead-window", text))?,
+                        auto_step: words.has("--auto-step"),
                     },
                 }
             }
@@ -404,6 +435,14 @@ impl Command {
                 let words = words(&[], &[])?;
                 words.arity(&["RUN", "PORT"], 0)?;
                 Command::Take {
+                    run: words.run(0)?,
+                    port: words.at(1).to_owned(),
+                }
+            }
+            "peek" => {
+                let words = words(&[], &[])?;
+                words.arity(&["RUN", "PORT"], 0)?;
+                Command::Peek {
                     run: words.run(0)?,
                     port: words.at(1).to_owned(),
                 }
@@ -526,6 +565,12 @@ pub fn execute(command: &Command, client: &Client) -> Result<Value, Failure> {
         Command::PutGraph { name, file } => client
             .put_graph(name, &read(file)?)
             .map(|found| json!({ "graph": name, "diagnostics": json::diagnostics(&found) })),
+        Command::DeleteGraph { name } => {
+            client.delete_graph(name).map(|()| json!({ "graph": name }))
+        }
+        Command::RenameGraph { from, to } => client
+            .rename_graph(from, to)
+            .map(|()| json!({ "from": from, "to": to })),
         Command::MakePlan { graph, out, config } => {
             let (hash, bytes) = client
                 .make_plan(graph, config.clone())
@@ -557,6 +602,7 @@ pub fn execute(command: &Command, client: &Client) -> Result<Value, Failure> {
             .step(*run, *count)
             .map(|summary| json::stepped(&summary)),
         Command::Take { run, port } => client.take(*run, port).map(|value| json::typed(&value)),
+        Command::Peek { run, port } => client.peek(*run, port).map(|value| json::typed(&value)),
         Command::Reload { run, graph } => client
             .reload(*run, graph)
             .map(|report| json::carry(&report)),

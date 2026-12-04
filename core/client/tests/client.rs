@@ -98,7 +98,7 @@ fn reply_for(request: &Request, sub: u64) -> Result<Reply, ServiceError> {
             ticks: *count,
             ..StepSummary::default()
         }),
-        Op::Take { .. } => Reply::Value(Some(TypedValue::new(
+        Op::Take { .. } | Op::Peek { .. } => Reply::Value(Some(TypedValue::new(
             WireType::Scalar(daedalus_types::Scalar::U32),
             WireValue::U32(42),
         ))),
@@ -115,7 +115,11 @@ fn reply_for(request: &Request, sub: u64) -> Result<Reply, ServiceError> {
             misses: 3,
         })),
         Op::Trace { .. } => Reply::Trace(Vec::new()),
-        Op::Unwatch { .. } | Op::Cancel { .. } | Op::Cache { .. } => Reply::Ack,
+        Op::Unwatch { .. }
+        | Op::Cancel { .. }
+        | Op::Cache { .. }
+        | Op::DeleteGraph { .. }
+        | Op::RenameGraph { .. } => Reply::Ack,
         other => {
             return Err(ServiceError::new(
                 ErrorCode::Unsupported,
@@ -344,6 +348,8 @@ fn every_op_has_a_typed_method() {
     assert_eq!(tools.take_out_plugin("demo").unwrap().name, "demo");
     assert!(tools.put_graph("g", "{}").unwrap().is_empty());
     assert!(tools.patch_graph("g", "{}").unwrap().is_empty());
+    tools.rename_graph("g", "g2").unwrap();
+    tools.delete_graph("g2").unwrap();
     assert_eq!(tools.plan("g", PlanOptions::default()).unwrap().hash, 9);
     let (hash, bytes) = tools.make_plan("g", StartConfig::default()).unwrap();
     assert_eq!((hash, bytes), (1, b"g".to_vec()));
@@ -358,6 +364,8 @@ fn every_op_has_a_typed_method() {
     assert_eq!(tools.step(run, 5).unwrap().ticks, 5);
     let taken = tools.take(run, "out").unwrap().expect("a value");
     assert_eq!(taken.value, WireValue::U32(42));
+    let peeked = tools.peek(run, "out").unwrap().expect("a value");
+    assert_eq!(peeked.value, WireValue::U32(42));
     let watch = tools.watch(WatchTarget::Run(run), EventKinds::ALL).unwrap();
     tools.reload(run, "g").unwrap();
     tools.cancel(run).unwrap();

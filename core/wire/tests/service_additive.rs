@@ -255,9 +255,9 @@ fn a_take_out_sent_to_a_host_built_before_it_is_answered_unsupported_and_named()
     // What a host built before it does with the body: op 20 is past its last, so its decode
     // refuses it as an op it doesn't have, as this side refuses one past its own last.
     let mut older = body.clone();
-    older[at] = 21;
+    older[at] = 24;
     let refused = ClientMsg::decode(&older, &schema).expect_err("an op the host doesn't have");
-    assert_eq!(refused, WireError::UnknownOp(21));
+    assert_eq!(refused, WireError::UnknownOp(24));
     assert_eq!(ClientMsg::request_id(&body), Some(41));
     let error = ServiceError::from_wire(&WireError::UnknownOp(20));
     assert_eq!(error.code, ErrorCode::Unsupported);
@@ -311,7 +311,8 @@ fn a_telemetry_answer_that_ends_at_its_rows_reads_as_no_metrics() {
         result: Ok(Reply::Inspection(Inspection::Telemetry(info.clone()))),
     });
     let whole = message.encode(&schema).expect("encode");
-    let tail = 12 + row.wire_len().expect("length");
+    // Record len (4) + list count (4) + row + metrics_omitted (4) + elapsed_ns (8) + timed_tick_ns (8).
+    let tail = 28 + row.wire_len().expect("length");
     let first_version = &whole[..whole.len() - tail];
     let mut without = info;
     without.metrics.clear();

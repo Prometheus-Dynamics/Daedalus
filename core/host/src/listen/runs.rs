@@ -1,19 +1,23 @@
 //! A run: one loaded graph the host holds. It is stepped by whoever asks, one tick at a time, so
 //! a cancel from another client lands between two ticks, or inside one through the cancel word.
 
+use std::collections::BTreeMap;
 use std::string::String;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 use std::vec::Vec;
 
 use daedalus_runner::owned_run::CancelHandle;
 use daedalus_runner::{RunError, TickReport};
 use daedalus_wire::service::{
     ErrorCode, FaultEvent, MetricRow, PortInfo, RunBrief, RunId, RunInfo, RunState, ServiceError,
-    StartConfig, TelemetryInfo, TelemetryLevel, TelemetryRow, telemetry_answer_len,
+    StartConfig, TelemetryInfo, TelemetryLevel, TelemetryRow, TypedValue, telemetry_answer_len,
 };
 
 use super::lock;
+use super::values::WireCodecs;
 use crate::{Dir, HostError, Level, LoadedHost, Telemetry};
 
 /// The most ticks of overhead a run may keep, `StartConfig::overhead_window`. A window keeps one
@@ -31,6 +35,7 @@ pub const TELEMETRY_BYTES: usize = 1024 * 1024;
 pub(crate) struct Run {
     pub(crate) host: LoadedHost,
     pub(crate) config: StartConfig,
+    pub(crate) started: Instant,
     pub(crate) tick: u64,
     pub(crate) step_calls: u64,
     pub(crate) faults: u64,
@@ -45,10 +50,33 @@ pub(crate) struct RunEntry {
     /// The backends the run's steps were compiled by, sorted: what a plugin's take-out is
     /// refused over. Set under the engine's lock, where the run starts and reloads.
     pub(crate) uses: Mutex<Vec<String>>,
+    /// The active run's served plan explanation JSON, captured at start and reload.
+    pub(crate) plan_explain: Mutex<Option<String>>,
+    /// Output ports (name -> type_key) cached at start and reload so `peek` on an auto-stepping
+    /// run validates the port without contending on `self.run`.
+    pub(crate) output_ports: Mutex<BTreeMap<String, String>>,
+    /// Latest wire-encoded value observed on each output port, for non-destructive `peek`.
+    pub(crate) latest: Mutex<BTreeMap<String, TypedValue>>,
+    /// True when this run is driven continuously by its background driver thread.
+    pub(crate) auto_step: bool,
     cancel: CancelHandle,
     cancelled: AtomicBool,
     stopped: AtomicBool,
+    /// Set by `StopMode::Drain` to ask the background driver thread to exit cleanly before drain
+    /// ticks run, without raising the run's cancel word.
+    driver_paused: AtomicBool,
+    wake_lock: Mutex<u64>,
+    wake_cv: Condvar,
+    pub(crate) driver: Mutex<Option<JoinHandle<()>>>,
     pub(crate) run: Mutex<Run>,
+}
+
+fn collect_output_ports(host: &mut LoadedHost) -> BTreeMap<String, String> {
+    host.host()
+        .port_infos()
+        .filter(|info| info.dir == Dir::Output)
+        .map(|info| (String::from(info.name), String::from(info.type_key)))
+        .collect()
 }
 
 fn level(level: TelemetryLevel) -> Level {
@@ -71,26 +99,85 @@ impl RunEntry {
         id: RunId,
         session: &str,
         graph: &str,
-        host: LoadedHost,
+        mut host: LoadedHost,
         config: StartConfig,
         uses: Vec<String>,
+        plan_explain: Option<String>,
     ) -> RunEntry {
+        let output_ports = collect_output_ports(&mut host);
+        let auto_step = config.auto_step;
+        let cancel = host.cancel_handle();
         RunEntry {
             id,
             session: String::from(session),
             graph: Mutex::new(String::from(graph)),
             uses: Mutex::new(uses),
-            cancel: host.cancel_handle(),
+            plan_explain: Mutex::new(plan_explain),
+            output_ports: Mutex::new(output_ports),
+            latest: Mutex::new(BTreeMap::new()),
+            auto_step,
+            cancel,
             cancelled: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
+            driver_paused: AtomicBool::new(false),
+            wake_lock: Mutex::new(0),
+            wake_cv: Condvar::new(),
+            driver: Mutex::new(None),
             run: Mutex::new(Run {
                 host,
                 config,
+                started: Instant::now(),
                 tick: 0,
                 step_calls: 0,
                 faults: 0,
                 skipped: 0,
             }),
+        }
+    }
+
+    pub(crate) fn refresh_output_ports(&self, host: &mut LoadedHost) {
+        *lock(&self.output_ports) = collect_output_ports(host);
+        lock(&self.latest).clear();
+    }
+
+    /// Wakes a waiting background driver thread immediately (e.g. after a feed, reload, cancel or
+    /// stop).
+    pub(crate) fn wake(&self) {
+        let mut generation = lock(&self.wake_lock);
+        *generation = generation.wrapping_add(1);
+        self.wake_cv.notify_all();
+    }
+
+    /// Waits until [`wake`](Self::wake) advances the generation past `*seen`, or `timeout` elapses.
+    pub(crate) fn wait_wake(&self, seen: &mut u64, timeout: Duration) {
+        let guard = lock(&self.wake_lock);
+        if *guard != *seen {
+            *seen = *guard;
+            return;
+        }
+        let (guard, _) = self
+            .wake_cv
+            .wait_timeout(guard, timeout)
+            .unwrap_or_else(|poison| poison.into_inner());
+        *seen = *guard;
+    }
+
+    /// Asks the background driver thread to exit without cancelling the run.
+    pub(crate) fn pause_driver(&self) {
+        self.driver_paused.store(true, Ordering::SeqCst);
+        self.wake();
+    }
+
+    pub(crate) fn driver_should_stop(&self) -> bool {
+        self.driver_paused.load(Ordering::SeqCst)
+            || self.cancelled.load(Ordering::SeqCst)
+            || self.stopped.load(Ordering::SeqCst)
+    }
+
+    /// Waits for the background driver thread (if any) to exit.
+    pub(crate) fn join_driver(&self) {
+        if let Some(handle) = lock(&self.driver).take() {
+            let _ = handle.join();
         }
     }
 
@@ -135,16 +222,69 @@ impl RunEntry {
     pub(crate) fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
         self.cancel.cancel();
+        self.wake();
     }
 
     pub(crate) fn mark_stopped(&self) {
         self.stopped.store(true, Ordering::SeqCst);
+        self.wake();
     }
 
     /// Runs one tick at the host time `now_ns`.
     pub(crate) fn tick(&self, now_ns: u64) -> Result<Ticked, ServiceError> {
         self.live()?;
         let mut run = lock(&self.run);
+        self.tick_locked(&mut run, now_ns)
+    }
+
+    /// Runs one tick for an auto-stepping run and snapshots the newest value of any host output
+    /// port that produced output on this tick so concurrent `peek` callers read it without
+    /// starving each other or contending with the tick loop.
+    pub(crate) fn tick_and_capture(
+        &self,
+        now_ns: u64,
+        codecs: &WireCodecs,
+    ) -> Result<Ticked, ServiceError> {
+        self.live()?;
+        let mut run = lock(&self.run);
+        run.host.host().wake_queued_inputs();
+        let ticked = self.tick_locked(&mut run, now_ns)?;
+        let host = run.host.host();
+        let has_output = host
+            .port_infos()
+            .any(|info| info.dir == Dir::Output && info.queued > 0);
+        if !has_output {
+            return Ok(ticked);
+        }
+        let ready: Vec<(String, String)> = host
+            .port_infos()
+            .filter(|info| info.dir == Dir::Output && info.queued > 0)
+            .map(|info| (String::from(info.name), String::from(info.type_key)))
+            .collect();
+        let mut updates = Vec::with_capacity(ready.len());
+        for (port, type_key) in ready {
+            let mut last = None;
+            while let Ok(Some(value)) = host.take_value(&port) {
+                last = Some(value);
+            }
+            if let Some(value) = last
+                && let Some(codec) = codecs.get(&type_key)
+                && let Some(wire) = (codec.read)(&value)
+            {
+                updates.push((port, TypedValue::new(codec.ty.clone(), wire)));
+            }
+        }
+        drop(run);
+        if !updates.is_empty() {
+            let mut latest = lock(&self.latest);
+            for (port, typed) in updates {
+                latest.insert(port, typed);
+            }
+        }
+        Ok(ticked)
+    }
+
+    fn tick_locked(&self, run: &mut Run, now_ns: u64) -> Result<Ticked, ServiceError> {
         run.host.host().set_clock(now_ns);
         let report = match run.host.step() {
             Ok(report) => report,
@@ -219,12 +359,14 @@ impl RunEntry {
             session: self.session.clone(),
             graph: lock(&self.graph).clone(),
             state: self.state(),
+            auto_step: self.auto_step,
         }
     }
 
     pub(crate) fn info(&self) -> RunInfo {
         let state = self.state();
         let graph = lock(&self.graph).clone();
+        let plan_explain = lock(&self.plan_explain).clone();
         let mut run = lock(&self.run);
         let ports = run
             .host
@@ -245,6 +387,8 @@ impl RunEntry {
             faults: run.faults,
             ports,
             nodes: run.host.node_keys().map(String::from).collect(),
+            plan_explain,
+            auto_step: self.auto_step,
         }
     }
 
@@ -253,6 +397,8 @@ impl RunEntry {
     pub(crate) fn telemetry(&self, budget: usize) -> Result<TelemetryInfo, ServiceError> {
         let mut run = lock(&self.run);
         let wanted = run.config.telemetry;
+        let elapsed_ns = u64::try_from(run.started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        let timed_tick_ns = run.host.timed_tick_ns();
         let covers: Vec<Vec<String>> = run
             .host
             .covers
@@ -274,6 +420,10 @@ impl RunEntry {
                 timed_runs: row.timed_runs,
                 time_ns: row.time_ns,
                 bytes: row.bytes,
+                p50_ns: row.p50_ns,
+                p90_ns: row.p90_ns,
+                p99_ns: row.p99_ns,
+                max_ns: row.max_ns,
             })
             .collect();
         let mut info = TelemetryInfo {
@@ -284,6 +434,8 @@ impl RunEntry {
             faults: run.faults,
             skipped: run.skipped,
             rows,
+            elapsed_ns,
+            timed_tick_ns,
             ..TelemetryInfo::default()
         };
         // Metrics come at the detailed level and above, and only for a run loaded to keep them.

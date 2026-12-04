@@ -168,6 +168,12 @@ pub struct RunInfo {
     pub faults: u64,
     pub ports: Vec<PortInfo>,
     pub nodes: Vec<String>,
+    /// The active run's plan explanation JSON (per-edge conversions, transfers, in-place status
+    /// and concerns), when planned on this host. `None` for a made plan bound without the
+    /// planner or from a server built before this field.
+    pub plan_explain: Option<String>,
+    /// True when the run is driven continuously by the host's background runner.
+    pub auto_step: bool,
 }
 
 impl RunInfo {
@@ -186,29 +192,52 @@ impl RunInfo {
                     out.str(&port.type_key)
                 })
             })?;
-            put_strs(out, &self.nodes)
+            put_strs(out, &self.nodes)?;
+            put_opt_str(out, &self.plan_explain)?;
+            out.bool(self.auto_step);
+            Ok(())
         })
     }
 
     fn decode(input: &mut Reader<'_>) -> Result<RunInfo, WireError> {
         input.record(|input| {
-            Ok(RunInfo {
-                run: input.u64()?,
-                session: input.str()?,
-                graph: input.str()?,
-                state: RunState::decode(input)?,
-                tick: input.u64()?,
-                faults: input.u64()?,
-                ports: get_list(input, |input| {
-                    input.record(|input| {
-                        Ok(PortInfo {
-                            name: input.str()?,
-                            input: flag(input, "port direction")?,
-                            type_key: input.str()?,
-                        })
+            let run = input.u64()?;
+            let session = input.str()?;
+            let graph = input.str()?;
+            let state = RunState::decode(input)?;
+            let tick = input.u64()?;
+            let faults = input.u64()?;
+            let ports = get_list(input, |input| {
+                input.record(|input| {
+                    Ok(PortInfo {
+                        name: input.str()?,
+                        input: flag(input, "port direction")?,
+                        type_key: input.str()?,
                     })
-                })?,
-                nodes: get_strs(input)?,
+                })
+            })?;
+            let nodes = get_strs(input)?;
+            let plan_explain = if input.more() {
+                get_opt_str(input)?
+            } else {
+                None
+            };
+            let auto_step = if input.more() {
+                flag(input, "auto step flag")?
+            } else {
+                false
+            };
+            Ok(RunInfo {
+                run,
+                session,
+                graph,
+                state,
+                tick,
+                faults,
+                ports,
+                nodes,
+                plan_explain,
+                auto_step,
             })
         })
     }
@@ -239,6 +268,12 @@ pub struct TelemetryRow {
     pub timed_runs: u32,
     pub time_ns: u64,
     pub bytes: u64,
+    /// Per-step timing percentiles and exact maximum over timed runs, in nanoseconds. All zero
+    /// when the run has no probe or from a server built before them.
+    pub p50_ns: u64,
+    pub p90_ns: u64,
+    pub p99_ns: u64,
+    pub max_ns: u64,
 }
 
 /// A run's telemetry.
@@ -261,6 +296,11 @@ pub struct TelemetryInfo {
     /// budget. The rows sent and this count add up to every metric row the run has. Zero when
     /// nothing was left out, and always zero from a server built before metrics.
     pub metrics_omitted: u32,
+    /// Wall-clock nanoseconds since the run started (or last reloaded). Zero from an older server.
+    pub elapsed_ns: u64,
+    /// Sum of timed tick durations across the run, in nanoseconds, for computing each step's
+    /// share of frame time. Zero when the probe is off or from an older server.
+    pub timed_tick_ns: u64,
 }
 
 /// The host as a whole.
@@ -281,6 +321,8 @@ pub struct RunBrief {
     pub session: String,
     pub graph: String,
     pub state: RunState,
+    /// True when the run is driven continuously by the host's background runner.
+    pub auto_step: bool,
 }
 
 /// What an inspect found. A later build may add kinds, so a match needs a wildcard arm.
@@ -341,6 +383,10 @@ impl Inspection {
                         out.u32(row.timed_runs);
                         out.u64(row.time_ns);
                         out.u64(row.bytes);
+                        out.u64(row.p50_ns);
+                        out.u64(row.p90_ns);
+                        out.u64(row.p99_ns);
+                        out.u64(row.max_ns);
                         Ok(())
                     })
                 })?;
@@ -356,6 +402,7 @@ impl Inspection {
                         out.str(&run.session)?;
                         out.str(&run.graph)?;
                         out.u8(run.state as u8);
+                        out.bool(run.auto_step);
                         Ok(())
                     })
                 })?;
@@ -407,6 +454,12 @@ impl Inspection {
                                 row.time_ns = input.u64()?;
                                 row.bytes = input.u64()?;
                             }
+                            if input.more() {
+                                row.p50_ns = input.u64()?;
+                                row.p90_ns = input.u64()?;
+                                row.p99_ns = input.u64()?;
+                                row.max_ns = input.u64()?;
+                            }
                             Ok(row)
                         })
                     })?,
@@ -420,11 +473,21 @@ impl Inspection {
                 graphs: get_strs(input)?,
                 runs: get_list(input, |input| {
                     input.record(|input| {
+                        let run = input.u64()?;
+                        let session = input.str()?;
+                        let graph = input.str()?;
+                        let state = RunState::decode(input)?;
+                        let auto_step = if input.more() {
+                            flag(input, "auto step flag")?
+                        } else {
+                            false
+                        };
                         Ok(RunBrief {
-                            run: input.u64()?,
-                            session: input.str()?,
-                            graph: input.str()?,
-                            state: RunState::decode(input)?,
+                            run,
+                            session,
+                            graph,
+                            state,
+                            auto_step,
                         })
                     })
                 })?,

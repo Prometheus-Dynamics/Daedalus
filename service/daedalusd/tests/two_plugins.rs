@@ -15,7 +15,7 @@ use daedalus_graph::{
     EdgeDoc, EdgePolicyDoc, GraphBody, GraphDoc, NodeDoc, NodeKindDoc, PortRefDoc,
 };
 use daedalus_wire::service::{
-    ErrorCode, InspectTarget, Inspection, OpKind, StartConfig, StopMode, TypedValue,
+    ErrorCode, InspectTarget, Inspection, OpKind, StartConfig, StopMode, TelemetryLevel, TypedValue,
 };
 use daedalus_wire::{WireType, WireValue};
 
@@ -422,4 +422,330 @@ fn a_daemon_exchanges_refused_foreign_handle_across_two_cdylib_plugins() {
         .unwrap();
     assert!(taken_a.library_closed, "producer library closed cleanly");
     assert!(taken_b.library_closed, "consumer library closed cleanly");
+}
+
+#[test]
+fn a_daemon_auto_steps_two_cdylib_plugins_with_heatmap_plan_explain_and_peek() {
+    let producer = build_fixture(
+        "../../testing/fixtures/dylib-foreign/Cargo.toml",
+        "dylib-foreign-fixture",
+        "daedalus_dylib_foreign_fixture",
+    );
+    let consumer = build_fixture(
+        "../../testing/fixtures/dylib-foreign-consumer/Cargo.toml",
+        "dylib-foreign-consumer",
+        "daedalus_dylib_foreign_consumer_fixture",
+    );
+
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("two-plugins-live-heatmap");
+    let _ = std::fs::remove_dir_all(&dir);
+    let plugins_dir = dir.join("plugins");
+    std::fs::create_dir_all(&plugins_dir).unwrap();
+    let suffix = std::env::consts::DLL_SUFFIX;
+    std::fs::copy(&producer, plugins_dir.join(format!("producer{suffix}"))).unwrap();
+    std::fs::copy(&consumer, plugins_dir.join(format!("consumer{suffix}"))).unwrap();
+
+    let socket = dir.join("d.sock");
+    let config = dir.join("daedalusd.toml");
+    let text = format!(
+        "listen = [\"unix:{}\"]\nplugin_dir = \"{}\"\n",
+        socket.display(),
+        plugins_dir.display()
+    );
+    std::fs::write(&config, text).unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_daedalusd"))
+        .arg("--config")
+        .arg(&config)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(File::create(dir.join("daedalusd.log")).unwrap())
+        .spawn()
+        .expect("daedalusd starts");
+    let mut daemon = Daemon(child);
+    let deadline = Instant::now() + Duration::from_secs(300);
+    let client_a = loop {
+        if let Ok(Some(status)) = daemon.0.try_wait() {
+            panic!("daedalusd exited early: {status:?}");
+        }
+        if let Ok(client) = Client::connect(Endpoint::unix(&socket), Options::default()) {
+            break client;
+        }
+        assert!(Instant::now() < deadline, "the daemon never listened");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let client_b = Client::connect(Endpoint::unix(&socket), Options::default()).unwrap();
+
+    let foreign_chain = chain(
+        &[
+            ("foreign.make_refused", "in", "out"),
+            ("foreign_consumer.read_refused", "in", "out"),
+        ],
+        "u32",
+    );
+    assert!(
+        client_a
+            .put_graph("live_foreign", &foreign_chain)
+            .unwrap()
+            .is_empty()
+    );
+    let run = client_a
+        .start(
+            "live_foreign",
+            StartConfig {
+                fifo_capacity: 256,
+                telemetry: TelemetryLevel::Detailed,
+                overhead_window: 2048,
+                unmerged: true,
+                auto_step: true,
+                ..StartConfig::default()
+            },
+        )
+        .unwrap();
+
+    // Active run inspection reports auto_step=true and zero-transfer foreign-handle edge explain.
+    let run_info = match client_a.inspect(InspectTarget::Run(run)).unwrap() {
+        Inspection::Run(info) => info,
+        other => panic!("expected run info, got {other:?}"),
+    };
+    assert!(run_info.auto_step);
+    let explain = run_info.plan_explain.as_deref().expect("plan_explain");
+    assert!(explain.contains("\"edges\""), "{explain}");
+    assert!(explain.contains("foreign.make_refused"), "{explain}");
+    assert!(
+        explain.contains("foreign_consumer.read_refused"),
+        "{explain}"
+    );
+    assert!(explain.contains("\"transfer\": []"), "{explain}");
+    assert!(explain.contains("\"conversion\": []"), "{explain}");
+    assert!(explain.contains("\"in_place\": true"), "{explain}");
+
+    // Feed 200 inputs without calling step(); auto_step drives the pipeline continuously.
+    for i in 0..200u32 {
+        client_a.feed(run, "in", u32_value(i)).unwrap();
+    }
+    let wait_deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Inspection::Telemetry(info) =
+            client_a.inspect(InspectTarget::Telemetry(run)).unwrap()
+            && info.rows.iter().all(|row| row.timed_runs >= 200)
+        {
+            assert!(info.elapsed_ns > 0 && info.timed_tick_ns > 0);
+            let heatmap = info.heatmap();
+            assert_eq!(
+                heatmap.len(),
+                2,
+                "unmerged 2-node plugin graph: {heatmap:?}"
+            );
+            for row in &heatmap {
+                assert!(row.avg_us > 0.0, "{row:?}");
+                assert!(
+                    row.p50_us <= row.p90_us
+                        && row.p90_us <= row.p99_us
+                        && row.p99_us <= row.max_us,
+                    "{row:?}"
+                );
+                assert!(row.pct_of_tick > 0.0, "{row:?}");
+                assert!(row.runs_per_sec > 0.0, "{row:?}");
+            }
+            break;
+        }
+        assert!(
+            Instant::now() < wait_deadline,
+            "auto_step processed all 200 inputs"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    // Both clients peek the latest output non-destructively.
+    let peek_a = client_a.peek(run, "out").unwrap().expect("peek_a");
+    let peek_b = client_b.peek(run, "out").unwrap().expect("peek_b");
+    assert_eq!(peek_a, peek_b);
+    match peek_a.value {
+        WireValue::U32(encoded) => assert_eq!(encoded >> 24, 5),
+        other => panic!("expected u32, got {other:?}"),
+    }
+
+    // Rename & delete graph live while run is active.
+    client_a
+        .rename_graph("live_foreign", "live_foreign_v2")
+        .unwrap();
+    client_a.delete_graph("live_foreign_v2").unwrap();
+
+    // Stop joins background driver cleanly so both plugin libraries close immediately on take-out.
+    client_a.stop(run, StopMode::Drain).unwrap();
+    let taken_a = client_a.take_out_plugin("dylib-foreign-fixture").unwrap();
+    let taken_b = client_a
+        .take_out_plugin("dylib-foreign-consumer-fixture")
+        .unwrap();
+    assert!(taken_a.library_closed, "producer library closed cleanly");
+    assert!(taken_b.library_closed, "consumer library closed cleanly");
+}
+
+#[test]
+#[ignore = "throughput and latency benchmark; run with --release -- --ignored --nocapture"]
+fn bench_two_cdylib_plugin_foreign_handle_throughput() {
+    let build_release = |manifest_rel: &str, dir: &str, lib: &str| -> PathBuf {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(manifest_rel);
+        let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join(dir);
+        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+        let status = Command::new(cargo)
+            .args(["build", "-q", "--release", "--manifest-path"])
+            .arg(source)
+            .arg("--target-dir")
+            .arg(&target)
+            .status()
+            .expect("cargo runs");
+        assert!(status.success(), "{lib} builds");
+        library(&target.join("release"), lib)
+    };
+    let producer = build_release(
+        "../../testing/fixtures/dylib-foreign/Cargo.toml",
+        "dylib-foreign-fixture-rel",
+        "daedalus_dylib_foreign_fixture",
+    );
+    let consumer = build_release(
+        "../../testing/fixtures/dylib-foreign-consumer/Cargo.toml",
+        "dylib-foreign-consumer-rel",
+        "daedalus_dylib_foreign_consumer_fixture",
+    );
+
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("two-plugins-bench");
+    let _ = std::fs::remove_dir_all(&dir);
+    let plugins_dir = dir.join("plugins");
+    std::fs::create_dir_all(&plugins_dir).unwrap();
+    let suffix = std::env::consts::DLL_SUFFIX;
+    std::fs::copy(&producer, plugins_dir.join(format!("producer{suffix}"))).unwrap();
+    std::fs::copy(&consumer, plugins_dir.join(format!("consumer{suffix}"))).unwrap();
+
+    let socket = dir.join("d.sock");
+    let config = dir.join("daedalusd.toml");
+    std::fs::write(
+        &config,
+        format!(
+            "listen = [\"unix:{}\"]\nplugin_dir = \"{}\"\n",
+            socket.display(),
+            plugins_dir.display()
+        ),
+    )
+    .unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_daedalusd"))
+        .arg("--config")
+        .arg(&config)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(File::create(dir.join("daedalusd.log")).unwrap())
+        .spawn()
+        .expect("daedalusd starts");
+    let mut daemon = Daemon(child);
+    let client = loop {
+        if let Ok(Some(status)) = daemon.0.try_wait() {
+            panic!("daedalusd exited early: {status:?}");
+        }
+        if let Ok(c) = Client::connect(Endpoint::unix(&socket), Options::default()) {
+            break c;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+
+    let foreign_chain = chain(
+        &[
+            ("foreign.make_refused", "in", "out"),
+            ("foreign_consumer.read_refused", "in", "out"),
+        ],
+        "u32",
+    );
+    client.put_graph("bench", &foreign_chain).unwrap();
+
+    // 1. Batched in-daemon execution (2,000 frames pre-queued into FIFO, processed by auto_step).
+    const FRAMES: u32 = 2_000;
+    let run = client
+        .start(
+            "bench",
+            StartConfig {
+                fifo_capacity: FRAMES + 64,
+                telemetry: TelemetryLevel::Detailed,
+                overhead_window: FRAMES + 64,
+                unmerged: true,
+                auto_step: true,
+                ..StartConfig::default()
+            },
+        )
+        .unwrap();
+    let wall_start = Instant::now();
+    for i in 0..FRAMES {
+        client.feed(run, "in", u32_value(i)).unwrap();
+    }
+    let info = loop {
+        if let Inspection::Telemetry(info) = client.inspect(InspectTarget::Telemetry(run)).unwrap()
+            && info.rows.iter().all(|r| r.timed_runs >= FRAMES)
+        {
+            break info;
+        }
+        std::thread::sleep(Duration::from_micros(200));
+    };
+    let wall_s = wall_start.elapsed().as_secs_f64();
+    let fps = f64::from(FRAMES) / wall_s;
+    let avg_tick_us = (info.timed_tick_ns as f64 / f64::from(FRAMES)) / 1_000.0;
+    use std::io::Write;
+    let mut out = std::io::stderr().lock();
+    let _ = writeln!(
+        out,
+        "BENCH_AUTO_STEP frames={FRAMES} wall_ms={:.3} fps={fps:.1} avg_tick_us={avg_tick_us:.3}",
+        wall_s * 1_000.0
+    );
+    for row in info.heatmap() {
+        let _ = writeln!(
+            out,
+            "BENCH_NODE node={} calls={} timed={} avg_us={:.3} p50_us={:.3} p90_us={:.3} p99_us={:.3} max_us={:.3} pct_of_tick={:.2} runs_per_sec={:.1}",
+            row.node_id,
+            row.calls,
+            row.timed_runs,
+            row.avg_us,
+            row.p50_us,
+            row.p90_us,
+            row.p99_us,
+            row.max_us,
+            row.pct_of_tick,
+            row.runs_per_sec
+        );
+    }
+    client.stop(run, StopMode::Immediate).unwrap();
+
+    // 2. Synchronous Unix-socket RPC loop (feed + step(1) + take) over 2,000 frames.
+    let sync_run = client
+        .start(
+            "bench",
+            StartConfig {
+                telemetry: TelemetryLevel::Detailed,
+                overhead_window: FRAMES + 64,
+                unmerged: true,
+                auto_step: false,
+                ..StartConfig::default()
+            },
+        )
+        .unwrap();
+    let mut samples_us = Vec::with_capacity(FRAMES as usize);
+    let sync_wall = Instant::now();
+    for i in 0..FRAMES {
+        let t0 = Instant::now();
+        client.feed(sync_run, "in", u32_value(i)).unwrap();
+        client.step(sync_run, 1).unwrap();
+        let _ = client.take(sync_run, "out").unwrap();
+        samples_us.push(t0.elapsed().as_nanos() as f64 / 1_000.0);
+    }
+    let sync_s = sync_wall.elapsed().as_secs_f64();
+    samples_us.sort_by(f64::total_cmp);
+    let avg = samples_us.iter().sum::<f64>() / samples_us.len() as f64;
+    let pct = |p: usize| samples_us[(p * (samples_us.len() - 1)).div_ceil(100)];
+    let _ = writeln!(
+        out,
+        "BENCH_SYNC_RPC frames={FRAMES} wall_ms={:.3} fps={:.1} avg_us={avg:.3} p50_us={:.3} p90_us={:.3} p99_us={:.3} max_us={:.3}",
+        sync_s * 1_000.0,
+        f64::from(FRAMES) / sync_s,
+        pct(50),
+        pct(90),
+        pct(99),
+        samples_us[samples_us.len() - 1],
+    );
+    client.stop(sync_run, StopMode::Immediate).unwrap();
 }

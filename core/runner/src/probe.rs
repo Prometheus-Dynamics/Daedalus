@@ -27,6 +27,11 @@ mod sum {
         pub fn set(&self, value: u64) {
             self.0.store(value, Ordering::Relaxed);
         }
+        pub fn max(&self, value: u64) {
+            if value > self.0.load(Ordering::Relaxed) {
+                self.0.fetch_max(value, Ordering::Relaxed);
+            }
+        }
     }
 }
 
@@ -49,6 +54,16 @@ mod sum {
         pub fn set(&self, value: u64) {
             self.0.set(value as u32);
         }
+        pub fn max(&self, value: u64) {
+            let capped = if value > u64::from(u32::MAX) {
+                u32::MAX
+            } else {
+                value as u32
+            };
+            if capped > self.0.get() {
+                self.0.set(capped);
+            }
+        }
     }
 }
 
@@ -57,13 +72,49 @@ use sum::Sum;
 /// Log-scale buckets of a step's run time: bucket `i` counts runs under `2^(i+8)` ns.
 pub const HISTOGRAM_BUCKETS: usize = 16;
 
-/// One step's figures: how long its runs took, as a histogram and a sum, and the bytes it
+/// Sub-log2 histogram resolution: 24 octaves (64 ns .. 2.15 s), 4 linear sub-buckets per octave.
+const FINE_OCTAVES: usize = 24;
+const SUB_BUCKETS: usize = 4;
+const FINE_BUCKETS: usize = FINE_OCTAVES * SUB_BUCKETS;
+
+#[inline(always)]
+fn fine_bucket(nanos: u64) -> usize {
+    if nanos < 256 {
+        (nanos >> 6) as usize
+    } else {
+        let k = 63 - nanos.leading_zeros();
+        let octave = (k - 7) as usize;
+        if octave >= FINE_OCTAVES {
+            FINE_BUCKETS - 1
+        } else {
+            let sub = ((nanos >> (k - 2)) & 3) as usize;
+            octave * SUB_BUCKETS + sub
+        }
+    }
+}
+
+fn fine_midpoint_ns(index: usize) -> u64 {
+    let octave = index / SUB_BUCKETS;
+    let sub = (index % SUB_BUCKETS) as u64;
+    if octave == 0 {
+        sub * 64 + 32
+    } else {
+        let k = octave as u32 + 7;
+        let base = 1u64 << k;
+        let step = 1u64 << (k - 2);
+        base + sub * step + (step >> 1)
+    }
+}
+
+/// One step's figures: how long its runs took, as a histogram, max and sum, and the bytes it
 /// published. They cost a step one clock read and three additions when its tick is timed, and
 /// one addition for each output it publishes. Nothing here allocates.
 pub struct StepHistogram {
-    buckets: [Sum; HISTOGRAM_BUCKETS],
+    buckets: [Sum; FINE_BUCKETS],
     /// The time of every timed run, added up.
     total: Sum,
+    /// The longest single timed run, in nanoseconds.
+    max: Sum,
     /// The lengths of the values the step published, added up.
     bytes: Sum,
 }
@@ -80,6 +131,14 @@ pub struct StepFigures {
     /// value handed on by reference counts its length and is not copied. A typed value, whose
     /// size the runner doesn't know, counts as nothing.
     pub bytes: u64,
+    /// Approximate 50th percentile duration of a timed run, in nanoseconds.
+    pub p50_ns: u64,
+    /// Approximate 90th percentile duration of a timed run, in nanoseconds.
+    pub p90_ns: u64,
+    /// Approximate 99th percentile duration of a timed run, in nanoseconds.
+    pub p99_ns: u64,
+    /// Exact maximum duration of a timed run, in nanoseconds.
+    pub max_ns: u64,
 }
 
 impl Default for StepHistogram {
@@ -91,30 +150,71 @@ impl Default for StepHistogram {
 impl StepHistogram {
     pub const fn new() -> StepHistogram {
         StepHistogram {
-            buckets: [const { Sum::new() }; HISTOGRAM_BUCKETS],
+            buckets: [const { Sum::new() }; FINE_BUCKETS],
             total: Sum::new(),
+            max: Sum::new(),
             bytes: Sum::new(),
         }
     }
 
     fn record(&self, nanos: u64) {
-        let bucket = ((64 - (nanos >> 8).leading_zeros()) as usize).min(HISTOGRAM_BUCKETS - 1);
-        self.buckets[bucket].add(1);
+        self.buckets[fine_bucket(nanos)].add(1);
         self.total.add(nanos);
+        self.max.max(nanos);
     }
 
     /// The step's figures as of now.
     pub fn figures(&self) -> StepFigures {
+        let mut fine = [0u32; FINE_BUCKETS];
+        let mut total = 0u64;
+        for (dst, src) in fine.iter_mut().zip(&self.buckets) {
+            let count = src.get() as u32;
+            *dst = count;
+            total += u64::from(count);
+        }
+        let max_ns = self.max.get();
+        let percentile = |pct: u64| -> u64 {
+            if total == 0 {
+                return 0;
+            }
+            let target = total.saturating_mul(pct).div_ceil(100).max(1);
+            let mut seen = 0u64;
+            for (index, &count) in fine.iter().enumerate() {
+                seen += u64::from(count);
+                if seen >= target {
+                    return fine_midpoint_ns(index).min(max_ns);
+                }
+            }
+            max_ns
+        };
+        let p50_ns = percentile(50);
+        let p90_ns = percentile(90).max(p50_ns);
+        let p99_ns = percentile(99).max(p90_ns);
         StepFigures {
-            timed_runs: self.counts().iter().sum(),
+            timed_runs: u32::try_from(total).unwrap_or(u32::MAX),
             time_ns: self.total.get(),
             bytes: self.bytes.get(),
+            p50_ns,
+            p90_ns,
+            p99_ns,
+            max_ns,
         }
     }
 
-    /// The counts, one per bucket.
+    /// The counts, one per coarse log2 bucket.
     pub fn counts(&self) -> [u32; HISTOGRAM_BUCKETS] {
-        core::array::from_fn(|at| self.buckets[at].get() as u32)
+        core::array::from_fn(|octave| {
+            let start = octave * SUB_BUCKETS;
+            let end = if octave + 1 == HISTOGRAM_BUCKETS {
+                FINE_BUCKETS
+            } else {
+                start + SUB_BUCKETS
+            };
+            self.buckets[start..end]
+                .iter()
+                .map(|slot| slot.get() as u32)
+                .sum()
+        })
     }
 }
 
@@ -513,7 +613,7 @@ impl<'a> Runner<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::ticks_to_ns;
+    use super::{StepHistogram, ticks_to_ns};
 
     #[test]
     fn a_counter_at_54_mhz_reads_in_nanoseconds_to_within_one() {
@@ -526,5 +626,36 @@ mod tests {
             assert!(ns >= last, "monotonic at {ticks}");
             last = ns;
         }
+    }
+
+    #[test]
+    fn step_histogram_reports_monotonic_percentiles_and_exact_max() {
+        let histogram = StepHistogram::new();
+        assert_eq!(histogram.figures().max_ns, 0);
+        // 50 samples at 1_000 ns, 40 at 10_000 ns, 9 at 100_000 ns, 1 outlier at 2_500_000 ns.
+        for _ in 0..50 {
+            histogram.record(1_000);
+        }
+        for _ in 0..40 {
+            histogram.record(10_000);
+        }
+        for _ in 0..9 {
+            histogram.record(100_000);
+        }
+        histogram.record(2_500_000);
+        let fig = histogram.figures();
+        assert_eq!(fig.timed_runs, 100);
+        assert_eq!(fig.max_ns, 2_500_000);
+        assert!(fig.p50_ns <= fig.p90_ns && fig.p90_ns <= fig.p99_ns && fig.p99_ns <= fig.max_ns);
+        // P50 around 1_000 ns (within 15%), P90 around 10_000 ns, P99 around 100_000 ns.
+        assert!((800..=1_200).contains(&fig.p50_ns), "p50={}", fig.p50_ns);
+        assert!((8_000..=12_000).contains(&fig.p90_ns), "p90={}", fig.p90_ns);
+        assert!(
+            (80_000..=120_000).contains(&fig.p99_ns),
+            "p99={}",
+            fig.p99_ns
+        );
+        // Coarse counts sum to the exact same total.
+        assert_eq!(histogram.counts().iter().sum::<u32>(), 100);
     }
 }

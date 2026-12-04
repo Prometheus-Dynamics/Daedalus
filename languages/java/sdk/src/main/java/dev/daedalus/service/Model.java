@@ -32,7 +32,11 @@ public final class Model {
     public record TraceEntry(long seq, long id, String session, OpKind op, String target, ErrorCode error) {}
 
     /** One run in a host listing. */
-    public record RunBrief(long run, String session, String graph, RunState state) {}
+    public record RunBrief(long run, String session, String graph, RunState state, boolean autoStep) {
+        public RunBrief(long run, String session, String graph, RunState state) {
+            this(run, session, graph, state, false);
+        }
+    }
 
     /** What an inspect found. */
     public sealed interface Inspection {
@@ -41,7 +45,13 @@ public final class Model {
 
         /** One run. */
         record Run(long run, String session, String graph, RunState state, long tick, long faults,
-                   List<Port> ports, List<String> nodes) implements Inspection {}
+                   List<Port> ports, List<String> nodes, String planExplain, boolean autoStep)
+            implements Inspection {
+            public Run(long run, String session, String graph, RunState state, long tick, long faults,
+                       List<Port> ports, List<String> nodes) {
+                this(run, session, graph, state, tick, faults, ports, nodes, null, false);
+            }
+        }
 
         /** A stored graph's JSON. */
         record Graph(String name, String json) implements Inspection {}
@@ -51,17 +61,29 @@ public final class Model {
 
         /** One step's record in a run's telemetry. */
         record Row(long step, List<String> nodes, long calls, long failures, boolean backingOff, boolean disabled,
-                   boolean autoOff, long timedRuns, long timeNs, long bytes) {}
+                   boolean autoOff, long timedRuns, long timeNs, long bytes,
+                   long p50Ns, long p90Ns, long p99Ns, long maxNs) {
+            public Row(long step, List<String> nodes, long calls, long failures, boolean backingOff, boolean disabled,
+                       boolean autoOff, long timedRuns, long timeNs, long bytes) {
+                this(step, nodes, calls, failures, backingOff, disabled, autoOff, timedRuns, timeNs, bytes, 0, 0, 0, 0);
+            }
+        }
 
         /** One metric reported by a node body in a run's telemetry. */
         record MetricRow(String node, String name, String unit, long sum, long count, long max) {}
 
         /** A run's telemetry. */
         record Telemetry(long run, TelemetryLevel level, long tick, long stepCalls, long faults, long skipped,
-                         List<Row> rows, List<MetricRow> metrics, long metricsOmitted) implements Inspection {
+                         List<Row> rows, List<MetricRow> metrics, long metricsOmitted,
+                         long elapsedNs, long timedTickNs) implements Inspection {
+            public Telemetry(long run, TelemetryLevel level, long tick, long stepCalls, long faults, long skipped,
+                             List<Row> rows, List<MetricRow> metrics, long metricsOmitted) {
+                this(run, level, tick, stepCalls, faults, skipped, rows, metrics, metricsOmitted, 0, 0);
+            }
+
             public Telemetry(long run, TelemetryLevel level, long tick, long stepCalls, long faults, long skipped,
                              List<Row> rows) {
-                this(run, level, tick, stepCalls, faults, skipped, rows, List.of(), 0);
+                this(run, level, tick, stepCalls, faults, skipped, rows, List.of(), 0, 0, 0);
             }
         }
 
