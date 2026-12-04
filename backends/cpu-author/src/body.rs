@@ -153,6 +153,7 @@ macro_rules! __daedalus_body {
                         optional: $crate::__optional!($okind),
                         ty: ::core::any::type_name::<$oty>,
                         copy: $crate::__is_copy!($oty),
+                        foreign: $crate::__is_foreign!($oty),
                     },)*],
                     fallible: $crate::__fallible!($flow),
                 },
@@ -488,6 +489,16 @@ macro_rules! __is_copy {
         #[allow(unused_imports)]
         use $crate::__cpu::NotCopy as _;
         $crate::__cpu::CopyOf::<$ty>::IS
+    }};
+}
+
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __is_foreign {
+    ($ty:ty) => {{
+        #[allow(unused_imports)]
+        use $crate::__cpu::NotForeign as _;
+        $crate::__cpu::ForeignOf::<$ty>::FOREIGN.is_some()
     }};
 }
 

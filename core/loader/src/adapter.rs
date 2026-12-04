@@ -1,6 +1,8 @@
 //! A plugin's backend as the planner's `Backend`: what a host puts in the list it plans with.
 
 use std::sync::Arc;
+#[cfg(not(daedalus_abi_baseline))]
+use std::sync::Mutex;
 
 use std::borrow::Cow;
 
@@ -89,6 +91,10 @@ pub struct PluginBackend {
     /// The types whose values cross to and from the plugin as foreign handles.
     #[cfg(not(daedalus_abi_baseline))]
     foreign: Vec<daedalus_types::TypeKey>,
+    /// Shared foreign-handle types maintained by a [`PluginSet`](crate::PluginSet), checked at
+    /// compile time so plugins loaded in any order see foreign types declared by the rest.
+    #[cfg(not(daedalus_abi_baseline))]
+    shared_foreign: Option<Arc<Mutex<Vec<daedalus_types::TypeKey>>>>,
     /// Room for the decodes a compile reports, when not one for each of the region's inputs.
     decode_room: Option<usize>,
 }
@@ -96,13 +102,27 @@ pub struct PluginBackend {
 impl PluginBackend {
     /// The backend at `index` of `plugin`'s [`Plugin::backends`].
     pub fn new(plugin: Arc<Plugin>, index: usize) -> PluginBackend {
+        #[cfg(not(daedalus_abi_baseline))]
+        let foreign = plugin.foreign_types().to_vec();
         PluginBackend {
             plugin,
             index,
             #[cfg(not(daedalus_abi_baseline))]
-            foreign: Vec::new(),
+            foreign,
+            #[cfg(not(daedalus_abi_baseline))]
+            shared_foreign: None,
             decode_room: None,
         }
+    }
+
+    /// Attaches a shared foreign-handle list maintained by [`PluginSet`](crate::PluginSet).
+    #[cfg(not(daedalus_abi_baseline))]
+    pub(crate) fn with_shared_foreign(
+        mut self,
+        shared: Arc<Mutex<Vec<daedalus_types::TypeKey>>>,
+    ) -> PluginBackend {
+        self.shared_foreign = Some(shared);
+        self
     }
 
     /// Lends room for `room` decodes when the plugin compiles, in place of one for each of the
@@ -260,7 +280,15 @@ impl PluginBackend {
         theirs: &[NodeIndex],
         id_of: impl Fn(&NodeIndex) -> &'n str,
     ) -> Result<(), Refusal> {
-        if self.foreign.is_empty() || self.inner().knows_foreign() {
+        if self.inner().knows_foreign() {
+            return Ok(());
+        }
+        let shared = self
+            .shared_foreign
+            .as_ref()
+            .map(|list| list.lock().unwrap_or_else(|e| e.into_inner()).clone())
+            .unwrap_or_default();
+        if self.foreign.is_empty() && shared.is_empty() {
             return Ok(());
         }
         for node in theirs {
@@ -272,7 +300,7 @@ impl PluginBackend {
                 let daedalus_registry::TypeRef::Key(key) = &port.ty else {
                     continue;
                 };
-                if self.foreign.contains(key) {
+                if self.foreign.contains(key) || shared.contains(key) {
                     let reason = format!(
                         "{id}.{}: its type `{}` is held by foreign handles, and the plugin was \
                          built before foreign cells; build it again",

@@ -12,10 +12,11 @@ use alloc::vec::Vec;
 use daedalus_abi::Step;
 use daedalus_backend::{BodyIndex, CompileCx, ConstOf, NodeBody, PortRef};
 use daedalus_graph::Lit;
-use daedalus_registry::NodeRecord;
-use daedalus_types::NodeIndex;
+use daedalus_registry::{NodeRecord, TypeRef};
+use daedalus_types::{NodeIndex, TypeKey};
 
 use crate::backend::{Wiring, has_port, ports, step_of};
+use crate::shape::WireRead;
 use crate::steps::CpuBody;
 use crate::steps::live::Readers;
 
@@ -109,4 +110,34 @@ pub fn boundary_step(
         offered: &[],
     };
     step_of(index, &body, &cx, &wiring, readers).map_err(|refusal| refusal.reason.to_string())
+}
+
+/// The keyed port types of `record` whose Rust type is [`daedalus_abi::ForeignTyped`].
+pub fn foreign_keys(record: &NodeRecord) -> Vec<TypeKey> {
+    let Some(cpu) = record.body.code.downcast_ref::<CpuBody>() else {
+        return Vec::new();
+    };
+    let mut keys = Vec::new();
+    let mut push = |ty: &TypeRef| {
+        if let TypeRef::Key(key) = ty
+            && !keys.contains(key)
+        {
+            keys.push(key.clone());
+        }
+    };
+    for param in cpu.shape.params {
+        if param.wire == WireRead::Held
+            && let Some(port) = record.decl.inputs.get(param.at as usize)
+        {
+            push(&port.ty);
+        }
+    }
+    for (index, output) in cpu.shape.outputs.iter().enumerate() {
+        if output.foreign
+            && let Some(port) = record.decl.outputs.get(index)
+        {
+            push(&port.ty);
+        }
+    }
+    keys
 }

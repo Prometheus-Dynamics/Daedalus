@@ -171,11 +171,17 @@ pub fn definition(
     records: &'static [&'static NodeRecord],
 ) -> Result<&'static PluginDef, String> {
     let mut made = Vec::with_capacity(records.len());
+    let mut foreign_types: Vec<&'static str> = Vec::new();
     for record in records {
         // The entry writes each declaration as the host asks for it; one that can't be written
         // is refused here, in words, before the plugin is ever described.
         daedalus_loader::decl::write_decl(record.decl)
             .map_err(|why| format!("node `{}` can't be exported: {why}", record.decl.id))?;
+        for key in daedalus_cpu::plugin::foreign_keys(record) {
+            if !foreign_types.iter().any(|seen| *seen == key.as_str()) {
+                foreign_types.push(kept(key.as_str().to_owned()).as_str());
+            }
+        }
         made.push(MadeNode {
             id: record.decl.id,
             source: name,
@@ -200,6 +206,7 @@ pub fn definition(
         made: kept(made).as_slice(),
         codecs: &[],
         produce: None,
+        foreign_types: kept(foreign_types).as_slice(),
     }))
 }
 

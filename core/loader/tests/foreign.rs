@@ -583,3 +583,92 @@ fn a_plugin_built_before_constants_could_be_patched_across_is_refused_in_words()
         "{now}"
     );
 }
+
+#[test]
+fn plugin_set_auto_discovers_foreign_types_and_copy_refusals() {
+    let mut set = daedalus_loader::PluginSet::new();
+    let mut registry = Registry::new();
+    let mut backends: Vec<Arc<dyn daedalus_backend::Backend>> = Vec::new();
+
+    let plugin = Loader::new()
+        .open(copy_foreign_fixture("set-auto"))
+        .expect("the fixture loads");
+    assert_eq!(
+        plugin.foreign_types(),
+        [TypeKey::new(HANDLE), TypeKey::new("fixture.refused_handle")]
+    );
+
+    let added = set
+        .add(plugin, &mut registry, &mut backends)
+        .expect("plugin joins PluginSet");
+    assert_eq!(
+        set.foreign_types(),
+        [TypeKey::new(HANDLE), TypeKey::new("fixture.refused_handle")]
+    );
+    assert_eq!(
+        registry.copy_rule(&TypeKey::new("fixture.refused_handle")),
+        daedalus_types::CopyRule::Refused,
+        "PluginSet::add propagates CopyRule::Refused into the registry"
+    );
+
+    let refs: Vec<&dyn daedalus_backend::Backend> = backends.iter().map(|b| b.as_ref()).collect();
+    let planned = plan(
+        &graph("foreign.read", HANDLE),
+        &registry,
+        &refs,
+        &Config::default(),
+    )
+    .expect("modern plugin in PluginSet plans without manual with_foreign");
+    drop(planned);
+    drop(added);
+
+    let taken = set
+        .take_out("dylib-foreign-fixture", &mut registry, &mut backends)
+        .expect("plugin takes out");
+    assert!(taken.library_closed);
+    assert!(
+        set.foreign_types().is_empty(),
+        "taking out the plugin clears its foreign types from the set"
+    );
+}
+
+#[test]
+fn plugin_set_refuses_baseline_plugin_when_foreign_type_is_added_before_or_after() {
+    for add_before in [true, false] {
+        let mut set = if add_before {
+            daedalus_loader::PluginSet::new().with_foreign(TypeKey::new(HANDLE))
+        } else {
+            daedalus_loader::PluginSet::new()
+        };
+        let mut registry = Registry::new();
+        let mut backends: Vec<Arc<dyn daedalus_backend::Backend>> = Vec::new();
+        let baseline = Loader::new()
+            .open(foreign_baseline_library())
+            .expect("the baseline fixture loads");
+        assert!(
+            baseline.foreign_types().is_empty(),
+            "a baseline plugin carries no declaration foreign keys"
+        );
+        set.add(baseline, &mut registry, &mut backends)
+            .expect("baseline joins PluginSet");
+        if !add_before {
+            set.add_foreign(TypeKey::new(HANDLE));
+        }
+        let refs: Vec<&dyn daedalus_backend::Backend> =
+            backends.iter().map(|b| b.as_ref()).collect();
+        let refused = plan(
+            &graph("foreign.read", HANDLE),
+            &registry,
+            &refs,
+            &Config::default(),
+        )
+        .expect_err("PluginSet refuses handing a foreign handle to a pre-foreign plugin");
+        let words = refused.to_string();
+        assert!(
+            words.contains("foreign.read.in")
+                && words.contains("`fixture.handle`")
+                && words.contains("built before foreign cells"),
+            "add_before={add_before}: {words}"
+        );
+    }
+}

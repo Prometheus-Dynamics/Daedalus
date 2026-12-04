@@ -17,8 +17,8 @@ static NODES: [NodeDef; 1] = [NodeDef {
     source: "acme-plugin",
     backend: "acme.cpu",
     text: "pass",
-    inputs: &[PortDef { name: "in", key: "u32", optional: false }],
-    outputs: &[PortDef { name: "out", key: "u32", optional: false }],
+    inputs: &[PortDef { name: "in", key: "u32", optional: false, copy_refused: false }],
+    outputs: &[PortDef { name: "out", key: "u32", optional: false, copy_refused: false }],
     run: pass,
 }];
 
@@ -29,6 +29,7 @@ daedalus_loader::export_plugin!(PluginDef {
     made: &[],
     codecs: &[],
     produce: None,
+    foreign_types: &[],
 });
 ```
 

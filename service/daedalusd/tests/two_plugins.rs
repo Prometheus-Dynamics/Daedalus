@@ -294,3 +294,132 @@ fn a_plugin_is_taken_out_of_a_running_daemon_and_loads_again() {
     assert_eq!(again.generation, 2);
     assert_eq!(through(&client, "pass", 21), Some(u32_value(21)));
 }
+
+fn build_fixture(manifest_rel: &str, dir: &str, lib: &str) -> PathBuf {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(manifest_rel);
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join(dir);
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+    let status = Command::new(cargo)
+        .args(["build", "-q", "--manifest-path"])
+        .arg(source)
+        .arg("--target-dir")
+        .arg(&target)
+        .status()
+        .expect("cargo runs");
+    assert!(status.success(), "{lib} builds");
+    library(&target.join("debug"), lib)
+}
+
+#[test]
+fn a_daemon_exchanges_refused_foreign_handle_across_two_cdylib_plugins() {
+    let producer = build_fixture(
+        "../../testing/fixtures/dylib-foreign/Cargo.toml",
+        "dylib-foreign-fixture",
+        "daedalus_dylib_foreign_fixture",
+    );
+    let consumer = build_fixture(
+        "../../testing/fixtures/dylib-foreign-consumer/Cargo.toml",
+        "dylib-foreign-consumer",
+        "daedalus_dylib_foreign_consumer_fixture",
+    );
+
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("two-plugins-foreign-refused");
+    let _ = std::fs::remove_dir_all(&dir);
+    let plugins_dir = dir.join("plugins");
+    std::fs::create_dir_all(&plugins_dir).unwrap();
+    let suffix = std::env::consts::DLL_SUFFIX;
+    std::fs::copy(&producer, plugins_dir.join(format!("producer{suffix}"))).unwrap();
+    std::fs::copy(&consumer, plugins_dir.join(format!("consumer{suffix}"))).unwrap();
+
+    let socket = dir.join("d.sock");
+    let config = dir.join("daedalusd.toml");
+    let text = format!(
+        "listen = [\"unix:{}\"]\nplugin_dir = \"{}\"\n",
+        socket.display(),
+        plugins_dir.display()
+    );
+    std::fs::write(&config, text).unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_daedalusd"))
+        .arg("--config")
+        .arg(&config)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(File::create(dir.join("daedalusd.log")).unwrap())
+        .spawn()
+        .expect("daedalusd starts");
+    let mut daemon = Daemon(child);
+    let deadline = Instant::now() + Duration::from_secs(300);
+    let client = loop {
+        if let Ok(Some(status)) = daemon.0.try_wait() {
+            panic!("daedalusd exited early: {status:?}");
+        }
+        if let Ok(client) = Client::connect(Endpoint::unix(&socket), Options::default()) {
+            break client;
+        }
+        assert!(Instant::now() < deadline, "the daemon never listened");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+
+    assert_eq!(
+        plugins(&client),
+        ["dylib-foreign-consumer-fixture", "dylib-foreign-fixture"]
+    );
+
+    // Two cdylib plugins exchange `fixture.refused_handle` (`CopyRule::Refused`, `OWNER_FOREIGN`)
+    // inside stock `daedalusd` with zero copies and zero daemon-side foreign-type config.
+    let foreign_chain = chain(
+        &[
+            ("foreign.make_refused", "in", "out"),
+            ("foreign_consumer.read_refused", "in", "out"),
+        ],
+        "u32",
+    );
+    assert!(
+        client
+            .put_graph("foreign_chain", &foreign_chain)
+            .unwrap()
+            .is_empty()
+    );
+    let run = client
+        .start("foreign_chain", StartConfig::default())
+        .unwrap();
+    let mut expected = None;
+    for tick in 0..50u32 {
+        client.feed(run, "in", u32_value(tick)).unwrap();
+        client.step(run, 1).unwrap();
+        let out = client.take(run, "out").unwrap().expect("u32 output");
+        let encoded = match out.value {
+            WireValue::U32(v) => v,
+            other => panic!("expected u32, got {other:?}"),
+        };
+        assert_eq!(encoded >> 24, 5, "fixture:probe v1 tag is 5");
+        let first = *expected.get_or_insert(encoded);
+        assert_eq!(
+            encoded, first,
+            "same underlying data() pointer on every tick"
+        );
+    }
+
+    // Exporting a CopyRule::Refused foreign handle across the service wire boundary (host.out)
+    // is refused at start because PluginSet::add propagated CopyRule::Refused into the daemon's
+    // registry.
+    let copy_out = chain(
+        &[("foreign.make_refused", "in", "out")],
+        "fixture.refused_handle",
+    );
+    assert!(client.put_graph("copy_out", &copy_out).unwrap().is_empty());
+    let (code, words) = refusal(client.start("copy_out", StartConfig::default()));
+    assert_eq!(code, ErrorCode::Unsupported, "{words}");
+    assert!(
+        words.contains("`fixture.refused_handle` refuses a copy") && words.contains("`out`"),
+        "expected CopyRule::Refused refusal naming the type and port: {words}"
+    );
+
+    client.stop(run, StopMode::Immediate).unwrap();
+    let taken_a = client.take_out_plugin("dylib-foreign-fixture").unwrap();
+    let taken_b = client
+        .take_out_plugin("dylib-foreign-consumer-fixture")
+        .unwrap();
+    assert!(taken_a.library_closed, "producer library closed cleanly");
+    assert!(taken_b.library_closed, "consumer library closed cleanly");
+}

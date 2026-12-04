@@ -298,7 +298,11 @@ fn make_number(
     _data: &'static (dyn std::any::Any + Send + Sync),
     ask: &daedalus_loader::export::Ask<'_>,
 ) -> Result<daedalus_abi::Step, String> {
-    ask.decodes(0, Number::KEY, "the host's bytes are the number's wire form");
+    ask.decodes(
+        0,
+        Number::KEY,
+        "the host's bytes are the number's wire form",
+    );
     Ok(daedalus_abi::Step::boxed(PassOn))
 }
 
@@ -365,4 +369,5 @@ daedalus_loader::export_plugin!(PluginDef {
     made: &MADE,
     codecs: &CODECS,
     produce: Some(make_bytes),
+    foreign_types: &[],
 });

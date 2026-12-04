@@ -13,7 +13,7 @@
 //! `StepCx` has no room for them.
 
 use std::ffi::c_void;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use daedalus_abi::{
     ForeignHandle, Slot, SlotState, Slots, StepCx, StepEnd, foreign_interface, input_foreign,
@@ -48,7 +48,10 @@ fn read(slots: &mut Slots, cx: &mut StepCx) -> StepEnd {
         return StepEnd::Fault;
     };
     let Some(handle) = input_foreign(&input) else {
-        cx.fault(None, "foreign.read was given a value with no foreign handle");
+        cx.fault(
+            None,
+            "foreign.read was given a value with no foreign handle",
+        );
         return StepEnd::Fault;
     };
     let view = match handle.view::<Probe>() {
@@ -86,8 +89,64 @@ fn make(slots: &mut Slots, cx: &mut StepCx) -> StepEnd {
     }
 }
 
+/// Makes a `CopyRule::Refused` foreign handle backed by one shared `Arc<Made>`, so steady-state
+/// ticks perform zero heap allocations and hand out the exact same underlying object pointer.
+fn make_refused(slots: &mut Slots, cx: &mut StepCx) -> StepEnd {
+    static SHARED: OnceLock<Arc<Made>> = OnceLock::new();
+    let shared = SHARED.get_or_init(|| Arc::new(Made));
+    let handle = ForeignHandle::from_arc::<Made, Probe>(Arc::clone(shared));
+    let Some(output) = slots.cell(1) else {
+        return StepEnd::Fault;
+    };
+    match output_foreign(cx, output, 0, handle) {
+        Ok(()) => StepEnd::Done,
+        Err(_handle) => {
+            cx.fault(
+                None,
+                "foreign.make_refused was given no room for its handle",
+            );
+            StepEnd::Fault
+        }
+    }
+}
+
+/// Reads a `CopyRule::Refused` foreign handle (`fixture:probe` v1) and forwards it by reference.
+fn read_refused(slots: &mut Slots, cx: &mut StepCx) -> StepEnd {
+    let Some(input) = slots.cell(0).map(|cell| *cell) else {
+        return StepEnd::Fault;
+    };
+    let Some(handle) = input_foreign(&input) else {
+        cx.fault(
+            None,
+            "foreign.read_refused was given a value with no foreign handle",
+        );
+        return StepEnd::Fault;
+    };
+    let view = match handle.view::<Probe>() {
+        Ok(view) => view,
+        Err(mismatch) => {
+            let reason = mismatch.to_string();
+            cx.fault(None, &reason);
+            return StepEnd::Fault;
+        }
+    };
+    if (view.vtable().tag)(view.data()) != MADE_TAG {
+        cx.fault(None, "foreign.read_refused was given an unexpected tag");
+        return StepEnd::Fault;
+    }
+    match slots.cell(1) {
+        Some(output) => {
+            daedalus_abi::forward(output, 0);
+            StepEnd::Done
+        }
+        None => StepEnd::Fault,
+    }
+}
+
 fn bad_owner(slots: &mut Slots, _cx: &mut StepCx) -> StepEnd {
-    let Some(word) = slots.cell(0).and_then(|cell| cell.bytes()?.first_chunk::<4>().copied())
+    let Some(word) = slots
+        .cell(0)
+        .and_then(|cell| cell.bytes()?.first_chunk::<4>().copied())
     else {
         return StepEnd::Fault;
     };
@@ -128,6 +187,18 @@ static HANDLE_OUT: [PortDef; 1] = [PortDef {
     optional: false,
     copy_refused: false,
 }];
+static REFUSED_HANDLE: [PortDef; 1] = [PortDef {
+    name: "in",
+    key: "fixture.refused_handle",
+    optional: false,
+    copy_refused: true,
+}];
+static REFUSED_HANDLE_OUT: [PortDef; 1] = [PortDef {
+    name: "out",
+    key: "fixture.refused_handle",
+    optional: false,
+    copy_refused: true,
+}];
 static NUMBER: [PortDef; 1] = [PortDef {
     name: "in",
     key: "u32",
@@ -158,11 +229,23 @@ const fn node(
     }
 }
 
-static NODES: [NodeDef; 4] = [
+static NODES: [NodeDef; 6] = [
     node("foreign.read", &HANDLE, &HANDLE_OUT, read),
     node("foreign.make", &NUMBER, &HANDLE_OUT, make),
     node("foreign.bad_owner", &NUMBER, &NUMBER_OUT, bad_owner),
     node("foreign.unwritten", &NUMBER, &HANDLE_OUT, unwritten),
+    node(
+        "foreign.make_refused",
+        &NUMBER,
+        &REFUSED_HANDLE_OUT,
+        make_refused,
+    ),
+    node(
+        "foreign.read_refused",
+        &REFUSED_HANDLE,
+        &REFUSED_HANDLE_OUT,
+        read_refused,
+    ),
 ];
 
 static DEF: PluginDef = PluginDef {
@@ -172,6 +255,7 @@ static DEF: PluginDef = PluginDef {
     made: &[],
     codecs: &[],
     produce: None,
+    foreign_types: &["fixture.handle", "fixture.refused_handle"],
 };
 
 /// The plugin, or, when the process that loads it says so, a plugin that can't declare a node:
@@ -181,8 +265,10 @@ struct Spec;
 impl daedalus_loader::export::PluginSpec for Spec {
     fn def() -> Result<&'static PluginDef, &'static str> {
         if std::env::var_os("DAEDALUS_FIXTURE_REFUSES").is_some() {
-            return Err("node `foreign.keyless` can't be exported: its input `a` has a type \
-                        with no key of its own");
+            return Err(
+                "node `foreign.keyless` can't be exported: its input `a` has a type \
+                        with no key of its own",
+            );
         }
         Ok(&DEF)
     }

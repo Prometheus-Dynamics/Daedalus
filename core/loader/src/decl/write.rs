@@ -130,6 +130,11 @@ fn access_byte(access: Access) -> u8 {
 /// names, type keys and optionality of its ports, which its `NodeC` carries. Refused in words
 /// when a part has a type with no key of its own, which an entry cannot name.
 pub fn write_decl(decl: &NodeDecl) -> Result<Vec<u8>, String> {
+    write_decl_with_foreign(decl, &[])
+}
+
+/// As [`write_decl`], plus foreign-handle type keys declared for this node.
+pub fn write_decl_with_foreign(decl: &NodeDecl, foreign: &[&str]) -> Result<Vec<u8>, String> {
     let mut w = header();
     w.text(node::SUMMARY, decl.summary)?;
     w.text(node::DESCRIPTION, decl.description)?;
@@ -200,6 +205,102 @@ pub fn write_decl(decl: &NodeDecl) -> Result<Vec<u8>, String> {
             Ok(())
         })?;
     }
+    write_foreign(&mut w, foreign)?;
+    finish(w)
+}
+
+/// The declaration of a node that says nothing beyond its ports: the magic and format alone.
+pub fn ports_only_decl() -> Vec<u8> {
+    header().buf
+}
+
+/// As [`ports_only_decl`], plus foreign-handle type keys declared for this node.
+pub fn ports_only_decl_with_foreign(foreign: &[&str]) -> Result<Vec<u8>, String> {
+    let mut w = header();
+    write_foreign(&mut w, foreign)?;
+    finish(w)
+}
+
+/// Writes the `DDCL` bytes for every node in `def` (`def.nodes` followed by `def.made`), attaching
+/// each node's foreign-handle port keys and any plugin-level foreign keys not on a port to the
+/// first node so the host always discovers the plugin's full foreign-type set.
+pub(crate) fn write_decls(def: &crate::export::PluginDef) -> Result<Vec<Vec<u8>>, String> {
+    let mut declared: Vec<&str> = Vec::new();
+    for key in def.foreign_types {
+        daedalus_types::TypeKey::shared(key)
+            .map_err(|_| format!("foreign type key `{key}` is not a valid key"))?;
+        if !declared.contains(key) {
+            declared.push(key);
+        }
+    }
+    let mut unattached: Vec<&str> = declared
+        .iter()
+        .copied()
+        .filter(|key| {
+            let on_plain = def.nodes.iter().any(|n| {
+                n.inputs
+                    .iter()
+                    .chain(n.outputs)
+                    .any(|port| port.key == *key)
+            });
+            let on_made = def.made.iter().any(|n| {
+                n.inputs
+                    .iter()
+                    .chain(n.outputs)
+                    .any(|port| port.key == *key)
+            });
+            !on_plain && !on_made
+        })
+        .collect();
+    let mut decls = Vec::with_capacity(def.nodes.len() + def.made.len());
+    let mut for_node = |inputs: &[crate::export::PortDef], outputs: &[crate::export::PortDef]| {
+        let mut keys: Vec<&str> = Vec::new();
+        for port in inputs.iter().chain(outputs) {
+            if declared.contains(&port.key) && !keys.contains(&port.key) {
+                keys.push(port.key);
+            }
+        }
+        if !unattached.is_empty() {
+            for key in unattached.drain(..) {
+                if !keys.contains(&key) {
+                    keys.push(key);
+                }
+            }
+        }
+        keys
+    };
+    for node in def.nodes {
+        let keys = for_node(node.inputs, node.outputs);
+        let bytes = ports_only_decl_with_foreign(&keys)
+            .map_err(|why| format!("node `{}` can't be exported: {why}", node.id))?;
+        decls.push(bytes);
+    }
+    for made in def.made {
+        let keys = for_node(made.inputs, made.outputs);
+        let bytes = match made.decl {
+            Some(decl) => write_decl_with_foreign(decl, &keys),
+            None => ports_only_decl_with_foreign(&keys),
+        }
+        .map_err(|why| format!("node `{}` can't be exported: {why}", made.id))?;
+        decls.push(bytes);
+    }
+    Ok(decls)
+}
+
+fn write_foreign(w: &mut Writer, foreign: &[&str]) -> Result<(), String> {
+    let mut seen: Vec<&str> = Vec::new();
+    for key in foreign {
+        daedalus_types::TypeKey::shared(key)
+            .map_err(|_| format!("foreign type key `{key}` is not a valid key"))?;
+        if !seen.contains(key) {
+            seen.push(key);
+            w.text(node::FOREIGN, key)?;
+        }
+    }
+    Ok(())
+}
+
+fn finish(w: Writer) -> Result<Vec<u8>, String> {
     if w.buf.len() > MAX_LEN {
         return Err(format!(
             "its declaration is {} bytes, more than the {MAX_LEN} a host reads",
@@ -207,11 +308,6 @@ pub fn write_decl(decl: &NodeDecl) -> Result<Vec<u8>, String> {
         ));
     }
     Ok(w.buf)
-}
-
-/// The declaration of a node that says nothing beyond its ports: the magic and format alone.
-pub fn ports_only_decl() -> Vec<u8> {
-    header().buf
 }
 
 fn header() -> Writer {

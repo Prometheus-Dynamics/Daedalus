@@ -123,4 +123,5 @@ daedalus_loader::export_plugin!(PluginDef {
     made: &[],
     codecs: &[],
     produce: None,
+    foreign_types: &[],
 });

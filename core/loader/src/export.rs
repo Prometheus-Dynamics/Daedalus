@@ -111,6 +111,9 @@ pub struct PluginDef {
     /// Makes the bytes for an index, for the host to take without a copy. `None` for an index the
     /// plugin does not make. Unset for a plugin that makes none.
     pub produce: Option<ProduceFn>,
+    /// Type keys whose values cross this plugin as foreign handles (`OWNER_FOREIGN`). Empty for a
+    /// plugin that declares none.
+    pub foreign_types: &'static [&'static str],
 }
 
 /// The bytes a plugin makes for an index.
@@ -210,20 +213,14 @@ pub unsafe fn entry<P: PluginSpec>(out: *mut PluginEntry, room: usize) -> Status
     }
     // Every declaration is written before anything is handed over, so a node whose declaration
     // can't be written leaves nothing to free.
-    let mut decls = Vec::with_capacity(def.nodes.len() + def.made.len());
-    decls.extend(def.nodes.iter().map(|_| crate::decl::ports_only_decl()));
-    for made in def.made {
-        match made.decl.map(crate::decl::write_decl) {
-            None => decls.push(crate::decl::ports_only_decl()),
-            Some(Ok(bytes)) => decls.push(bytes),
-            Some(Err(why)) => {
-                let why = kept_refusal(format!("node `{}` can't be exported: {why}", made.id));
-                // SAFETY: `out` is writable for a whole entry, as checked above.
-                unsafe { out.write(refused(why)) };
-                return Status::NOT_SUPPORTED;
-            }
+    let decls = match crate::decl::write_decls(def) {
+        Ok(decls) => decls,
+        Err(why) => {
+            // SAFETY: `out` is writable for a whole entry, as checked above.
+            unsafe { out.write(refused(kept_refusal(why))) };
+            return Status::NOT_SUPPORTED;
         }
-    }
+    };
     let (plain, made) = decls.split_at(def.nodes.len());
     let nodes: Vec<NodeC> = def
         .nodes

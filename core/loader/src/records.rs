@@ -119,6 +119,7 @@ pub(crate) unsafe fn read_node(
     node: &NodeC,
     path: &Path,
     plugin: &str,
+    foreign: &mut Vec<TypeKey>,
 ) -> Result<OwnedDecl, LoadError> {
     // SAFETY: as this function's contract says.
     let id = unsafe { copy_text(node.id, path, "node id")? };
@@ -140,10 +141,12 @@ pub(crate) unsafe fn read_node(
     let mut decl = OwnedDecl::new(id, source, inputs, outputs, OwnedBody::text(backend, text));
     match bytes {
         Some(bytes) => {
-            crate::decl::read_decl(bytes, &mut decl).map_err(|why| LoadError::BadDecl {
-                path: path.to_path_buf(),
-                node: decl.id.clone(),
-                why,
+            crate::decl::read_decl_with_foreign(bytes, &mut decl, foreign).map_err(|why| {
+                LoadError::BadDecl {
+                    path: path.to_path_buf(),
+                    node: decl.id.clone(),
+                    why,
+                }
             })?
         }
         None => decl.ports_only = Some(built_before(plugin)),

@@ -122,7 +122,11 @@ impl Loader {
         // The host has copied what it needs, so the plugin takes its tables back now, whether or
         // not the read succeeded.
         release_tables(&opened.entry);
-        let (nodes, backends) = read?;
+        let EntryRead {
+            nodes,
+            backends,
+            foreign_types,
+        } = read?;
         let (codecs, conversions) = codec_read?;
         checked.record().map_err(LoadError::from)?;
         let holder = Holder::new(generation.clone(), 0);
@@ -134,6 +138,7 @@ impl Loader {
             codecs,
             conversions,
             refused,
+            foreign_types,
             produce: opened.entry.produce,
             holder,
         })
@@ -160,6 +165,12 @@ fn release_tables(entry: &PluginEntry) {
     }
 }
 
+struct EntryRead {
+    nodes: Vec<OwnedDecl>,
+    backends: Vec<Backend>,
+    foreign_types: Vec<TypeKey>,
+}
+
 /// Reads the entry's nodes and backends. Strings are copied; backends keep the generation.
 ///
 /// # Safety
@@ -171,14 +182,15 @@ unsafe fn read_entry(
     plugin: &str,
     generation: &Arc<Generation>,
     refused: &[String],
-) -> Result<(Vec<OwnedDecl>, Vec<Backend>), LoadError> {
+) -> Result<EntryRead, LoadError> {
     // SAFETY: the entry declares `node_count` nodes at `nodes`, valid while the library is held,
     // and `shapes` are that plugin's, as the caller says.
     let declared = unsafe { read_table(entry.nodes, entry.node_count, shapes, path, "node list")? };
     let mut nodes = Vec::with_capacity(declared.len());
+    let mut foreign_types = Vec::new();
     for node in &declared {
         // SAFETY: each node comes from the entry this function was given.
-        nodes.push(unsafe { read_node(node, path, plugin)? });
+        nodes.push(unsafe { read_node(node, path, plugin, &mut foreign_types)? });
     }
     // SAFETY: as above, for the `backend_count` tables at `backends`.
     let tables = unsafe {
@@ -218,7 +230,11 @@ unsafe fn read_entry(
             copies.clone(),
         )?);
     }
-    Ok((nodes, backends))
+    Ok(EntryRead {
+        nodes,
+        backends,
+        foreign_types,
+    })
 }
 
 /// A plugin that is loaded. Its generation stays open while this or any step from it lives.
@@ -231,6 +247,9 @@ pub struct Plugin {
     /// The type keys the plugin declares it refuses a copy of. A host that joins the plugin
     /// refuses them too; the list is empty for a plugin built before the declaration.
     refused: Vec<String>,
+    /// The type keys the plugin declares as foreign handles (`OWNER_FOREIGN`). Empty for a plugin
+    /// built before declarations carried them.
+    foreign_types: Vec<TypeKey>,
     /// The conversion nodes the codecs declare. They join the registry with the nodes.
     conversions: Vec<OwnedDecl>,
     /// The plugin's way of making bytes without a copy. Its code belongs to `generation`.
@@ -332,6 +351,11 @@ impl Plugin {
     /// The type keys the plugin declares it refuses a copy of, as its entry says them.
     pub fn refused(&self) -> &[String] {
         &self.refused
+    }
+
+    /// The type keys the plugin declares as foreign handles (`OWNER_FOREIGN`).
+    pub fn foreign_types(&self) -> &[TypeKey] {
+        &self.foreign_types
     }
 
     /// Joins this plugin's nodes into `registry`, under the rules for a compiled-in record. The

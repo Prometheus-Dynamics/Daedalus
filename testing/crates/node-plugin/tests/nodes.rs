@@ -301,12 +301,13 @@ fn a_config_reaches_a_plugins_node_as_it_reaches_it_linked() {
 }
 
 /// The ports and fan-in as a declaration holds them, with each port's Rust-type rule set aside: a
-/// plugin's declaration carries no Rust type, so the rule its type records arrives in the entry's
-/// copy rules, not in the declaration.
+/// plugin's declaration carries no Rust type or per-port copy rule, so the rule its type records
+/// arrives in the entry's copy rules (`Registry::copy_rule`), not in `OwnedPort`.
 fn without_rust_types(ports: &[PortDecl]) -> Vec<PortDecl> {
     ports
         .iter()
         .map(|port| PortDecl {
+            copy: daedalus_types::CopyRule::Allowed,
             typed: None,
             ..port.clone()
         })
@@ -352,6 +353,16 @@ fn every_declaration_arrives_from_the_plugin_as_it_is_linked() {
             without_rust_types(linked.outputs),
             "{id}"
         );
+        for port in linked.inputs.iter().chain(linked.outputs) {
+            if let daedalus_registry::TypeRef::Key(key) = &port.ty {
+                assert_eq!(
+                    from_file.copy_rule(key),
+                    built_in.copy_rule(key),
+                    "{id}.{}: copy rule matches",
+                    port.name
+                );
+            }
+        }
         assert_eq!(loaded.config, linked.config, "{id}");
         assert_eq!(
             fanin_without_rust_types(loaded.fanin),

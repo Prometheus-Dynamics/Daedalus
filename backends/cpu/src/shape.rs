@@ -61,6 +61,8 @@ pub struct OutputShape {
     pub optional: bool,
     pub ty: fn() -> &'static str,
     pub copy: bool,
+    /// Held by a foreign handle (`daedalus_abi::ForeignTyped`).
+    pub foreign: bool,
 }
 
 /// The function behind a body.

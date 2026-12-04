@@ -330,3 +330,233 @@ fn a_probe_two_nodes_read_is_taken_by_one_and_read_by_the_other() {
         assert_eq!(Arc::strong_count(&thing), 1, "let go with the host, once");
     }
 }
+
+fn build_foreign_fixture(dir: &str, flags: Option<&str>) -> PathBuf {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/dylib-foreign/Cargo.toml");
+    let target = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(dir);
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+    let mut command = std::process::Command::new(cargo);
+    command
+        .args(["build", "-q", "--manifest-path"])
+        .arg(manifest)
+        .arg("--target-dir")
+        .arg(&target);
+    if let Some(flags) = flags {
+        let mut all = std::env::var("RUSTFLAGS").unwrap_or_default();
+        all.push(' ');
+        all.push_str(flags);
+        command.env("RUSTFLAGS", all.trim());
+    }
+    let status = command.status().expect("cargo runs");
+    assert!(status.success(), "dylib-foreign builds");
+    target.join("debug").join(format!(
+        "{}daedalus_dylib_foreign_fixture{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    ))
+}
+
+fn copy_lib(src: &std::path::Path, name: &str) -> PathBuf {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("node-plugin-foreign-copies");
+    std::fs::create_dir_all(&dir).expect("tmp dir");
+    let dest = dir.join(format!("{name}{}", std::env::consts::DLL_SUFFIX));
+    let _ = std::fs::remove_file(&dest);
+    std::fs::copy(src, &dest).expect("copy library");
+    dest
+}
+
+#[test]
+fn two_cdylib_plugins_in_plugin_set_exchange_refused_foreign_handle_zero_copy_zero_alloc() {
+    let _one = one();
+    let producer_path = copy_lib(
+        &build_foreign_fixture("dylib-foreign-fixture", None),
+        "producer-zero-alloc",
+    );
+    let consumer_path = copy_lib(&library(), "consumer-zero-alloc");
+
+    let mut loader = Loader::new();
+    let producer = loader.open(&producer_path).expect("producer loads");
+    let consumer = loader.open(&consumer_path).expect("consumer loads");
+
+    // `daedalus_cpu_plugin::export_nodes!` automatically discovers ForeignTyped ports and
+    // CopyRule::Refused from `#[node]` signatures with zero manual annotations.
+    assert!(
+        consumer
+            .foreign_types()
+            .contains(&TypeKey::new("fixture.refused_handle")),
+        "consumer auto-declared fixture.refused_handle: {:?}",
+        consumer.foreign_types()
+    );
+    assert!(
+        consumer.foreign_types().contains(&TypeKey::new(PROBE)),
+        "consumer auto-declared np.probe: {:?}",
+        consumer.foreign_types()
+    );
+    assert!(
+        consumer
+            .refused()
+            .iter()
+            .any(|key| key == "fixture.refused_handle"),
+        "consumer auto-declared CopyRule::Refused for fixture.refused_handle: {:?}",
+        consumer.refused()
+    );
+
+    let mut set = daedalus_loader::PluginSet::new();
+    let mut registry = Registry::new();
+    let mut backends: Vec<Arc<dyn daedalus_backend::Backend>> = Vec::new();
+    set.add(producer, &mut registry, &mut backends)
+        .expect("producer joins PluginSet");
+    set.add(consumer, &mut registry, &mut backends)
+        .expect("consumer joins PluginSet");
+
+    assert_eq!(
+        registry.copy_rule(&TypeKey::new("fixture.refused_handle")),
+        daedalus_types::CopyRule::Refused,
+        "PluginSet registered CopyRule::Refused"
+    );
+    let known = set.foreign_types();
+    assert!(known.contains(&TypeKey::new("fixture.refused_handle")));
+    assert!(known.contains(&TypeKey::new("fixture.handle")));
+    assert!(known.contains(&TypeKey::new(PROBE)));
+
+    let graph = chain(
+        "u32",
+        &[
+            ("foreign.make_refused", "in", "out"),
+            ("np.refused_tag", "handle", "y"),
+        ],
+        "u32",
+    );
+    let refs: Vec<&dyn daedalus_backend::Backend> = backends.iter().map(|b| b.as_ref()).collect();
+    let planned = plan(&graph, &registry, &refs, &Config::default())
+        .expect("two cdylib plugins exchange CopyRule::Refused foreign handle without copies");
+    let explained = daedalus_planner::explain::explain_plan(&planned);
+    let edge_between = explained
+        .edges
+        .iter()
+        .find(|edge| edge.from_node == 1 && edge.to_node == 2)
+        .expect("edge from producer to consumer");
+    assert!(
+        edge_between.transfer.is_empty()
+            && edge_between.conversion.is_empty()
+            && edge_between.in_place,
+        "zero transfers and in-place read between cdylib plugins sharing plugin.host: {edge_between:?}"
+    );
+
+    let mut host = host(planned);
+    // Warm up the foreign record pool and producer's OnceLock.
+    let mut expected = None;
+    for tick in 0..10u32 {
+        host.host()
+            .feed_inline("x", &tick.to_le_bytes())
+            .expect("feed");
+        host.step().expect("step");
+        let got = host
+            .host()
+            .take_copy::<u32>("out")
+            .expect("take")
+            .expect("output");
+        assert_eq!(got >> 24, 5, "fixture:probe tag is 5");
+        let first = *expected.get_or_insert(got);
+        assert_eq!(got, first, "same underlying data() pointer on every tick");
+    }
+
+    let expected = expected.expect("warmup output");
+    let records_before = daedalus_value::foreign::foreign_records_made();
+    let mut host_allocs = 0usize;
+    let (_, counted) = daedalus_abi::counting::counted(|| {
+        for tick in 10..110u32 {
+            host.host()
+                .feed_inline("x", &tick.to_le_bytes())
+                .expect("feed");
+            host.step().expect("step");
+            let got = host
+                .host()
+                .take_copy::<u32>("out")
+                .expect("take")
+                .expect("output");
+            assert_eq!(
+                got, expected,
+                "zero copies: exact same tag and data pointer"
+            );
+        }
+    });
+    host_allocs += counted;
+    assert_eq!(
+        daedalus_value::foreign::foreign_records_made(),
+        records_before,
+        "steady-state ticks reuse pooled ForeignRecord slots"
+    );
+    assert_eq!(
+        host_allocs, 0,
+        "steady-state ticks allocate nothing on the host heap"
+    );
+
+    drop(host);
+    let taken_a = set
+        .take_out("dylib-foreign-fixture", &mut registry, &mut backends)
+        .expect("producer takes out");
+    let taken_b = set
+        .take_out("node-plugin", &mut registry, &mut backends)
+        .expect("consumer takes out");
+    assert!(taken_a.library_closed, "producer library closed cleanly");
+    assert!(taken_b.library_closed, "consumer library closed cleanly");
+}
+
+#[test]
+fn plugin_set_refuses_baseline_plugin_from_other_plugins_declared_foreign_type_in_either_order() {
+    let _one = one();
+    let baseline_src = build_foreign_fixture(
+        "dylib-foreign-fixture-baseline",
+        Some("--cfg daedalus_abi_baseline"),
+    );
+    let consumer_src = library();
+
+    for baseline_first in [true, false] {
+        let tag = if baseline_first {
+            "baseline-first"
+        } else {
+            "modern-first"
+        };
+        let mut loader = Loader::new();
+        let baseline = loader
+            .open(copy_lib(&baseline_src, &format!("base-{tag}")))
+            .expect("baseline loads");
+        let consumer = loader
+            .open(copy_lib(&consumer_src, &format!("cons-{tag}")))
+            .expect("consumer loads");
+
+        let mut set = daedalus_loader::PluginSet::new();
+        let mut registry = Registry::new();
+        let mut backends: Vec<Arc<dyn daedalus_backend::Backend>> = Vec::new();
+        if baseline_first {
+            set.add(baseline, &mut registry, &mut backends)
+                .expect("baseline joins");
+            set.add(consumer, &mut registry, &mut backends)
+                .expect("consumer joins");
+        } else {
+            set.add(consumer, &mut registry, &mut backends)
+                .expect("consumer joins");
+            set.add(baseline, &mut registry, &mut backends)
+                .expect("baseline joins");
+        }
+
+        let graph = chain(
+            "fixture.refused_handle",
+            &[("foreign.read_refused", "in", "out")],
+            "fixture.refused_handle",
+        );
+        let refs: Vec<&dyn daedalus_backend::Backend> =
+            backends.iter().map(|b| b.as_ref()).collect();
+        let refused = plan(&graph, &registry, &refs, &Config::default())
+            .expect_err("baseline plugin must be refused regardless of load order");
+        let words = refused.to_string();
+        assert!(
+            words.contains("foreign.read_refused.in")
+                && words.contains("`fixture.refused_handle`")
+                && words.contains("built before foreign cells"),
+            "baseline_first={baseline_first}: {words}"
+        );
+    }
+}

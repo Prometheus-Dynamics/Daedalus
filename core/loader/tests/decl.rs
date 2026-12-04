@@ -615,3 +615,35 @@ fn conversion_round_trips_and_malformed_records_are_refused() {
         "the lossy of the conversion is not one byte of 0 or 1: [2]"
     );
 }
+
+#[test]
+fn foreign_type_keys_cross_in_declarations() {
+    let bytes = decl::write_decl_with_foreign(&FULL, &["acme.frame", "acme.frame", "acme.mesh"])
+        .expect("writes with foreign keys");
+    let mut owned = from_entry(&FULL, "t.foreign");
+    let mut foreign = Vec::new();
+    decl::read_decl_with_foreign(&bytes, &mut owned, &mut foreign).expect("reads with foreign");
+    assert_eq!(
+        foreign,
+        [TypeKey::new("acme.frame"), TypeKey::new("acme.mesh")]
+    );
+    // Old readers calling `read_decl` ignore the foreign list without error.
+    let mut plain = from_entry(&FULL, "t.foreign");
+    read_decl(&bytes, &mut plain).expect("read_decl still succeeds");
+    assert_eq!(plain.summary, owned.summary);
+
+    // Ports-only declarations carry foreign keys too.
+    let bare = decl::ports_only_decl_with_foreign(&["acme.handle"]).expect("writes bare foreign");
+    let mut bare_owned = from_entry(&FULL, "t.bare");
+    let mut bare_foreign = Vec::new();
+    decl::read_decl_with_foreign(&bare, &mut bare_owned, &mut bare_foreign)
+        .expect("reads bare foreign");
+    assert_eq!(bare_foreign, [TypeKey::new("acme.handle")]);
+
+    // Invalid foreign type keys are refused on write and on read.
+    let err = decl::write_decl_with_foreign(&FULL, &["bad key!"]).expect_err("invalid key");
+    assert!(err.contains("bad key!"), "{err}");
+    let bad = with(&[record(decl::node::FOREIGN, b"bad key!")]);
+    let words = refused(&bad);
+    assert!(words.contains("not a valid key"), "{words}");
+}

@@ -22,6 +22,7 @@
 //! | node | 6 input, 7 output | a port record, one per port in order |
 //! | node | 8 fan-in, 9 metric, 10 config | a record of each, one per entry |
 //! | node | 11 conversion | a conversion record |
+//! | node | 12 foreign | UTF-8 type key held by foreign handles, one per entry |
 //! | conversion | 1 cost | `u32` |
 //! | conversion | 2 lossy | `u8` 1 |
 //! | port | 1 name, 2 type key | UTF-8 |
@@ -75,6 +76,9 @@ pub mod node {
     pub const METRIC: u16 = 9;
     pub const CONFIG: u16 = 10;
     pub const CONVERSION: u16 = 11;
+    /// A type key whose values cross this node as foreign handles (`OWNER_FOREIGN`). Repeats, one
+    /// per key. Absent in plugins built before foreign keys were declared in declarations.
+    pub const FOREIGN: u16 = 12;
 }
 
 /// The tags of a conversion record.
@@ -140,7 +144,10 @@ pub mod fault {
 
 mod write;
 
-pub use write::{ports_only_decl, write_decl};
+pub(crate) use write::write_decls;
+pub use write::{
+    ports_only_decl, ports_only_decl_with_foreign, write_decl, write_decl_with_foreign,
+};
 
 // ---- reading -----------------------------------------------------------------------------------
 
@@ -570,6 +577,16 @@ fn read_conversion(value: &[u8], depth: u32, what: &str) -> Result<Conversion, D
 /// Reads a node's declaration into `decl`, whose id, ports and body its `NodeC` gave. Every
 /// field a tag gives is set; a tag absent leaves the field as it is, empty.
 pub fn read_decl(bytes: &[u8], decl: &mut OwnedDecl) -> Result<(), DeclError> {
+    read_decl_with_foreign(bytes, decl, &mut Vec::new())
+}
+
+/// Reads a node's declaration into `decl` and appends any declared foreign-handle type keys to
+/// `foreign` (without duplicates).
+pub fn read_decl_with_foreign(
+    bytes: &[u8],
+    decl: &mut OwnedDecl,
+    foreign: &mut Vec<TypeKey>,
+) -> Result<(), DeclError> {
     if bytes.len() > MAX_LEN {
         return refuse(format!(
             "the declaration is {} bytes, more than the {MAX_LEN} a host reads",
@@ -654,6 +671,12 @@ pub fn read_decl(bytes: &[u8], decl: &mut OwnedDecl) -> Result<(), DeclError> {
                 records.once(tag, "conversion")?;
                 decl.conversion =
                     Some(read_conversion(value, records.depth + 1, "the conversion")?);
+            }
+            node::FOREIGN => {
+                let parsed = key(value, "the node")?;
+                if !foreign.contains(&parsed) {
+                    foreign.push(parsed);
+                }
             }
             _ => {}
         }

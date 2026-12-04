@@ -16,7 +16,7 @@ use std::sync::Arc;
 use daedalus_abi::{
     ForeignHandle, ForeignTyped, SharedForeign, foreign_interface, provide_foreign,
 };
-use daedalus_types::{TypeExpr, TypeKey, Typed};
+use daedalus_types::{CopyRule, TypeExpr, TypeKey, Typed};
 
 /// Each build of this crate frees through a heap of its own, so memory one build made and another
 /// freed is counted (`np.heap` reads the count where it runs).
@@ -257,6 +257,51 @@ fn probe_make(x: u32) -> Probe {
     ))
 }
 
+foreign_interface! {
+    /// Matches the `fixture:probe` v1 interface exported by `dylib-foreign-fixture`, with zero
+    /// Rust crate dependency between the two `cdylib` plugins.
+    pub interface FixtureProbeFace("fixture:probe", version = 1);
+    pub struct FixtureProbeTable {
+        pub tag: extern "C" fn(*const c_void) -> u32,
+    }
+}
+
+/// A `CopyRule::Refused` foreign handle shared across separate `cdylib` plugins.
+#[derive(Clone, Debug)]
+pub struct RefusedFixtureHandle(pub SharedForeign);
+
+impl Typed for RefusedFixtureHandle {
+    const KEY: TypeKey = TypeKey::new("fixture.refused_handle");
+    const EXPR: TypeExpr = TypeExpr::Opaque(Self::KEY);
+    const COPY: CopyRule = CopyRule::Refused;
+}
+
+impl ForeignTyped for RefusedFixtureHandle {
+    fn from_shared(shared: SharedForeign) -> RefusedFixtureHandle {
+        RefusedFixtureHandle(shared)
+    }
+    fn shared(&self) -> &SharedForeign {
+        &self.0
+    }
+    fn into_shared(self) -> SharedForeign {
+        self.0
+    }
+}
+
+/// Reads a `CopyRule::Refused` foreign handle produced by another `cdylib` plugin in place:
+/// returns its tag XOR the low 24 bits of its `data()` pointer, with zero copies and zero heap
+/// allocations.
+#[node(id = "np.refused_tag", inputs(handle), outputs(y))]
+fn refused_tag(handle: &RefusedFixtureHandle) -> Result<u32, Fault> {
+    let view = handle.0.view::<FixtureProbeFace>().map_err(|_| Fault {
+        code: 1,
+        reason: "unexpected foreign interface",
+    })?;
+    let tag = (view.vtable().tag)(view.data());
+    let ptr_lo = (view.data() as usize as u32) & 0x00ff_ffff;
+    Ok((tag << 24) | ptr_lo)
+}
+
 /// The blocks of another build the build this node runs in has freed, plus `x`.
 #[node(id = "np.heap", inputs(x), outputs(y))]
 fn heap(x: u32) -> u32 {
@@ -387,7 +432,7 @@ fn unwrap(wrapped: &Wrapped) -> u32 {
 }
 
 /// Every node of this crate: what a host that links it registers.
-pub const NODES: [&NodeRecord; 27] = [
+pub const NODES: [&NodeRecord; 28] = [
     &TRIPLE_NODE,
     &TOTAL_NODE,
     &COUNTED_NODE,
@@ -407,6 +452,7 @@ pub const NODES: [&NodeRecord; 27] = [
     &PROBE_TAG_NODE,
     &PROBE_PASS_NODE,
     &PROBE_MAKE_NODE,
+    &REFUSED_TAG_NODE,
     &HEAP_NODE,
     &RAMP_NODE,
     &PAIRS_NODE,
