@@ -9,7 +9,7 @@ use daedalus_types::{CopyRule, TypeExpr, TypeKey, Typed};
 use crate::types::{TypeRecord, TypeTable};
 use crate::{
     BodyRecord, KeyMismatch, NodeDecl, NodeRecord, PortDecl, RegError, SourceAt, TransferRecord,
-    TypeRef,
+    TypeRef, TypedRule,
 };
 
 /// One node: its declaration and every body registered for it.
@@ -199,6 +199,21 @@ fn typed_rules(decl: &NodeDecl, refusals: &mut Vec<TypeKey>) -> Result<(), RegEr
     Ok(())
 }
 
+/// The keyed types a declaration's Rust types say the structure of: its ports', fan-ins' and
+/// config fields'.
+fn typed_exprs(decl: &NodeDecl) -> Vec<(TypeKey, TypeExpr)> {
+    let fields = decl.config.iter().flat_map(|config| config.fields);
+    let ports = decl.inputs.iter().chain(decl.outputs).chain(fields);
+    ports
+        .filter_map(|port| port.typed.and_then(TypedRule::expr))
+        .chain(
+            decl.fanin
+                .iter()
+                .filter_map(|fan| fan.typed.and_then(TypedRule::expr)),
+        )
+        .collect()
+}
+
 fn effective(port: &PortDecl, body: &BodyRecord) -> Option<TypeRef> {
     match &port.ty {
         TypeRef::Body => body
@@ -242,6 +257,8 @@ impl Registry {
             });
         }
         typed_rules(decl, &mut refusals)?;
+        let types = typed_exprs(decl);
+        self.check_types(&types, decl.at)?;
         let mut updates = Vec::new();
         for port in decl.inputs.iter().chain(decl.outputs) {
             if let Some(ty) = effective(port, body) {
@@ -273,6 +290,7 @@ impl Registry {
                 },
             );
             self.refused.extend(refusals);
+            self.record_types(types, decl.at);
             return Ok(());
         };
         if let Some(port) = first_difference(entry.decl, decl) {
@@ -297,6 +315,7 @@ impl Registry {
             .partition_point(|known| known.backend < body.backend);
         entry.bodies.insert(at, body);
         self.refused.extend(refusals);
+        self.record_types(types, decl.at);
         Ok(())
     }
 
@@ -340,9 +359,44 @@ impl Registry {
         Ok(())
     }
 
-    /// The named types [`Registry::register_type`] registered.
+    /// The named types the registry knows the structure of: those [`Registry::register_type`]
+    /// registered, and each keyed type a joined declaration's ports said the structure of.
     pub fn types(&self) -> &TypeTable {
         &self.types
+    }
+
+    /// Refuses structures `found` that differ from the one the registry knows for the same key,
+    /// or from each other.
+    pub(crate) fn check_types(
+        &self,
+        found: &[(TypeKey, TypeExpr)],
+        at: SourceAt,
+    ) -> Result<(), RegError> {
+        for (index, (key, expr)) in found.iter().enumerate() {
+            let known = self.types.get(key).map(|known| (&known.expr, known.at));
+            let earlier = found[..index]
+                .iter()
+                .find(|(other, _)| other == key)
+                .map(|(_, other)| (other, at));
+            if let Some((first, first_at)) = known.or(earlier)
+                && first != expr
+            {
+                return Err(RegError::TypeConflict {
+                    key: key.clone(),
+                    first: first_at,
+                    second: at,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Records structures [`Registry::check_types`] passed.
+    pub(crate) fn record_types(&mut self, found: Vec<(TypeKey, TypeExpr)>, at: SourceAt) {
+        for (key, expr) in found {
+            // Checked already: a key known before has this same structure, so this adds or keeps.
+            let _ = self.types.register(TypeRecord { key, expr, at });
+        }
     }
 
     /// Where a conversion from `key` to itself is registered, if one is.

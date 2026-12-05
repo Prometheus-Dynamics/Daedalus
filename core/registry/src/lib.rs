@@ -9,6 +9,8 @@
 #[cfg(feature = "std")]
 mod error;
 #[cfg(feature = "std")]
+mod expr_bytes;
+#[cfg(feature = "std")]
 mod offer;
 #[cfg(feature = "std")]
 mod owned;
@@ -23,6 +25,8 @@ mod types;
 
 #[cfg(feature = "std")]
 pub use error::{KeyMismatch, RegError};
+#[cfg(feature = "std")]
+pub use expr_bytes::expr_from_bytes;
 #[cfg(feature = "std")]
 pub use offer::OfferData;
 #[cfg(feature = "std")]

@@ -257,6 +257,7 @@ impl ServiceHost {
         if let Some(refused) = wire_copy_refusal(&engine.registry, host.host()) {
             return Err(refuse(ErrorCode::Unsupported, refused));
         }
+        self.codecs.learn(&engine.registry, host.host());
         let run = self.next_run();
         let entry = Arc::new(RunEntry::new(
             run,
@@ -353,8 +354,8 @@ impl ServiceHost {
                 ErrorCode::ValueType,
                 std::format!(
                     "port `{port}` carries `{key}`, which travels as {}, not as {}",
-                    codec.ty.name(),
-                    value.ty.name()
+                    super::values::shape_text(&codec.ty),
+                    super::values::shape_text(&value.ty)
                 ),
             ));
         }
@@ -388,7 +389,7 @@ impl ServiceHost {
         port: &str,
         dir: crate::Dir,
         run: RunId,
-    ) -> Result<&super::WireCodec, ServiceError> {
+    ) -> Result<Arc<super::WireCodec>, ServiceError> {
         let info = host
             .port_infos()
             .find(|info| info.name == port && info.dir == dir)
@@ -528,6 +529,7 @@ impl ServiceHost {
             ReloadError::Load(_) => ServiceError::planning(error.to_string(), Vec::new()),
         })?;
         run.started = Instant::now();
+        self.codecs.learn(&engine.registry, run.host.host());
         entry.refresh_output_ports(&mut run.host);
         drop(run);
         *lock(&entry.graph) = String::from(name);

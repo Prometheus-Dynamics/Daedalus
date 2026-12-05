@@ -1,7 +1,7 @@
 //! Writing a declaration: what a plugin's entry does with each node it declares.
 
 use daedalus_graph::{Lit, LitField};
-use daedalus_registry::{Fire, NodeDecl, PortDecl, PortRule, TypeRef};
+use daedalus_registry::{Fire, NodeDecl, PortDecl, PortRule, TypeRef, TypedRule};
 use daedalus_types::Literal;
 use daedalus_value::Access;
 
@@ -106,7 +106,18 @@ fn write_port(w: &mut Writer, port: &PortDecl, field: bool, what: &str) -> Resul
     if port.access != Access::Read {
         w.put(port::ACCESS, &[access_byte(port.access)])?;
     }
-    w.flag(port::CONDITIONAL, port.conditional)
+    w.flag(port::CONDITIONAL, port.conditional)?;
+    // What the port's keyed type is made of, so a host can write and read its value as bytes. A
+    // structural type is its own expression already, and a key the Rust type does not give is
+    // not the port's.
+    if let Some((key, expr)) = port.typed.and_then(TypedRule::expr)
+        && port.ty == TypeRef::Key(key)
+    {
+        let mut bytes = Vec::new();
+        expr.encode(&mut |part| bytes.extend_from_slice(part));
+        w.put(port::STRUCTURE, &bytes)?;
+    }
+    Ok(())
 }
 
 fn write_rule(w: &mut Writer, given: &PortRule) -> Result<(), String> {

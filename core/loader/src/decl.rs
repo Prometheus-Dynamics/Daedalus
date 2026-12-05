@@ -31,6 +31,7 @@
 //! | port | 9 default | a constant |
 //! | port | 10 rule | a rule record |
 //! | port | 12 access | `u8`: 0 read, 1 move, 2 modify, 3 view |
+//! | port | 14 structure | the canonical bytes of its keyed type's expression |
 //! | rule | 1 min, 2 max, 3 step | a constant |
 //! | rule | 4 odd | `u8` 1 |
 //! | rule | 5 policy | UTF-8 |
@@ -102,6 +103,10 @@ pub mod port {
     pub const SOURCE: u16 = 11;
     pub const ACCESS: u16 = 12;
     pub const CONDITIONAL: u16 = 13;
+    /// What the port's keyed type is made of: its expression's canonical bytes
+    /// (`TypeExpr::encode`). Written for a port whose Rust type is `Typed` and not structural;
+    /// absent in plugins built before structures crossed.
+    pub const STRUCTURE: u16 = 14;
 }
 
 /// The tags of a rule record.
@@ -344,6 +349,14 @@ fn read_port(value: &[u8], depth: u32, what: &str) -> Result<PortRead, DeclError
             port::CONDITIONAL => {
                 records.once(tag, "conditional")?;
                 one.conditional = flag(value, what, "conditional")?;
+            }
+            port::STRUCTURE => {
+                records.once(tag, "structure")?;
+                one.expr = Some(daedalus_registry::expr_from_bytes(value).ok_or_else(|| {
+                    DeclError(format!(
+                        "the structure of {what} is not one whole type expression"
+                    ))
+                })?);
             }
             _ => {}
         }

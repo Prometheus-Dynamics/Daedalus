@@ -71,20 +71,26 @@ impl PortRule {
     }
 }
 
-/// The key and copy rule of a port's Rust type, read by the function a `#[node]` writes for each
-/// port: `Some` for a `Typed` type that is not structural, `None` for anything else. Two are equal
-/// when they give the same rule: a function pointer's address means nothing to compare.
+/// The key, copy rule and structure of a port's Rust type, read by the function a `#[node]` writes
+/// for each port: `Some` for a `Typed` type that is not structural, `None` for anything else. Two
+/// are equal when they give the same rule: a function pointer's address means nothing to compare.
 #[derive(Clone, Copy)]
-pub struct TypedRule(fn() -> Option<(TypeKey, CopyRule)>);
+pub struct TypedRule(fn() -> Option<(TypeKey, CopyRule, TypeExpr)>);
 
 impl TypedRule {
-    pub const fn new(rule: fn() -> Option<(TypeKey, CopyRule)>) -> TypedRule {
+    pub const fn new(rule: fn() -> Option<(TypeKey, CopyRule, TypeExpr)>) -> TypedRule {
         TypedRule(rule)
     }
 
     /// The key and copy rule the type records, when it is `Typed` and not structural.
     pub fn get(self) -> Option<(TypeKey, CopyRule)> {
-        (self.0)()
+        (self.0)().map(|(key, copy, _)| (key, copy))
+    }
+
+    /// The type's key and its expression, when it is `Typed` and not structural: what the type
+    /// is made of, which is how its value is laid out as bytes.
+    pub fn expr(self) -> Option<(TypeKey, TypeExpr)> {
+        (self.0)().map(|(key, _, expr)| (key, expr))
     }
 }
 

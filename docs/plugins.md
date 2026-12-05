@@ -103,9 +103,12 @@ What such a node gets, and what it does not yet:
 - The entry carries each node's whole declaration: its id, summary and description, when it
   fires, whether it is reusable and shareable, its ports' names, type keys, labels, units,
   groups, descriptions, defaults, rules (min, max, step, odd, policy), sources, access, and
-  whether each may stay unwired or give nothing, its config and the config's fields, its
-  fan-in and its metrics. The host registers it as it registers the same node linked, field
-  for field, so a host lists the node's metrics and gives the body its cells. It crosses as
+  whether each may stay unwired or give nothing, what each port's keyed type is made of (its
+  type expression, for a port whose Rust type is `Typed`), its config and the config's fields,
+  its fan-in and its metrics. The host registers it as it registers the same node linked, field
+  for field, so a host lists the node's metrics and gives the body its cells, and records each
+  port's structure for its key: a service feeds and takes values of the type as that structure.
+  One key has one structure, so a declaration that gives a known key another is refused at join. It crosses as
   tagged bytes beside the node's ports (`daedalus_loader::decl`): a tag the host does not know
   is skipped, a tag absent is that field's empty value, and the host refuses malformed bytes
   in words naming the node and the field. Where it is declared and who provides it are the

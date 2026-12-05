@@ -172,8 +172,9 @@ fn probed(ty: &Type) -> (Type, Option<Type>) {
     (ty, element)
 }
 
-/// The `TypedRule` of a port of Rust type `ty`: a function the registry calls, which gives the key
-/// and copy rule of the type when it is `Typed` and not structural, and nothing otherwise. Written
+/// The `TypedRule` of a port of Rust type `ty`: a function the registry calls, which gives the key,
+/// copy rule and expression of the type when it is `Typed` and not structural, and nothing
+/// otherwise. Written
 /// as autoref specialization, so a type with no `Typed` impl still compiles: it gives nothing.
 pub(crate) fn typed_rule(ty: &Type) -> TokenStream {
     let (whole, element) = probed(ty);
@@ -194,26 +195,26 @@ pub(crate) fn typed_rule(ty: &Type) -> TokenStream {
     quote! {{
         struct __RuleProbe<T: ?Sized>(::core::marker::PhantomData<fn() -> T>);
         trait __ViaTyped {
-            fn rule(&self) -> ::core::option::Option<(::daedalus_registry::__private::TypeKey, ::daedalus_registry::__private::CopyRule)>;
+            fn rule(&self) -> ::core::option::Option<(::daedalus_registry::__private::TypeKey, ::daedalus_registry::__private::CopyRule, ::daedalus_registry::__private::TypeExpr)>;
         }
         trait __ViaNone {
-            fn rule(&self) -> ::core::option::Option<(::daedalus_registry::__private::TypeKey, ::daedalus_registry::__private::CopyRule)>;
+            fn rule(&self) -> ::core::option::Option<(::daedalus_registry::__private::TypeKey, ::daedalus_registry::__private::CopyRule, ::daedalus_registry::__private::TypeExpr)>;
         }
         impl<T: ::daedalus_registry::__private::Typed + ?Sized> __ViaTyped for __RuleProbe<T> {
-            fn rule(&self) -> ::core::option::Option<(::daedalus_registry::__private::TypeKey, ::daedalus_registry::__private::CopyRule)> {
+            fn rule(&self) -> ::core::option::Option<(::daedalus_registry::__private::TypeKey, ::daedalus_registry::__private::CopyRule, ::daedalus_registry::__private::TypeExpr)> {
                 if T::STRUCTURAL {
                     ::core::option::Option::None
                 } else {
-                    ::core::option::Option::Some((T::KEY, T::COPY))
+                    ::core::option::Option::Some((T::KEY, T::COPY, T::EXPR))
                 }
             }
         }
         impl<T: ?Sized> __ViaNone for &__RuleProbe<T> {
-            fn rule(&self) -> ::core::option::Option<(::daedalus_registry::__private::TypeKey, ::daedalus_registry::__private::CopyRule)> {
+            fn rule(&self) -> ::core::option::Option<(::daedalus_registry::__private::TypeKey, ::daedalus_registry::__private::CopyRule, ::daedalus_registry::__private::TypeExpr)> {
                 ::core::option::Option::None
             }
         }
-        fn __probe() -> ::core::option::Option<(::daedalus_registry::__private::TypeKey, ::daedalus_registry::__private::CopyRule)> {
+        fn __probe() -> ::core::option::Option<(::daedalus_registry::__private::TypeKey, ::daedalus_registry::__private::CopyRule, ::daedalus_registry::__private::TypeExpr)> {
             #read
         }
         ::core::option::Option::Some(::daedalus_registry::__private::TypedRule::new(__probe))

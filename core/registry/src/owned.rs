@@ -10,7 +10,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use daedalus_graph::Lit;
-use daedalus_types::Literal;
+use daedalus_types::{Literal, TypeExpr, TypeKey};
 use daedalus_value::Access;
 
 use crate::{
@@ -38,6 +38,9 @@ pub struct OwnedPort {
     /// Where a config field's value comes from, by name. Empty for an ordinary port.
     pub source: String,
     pub rule: OwnedRule,
+    /// What the port's keyed type is made of, when its maker said: the type's expression, by which
+    /// its value is laid out as bytes. Joining the declaration records it for the key.
+    pub expr: Option<TypeExpr>,
 }
 
 impl OwnedPort {
@@ -57,6 +60,7 @@ impl OwnedPort {
             description: String::new(),
             source: String::new(),
             rule: OwnedRule::default(),
+            expr: None,
         }
     }
 }
@@ -223,7 +227,7 @@ impl OwnedDecl {
     }
 }
 
-fn leak(text: String) -> &'static str {
+pub(crate) fn leak(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())
 }
 
@@ -233,7 +237,7 @@ fn text(text: String) -> &'static str {
     if text.is_empty() { "" } else { leak(text) }
 }
 
-fn leak_slice<T>(items: Vec<T>) -> &'static [T] {
+pub(crate) fn leak_slice<T>(items: Vec<T>) -> &'static [T] {
     if items.is_empty() {
         &[]
     } else {
@@ -393,6 +397,7 @@ impl Registry {
     /// promoted record is reused when the same declaration arrives again.
     pub fn register_owned(&mut self, decl: OwnedDecl) -> Result<(), RegError> {
         let key = format!("{decl:?}");
+        let types = owned_types(&decl);
         let ports_only = decl.ports_only.clone();
         let faults: Vec<(String, String, String)> = decl
             .config
@@ -414,7 +419,9 @@ impl Registry {
                 }
             }
         };
+        self.check_types(&types, record.decl.at)?;
         self.register(record)?;
+        self.record_types(types, record.decl.at);
         if let Some(words) = ports_only {
             self.mark_ports_only(record, words);
         }
@@ -423,4 +430,18 @@ impl Registry {
         }
         Ok(())
     }
+}
+
+/// The keyed types a declaration's ports, fan-ins' and config fields say the structure of.
+fn owned_types(decl: &OwnedDecl) -> Vec<(TypeKey, TypeExpr)> {
+    let fields = decl.config.iter().flat_map(|config| &config.fields);
+    decl.inputs
+        .iter()
+        .chain(&decl.outputs)
+        .chain(fields)
+        .filter_map(|port| match (&port.ty, &port.expr) {
+            (TypeRef::Key(key), Some(expr)) => Some((key.clone(), expr.clone())),
+            _ => None,
+        })
+        .collect()
 }

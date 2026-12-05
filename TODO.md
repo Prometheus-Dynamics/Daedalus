@@ -198,7 +198,7 @@ Rows ruled 2026-11-21 to 2026-11-23, in working order. Each is its own PR. No br
 - [x] A type that refuses a copy: `Typed::COPY` and `#[type_rules(copy = "refused")]`, the registry's union and T→T check, and the planner's five copies (transfer routing, decode, exclusive take, worker, service at run start) refused as `CopyRefused`; a plugin declares its refused types in its entry (`TypeRuleC`, read as refused when unknown), an older plugin declares none and is refused at plan where a conversion would copy its value, and a spent hand-over pool faults a refused type's step ([foreign-values.md](docs/foreign-values.md), [plan-forms.md](docs/plan-forms.md), [plugins.md](docs/plugins.md)).
 - [x] A key-only port inherits its type's copy rule: a port named by `type_key` alone has no rule of its own, and registering a node records the rule of each port's Rust type when it is `Typed`, under that type's key; a port naming another key than its type's is refused at registration (`RegError::PortKeyMismatch`) and at the plugin export; a plugin lists the refused key once. Evidence: `testing/crates/planner/tests/key_only_copy.rs` (`a_port_named_by_key_alone_refuses_a_copy_its_type_records`, `registering_the_reader_alone_records_the_refusal`), `core/macros/tests/typed_rules.rs` (`a_port_named_by_key_alone_records_its_typed_rule`, `an_optional_port_records_the_rule_of_its_inner_type`, `a_port_whose_type_has_no_typed_impl_records_nothing`, `a_port_naming_another_key_than_its_type_is_refused_by_name`), `testing/crates/node-plugin/tests/nodes.rs` (`a_port_named_by_key_alone_declares_its_types_refusal_in_the_entry`, `a_plugin_port_naming_another_key_than_its_type_is_refused_at_export_in_words`) ([foreign-values.md](docs/foreign-values.md#a-type-that-refuses-a-copy), [node-authoring.md](docs/node-authoring.md#ports)).
 
-## L. 2026-12-01 to 2026-12-04
+## L. 2026-12-01 to 2026-12-05
 
 Pushed straight to `next`, with no `pr/<id>` branch and no brief: the commit is the record.
 
@@ -215,6 +215,7 @@ Pushed straight to `next`, with no `pr/<id>` branch and no brief: the commit is 
 - [x] `heatmap` moved from the wire crate to the client, as `daedalus_client::heatmap` (the `wire-panics` red) (`05b46240`).
 - [x] The names rule: a sister project's name is refused in `core/` and `backends/` only (`scripts/boundaries.py`).
 - [x] Licence: GPL-2.0-or-later.
+- [x] A port of a keyed type whose structure the registry knows is fed and taken through the service as that structure: a plugin's declaration carries each port's type expression, a linked `#[node]` port records its `Typed` type's, and the service makes the codec from it (the calibration board run's `drop_views`) ([host.md](docs/host.md#the-service)).
 
 ## Release items
 

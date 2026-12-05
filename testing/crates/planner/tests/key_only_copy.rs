@@ -8,7 +8,7 @@ use daedalus_planner::regions::RegionError;
 use daedalus_planner::stitch::StitchError;
 use daedalus_planner_tests::{Mem, decl, edge, node, stitched};
 use daedalus_registry::{Registry, TypeRef, TypedRule};
-use daedalus_types::{CopyRule, TypeKey};
+use daedalus_types::{CopyRule, TypeExpr, TypeKey};
 
 const TICKET: &str = "acme:ticket";
 
@@ -17,8 +17,12 @@ fn ticket() -> TypeRef {
 }
 
 /// What `Ticket`'s own Rust type records: its key and its refused copy rule.
-fn ticket_refused() -> Option<(TypeKey, CopyRule)> {
-    Some((TypeKey::new(TICKET), CopyRule::Refused))
+fn ticket_refused() -> Option<(TypeKey, CopyRule, TypeExpr)> {
+    Some((
+        TypeKey::new(TICKET),
+        CopyRule::Refused,
+        TypeExpr::Opaque(TypeKey::new(TICKET)),
+    ))
 }
 
 /// `t.a` writes a ticket on backend `a`. `t.b` reads one on backend `b`: its port records

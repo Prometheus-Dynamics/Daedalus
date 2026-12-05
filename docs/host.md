@@ -290,6 +290,16 @@ feeding an input of another.
 - A client stores graphs, starts runs, and feeds, steps and takes them. Graphs and runs belong
   to the daemon: a client that disconnects leaves its runs as they were, and another client can
   go on with them.
+- **Values of a keyed structure.** A port of a keyed type the registry knows the structure of
+  is fed and taken as that structure, with no codec written for the type: a client sends
+  `eidos:calibration_view_ids` as the struct `{views: list<i64>}`, and the port gets the type's
+  wire form, a `u32` count and then each id as an `i64`, which a plugin's node reads with the
+  type's own `WireForm`. A take reads an output's wire form back into the struct. The
+  structure comes from a loaded plugin's declaration of a port of the type, or from a linked
+  `#[node]` port of a `Typed` type; the codec is made when a run with a port of it starts or
+  reloads. A value of another structure is refused as `value_type`, with both structures in the
+  words (`which travels as {views: list<i64>}, not as list<i64>`). A structure that holds an
+  opaque type has none: its bytes are that type's own codec's.
 - A stored graph or made plan is deleted with `delete_graph` and renamed with `rename_graph`
   (`daedalus-ctl delete-graph NAME`, `rename-graph FROM TO`), in the request's session. A name
   the session doesn't have is refused as `unknown_graph`; a rename onto a name it already has

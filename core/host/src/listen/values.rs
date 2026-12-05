@@ -1,16 +1,24 @@
 //! Wire codecs: how a value of one type key crosses the service wire. A port whose type has no
 //! entry here cannot be fed or taken through the service, and a request that tries is refused as
 //! unsupported.
+//!
+//! Besides the codecs a host is built with, a keyed type whose structure the registry knows (a
+//! loaded plugin's declaration said it, or a linked `Typed` type's did) gets one when a run with a
+//! port of it starts: the client sends the value as that structure, and the port gets the type's
+//! wire form, the bytes its own `WireForm` reads. An output goes back the same way.
 
 use std::boxed::Box;
 use std::collections::BTreeMap;
+use std::format;
 use std::string::String;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::vec::Vec;
 
+use daedalus_registry::Registry;
 use daedalus_types::{Scalar, TypeKey};
 use daedalus_value::{InlineBytes, Owner, Value};
-use daedalus_wire::{WireType, WireValue};
+use daedalus_wire::codec::Writer;
+use daedalus_wire::{Schema, WireType, WireValue, decode_placed, encode_bare};
 
 use crate::{FeedOutcome, Host, HostError};
 
@@ -87,6 +95,25 @@ impl WireCodec {
         }
     }
 
+    /// A codec for a keyed type made of `ty`: the client sends the value as `ty`, and the port gets
+    /// the type's wire form, which a backend that reads a cell's bytes takes and a node's own
+    /// `WireForm` reads. A value a node holds as anything but its bytes is not read.
+    pub fn structured(ty: WireType) -> WireCodec {
+        let reads = ty.clone();
+        WireCodec {
+            ty: ty.clone(),
+            feed: Box::new(move |host, port, value| {
+                let mut out = Writer::new();
+                // The service read the value as the type it came with, which the feed checked is
+                // `ty`: it has the structure, so this refuses only what no packet carries.
+                encode_bare(&ty, value, &Schema::new(), &mut out)
+                    .map_err(|_| FeedRefusal::Shape)?;
+                feed_owner(host, port, Owner::Shared(Arc::from(out.buf)))
+            }),
+            read: Box::new(move |value| decode_placed(&reads, value.bytes()?, &Schema::new()).ok()),
+        }
+    }
+
     /// Also reads a value held the other way: `other` is tried when this codec's own reading
     /// finds nothing. A graph's nodes decide how they hold an output, and a take accepts both.
     fn or_read(
@@ -149,10 +176,12 @@ fn text(bytes: &[u8]) -> Option<WireValue> {
         .map(|text| WireValue::String(String::from(text)))
 }
 
-/// The codecs of one host, by type key.
+/// The codecs of one host, by type key: those it was built with, and those learned for keyed
+/// types the registry knows the structure of.
 #[derive(Default)]
 pub struct WireCodecs {
-    by_key: BTreeMap<String, WireCodec>,
+    by_key: BTreeMap<String, Arc<WireCodec>>,
+    learned: RwLock<BTreeMap<String, Arc<WireCodec>>>,
 }
 
 impl WireCodecs {
@@ -271,11 +300,57 @@ impl WireCodecs {
 
     /// Registers the codec for `key`. A later entry for the same key replaces it.
     pub fn insert(&mut self, key: &TypeKey, codec: WireCodec) {
-        self.by_key.insert(String::from(key.as_str()), codec);
+        self.by_key
+            .insert(String::from(key.as_str()), Arc::new(codec));
     }
 
-    pub fn get(&self, key: &str) -> Option<&WireCodec> {
-        self.by_key.get(key)
+    /// The codec for `key`: one the host was built with, or one learned for its structure.
+    pub fn get(&self, key: &str) -> Option<Arc<WireCodec>> {
+        if let Some(codec) = self.by_key.get(key) {
+            return Some(Arc::clone(codec));
+        }
+        let learned = self
+            .learned
+            .read()
+            .unwrap_or_else(|error| error.into_inner());
+        learned.get(key).cloned()
+    }
+
+    /// Learns a codec for each port of `host` whose type has none it was built with and is a key
+    /// `registry` knows the structure of. A structure that holds an opaque type is left out: its
+    /// bytes are that type's own codec's. A key whose structure changed, as a plugin loaded again
+    /// may have, gets the new one.
+    pub(crate) fn learn(&self, registry: &Registry, host: &Host<'static>) {
+        for info in host.port_infos() {
+            if self.by_key.contains_key(info.type_key) {
+                continue;
+            }
+            let Ok(key) = TypeKey::shared(info.type_key) else {
+                continue;
+            };
+            let Some(record) = registry.types().get(&key) else {
+                continue;
+            };
+            let ty = WireType::from_expr(&record.expr);
+            let mut opaque = Vec::new();
+            collect_opaque(&ty, &mut opaque);
+            if !opaque.is_empty() {
+                continue;
+            }
+            let mut learned = self
+                .learned
+                .write()
+                .unwrap_or_else(|error| error.into_inner());
+            if learned
+                .get(info.type_key)
+                .is_none_or(|known| known.ty != ty)
+            {
+                learned.insert(
+                    String::from(info.type_key),
+                    Arc::new(WireCodec::structured(ty)),
+                );
+            }
+        }
     }
 
     /// The type keys that travel as opaque bytes. A hello lists them, so a client knows which
@@ -306,5 +381,38 @@ fn collect_opaque(ty: &WireType, keys: &mut Vec<String>) {
             .iter()
             .filter_map(|(_, payload)| payload.as_ref())
             .for_each(|ty| collect_opaque(ty, keys)),
+    }
+}
+
+/// A wire type in words, for a refusal: `{views: list<i64>}`.
+pub(crate) fn shape_text(ty: &WireType) -> String {
+    let list = |items: &[WireType]| -> String {
+        let words: Vec<String> = items.iter().map(shape_text).collect();
+        words.join(", ")
+    };
+    match ty {
+        WireType::Scalar(scalar) => String::from(scalar.key().as_str()),
+        WireType::Opaque(key) => key.clone(),
+        WireType::Optional(inner) => format!("optional<{}>", shape_text(inner)),
+        WireType::List(inner) => format!("list<{}>", shape_text(inner)),
+        WireType::Map(key, value) => format!("map<{}, {}>", shape_text(key), shape_text(value)),
+        WireType::Tuple(items) => format!("({})", list(items)),
+        WireType::Struct(fields) => {
+            let words: Vec<String> = fields
+                .iter()
+                .map(|(name, ty)| format!("{name}: {}", shape_text(ty)))
+                .collect();
+            format!("{{{}}}", words.join(", "))
+        }
+        WireType::Enum(variants) => {
+            let words: Vec<String> = variants
+                .iter()
+                .map(|(name, payload)| match payload {
+                    Some(ty) => format!("{name}({})", shape_text(ty)),
+                    None => name.clone(),
+                })
+                .collect();
+            format!("enum {{{}}}", words.join(" | "))
+        }
     }
 }

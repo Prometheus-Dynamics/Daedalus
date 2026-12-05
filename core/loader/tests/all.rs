@@ -21,6 +21,8 @@ mod off;
 mod owned;
 #[path = "retry.rs"]
 mod retry;
+#[path = "structure.rs"]
+mod structure;
 mod support;
 #[path = "type_rules.rs"]
 mod type_rules;
