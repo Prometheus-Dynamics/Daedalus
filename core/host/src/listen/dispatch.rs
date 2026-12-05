@@ -445,6 +445,19 @@ impl ServiceHost {
     }
 
     fn take(&self, entry: &Arc<RunEntry>, port: &str) -> Answer {
+        if entry.auto_step {
+            // The run's driver empties every output port after each tick and keeps the newest
+            // value for `peek`, so a take would find nothing, tick after tick. Said in words,
+            // not answered as an empty port.
+            return Err(refuse(
+                ErrorCode::InvalidRequest,
+                std::format!(
+                    "run {} steps itself and keeps only the newest value of each output: read \
+                     port `{port}` with `peek`",
+                    entry.id
+                ),
+            ));
+        }
         let mut run = lock(&entry.run);
         let host = run.host.host();
         // Checked before the value is taken, so a refusal leaves it in the port.

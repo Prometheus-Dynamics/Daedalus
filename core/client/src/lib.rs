@@ -11,15 +11,17 @@
 #![forbid(unsafe_code)]
 
 mod connect;
+mod heatmap;
 mod nodes;
 mod reconnect;
 mod session;
 mod watch;
 
 pub use connect::{Client, ClientError, Endpoint, Options, Pending};
+pub use heatmap::{HeatmapRow, heatmap};
 pub use nodes::{NodeFilter, NodePage, PREDATES_NODES};
 pub use reconnect::{BACKOFF_CAP, BACKOFF_START, Backoff, Clock, SystemClock};
-pub use session::{Fed, Stopped};
+pub use session::{Fed, PREDATES_AUTO_STEP, Stopped};
 pub use watch::{Watch, WatchPoll};
 
 /// The JSON of the service's values. Needs the `json` feature.

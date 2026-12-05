@@ -9,11 +9,11 @@
 use serde_json::{Value, json};
 
 use crate::protocol::{
-    CarryReport, Diagnostic, ErrorCode, Event, EventBody, HeatmapRow, Inspection, Lit, Names,
-    NodeInfo, PlanSummary, PluginInfo, PluginOut, RunState, Severity, StepSummary, TelemetryInfo,
-    TraceEntry, TypedValue, nodes,
+    CarryReport, Diagnostic, ErrorCode, Event, EventBody, Inspection, Lit, Names, NodeInfo,
+    PlanSummary, PluginInfo, PluginOut, RunState, Severity, StepSummary, TelemetryInfo, TraceEntry,
+    TypedValue, nodes,
 };
-use crate::{WireType, WireValue};
+use crate::{HeatmapRow, WireType, WireValue};
 use daedalus_types::Scalar;
 
 pub fn type_name(ty: &WireType) -> String {
@@ -238,7 +238,7 @@ fn heatmap_row(row: &HeatmapRow) -> Value {
 
 /// Per-step timing heatmap derived from a telemetry snapshot, as a JSON array.
 pub fn heatmap(info: &TelemetryInfo) -> Value {
-    Value::Array(info.heatmap().iter().map(heatmap_row).collect())
+    Value::Array(crate::heatmap(info).iter().map(heatmap_row).collect())
 }
 
 pub fn inspection(found: &Inspection) -> Value {

@@ -530,7 +530,7 @@ fn a_daemon_auto_steps_two_cdylib_plugins_with_heatmap_plan_explain_and_peek() {
             && info.rows.iter().all(|row| row.timed_runs >= 200)
         {
             assert!(info.elapsed_ns > 0 && info.timed_tick_ns > 0);
-            let heatmap = info.heatmap();
+            let heatmap = daedalus_client::heatmap(&info);
             assert_eq!(
                 heatmap.len(),
                 2,
@@ -693,7 +693,7 @@ fn bench_two_cdylib_plugin_foreign_handle_throughput() {
         "BENCH_AUTO_STEP frames={FRAMES} wall_ms={:.3} fps={fps:.1} avg_tick_us={avg_tick_us:.3}",
         wall_s * 1_000.0
     );
-    for row in info.heatmap() {
+    for row in daedalus_client::heatmap(&info) {
         let _ = writeln!(
             out,
             "BENCH_NODE node={} calls={} timed={} avg_us={:.3} p50_us={:.3} p90_us={:.3} p99_us={:.3} max_us={:.3} pct_of_tick={:.2} runs_per_sec={:.1}",
