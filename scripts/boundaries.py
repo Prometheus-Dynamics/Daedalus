@@ -398,9 +398,13 @@ def tracked_files(root):
     return [p for p in done.stdout.split("\0") if p]
 
 
+# The layers that must stay general. A sister project's name is refused there, and allowed
+# everywhere else, where a name may be what makes the thing work (a driver, a test, a recipe).
+GENERAL_LAYERS = ("core/", "backends/")
+
+
 def names_exempt(path):
-    return (path.startswith("docs/") or path in ("TODO.md", "AGENTS.md")
-            or path == "scripts/boundaries.py" or path.startswith("testing/boundary/"))
+    return not path.startswith(GENERAL_LAYERS)
 
 
 def check_names(root):

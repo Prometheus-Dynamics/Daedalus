@@ -198,6 +198,12 @@ Records come from a pool, so a steady stream of values makes none once it has gr
   gave it goes back as the host's record, and keeps nothing of the plugin's. Linked into a host,
   the same node does the same with the host's own records. Such a type needs no wire form to
   cross. Example: `testing/crates/node-plugin` (`Probe`, `np.probe_*`).
+- A plugin says which of its types are foreign handles. Its entry lists the keys of the ports
+  whose Rust type is `ForeignTyped` (`PluginDef::foreign_types`; `export_cpu_plugin!` fills the
+  list from the nodes), and a `PluginSet` joins the lists of every plugin it holds with the keys
+  the host gave it (`PluginSet::with_foreign`, `add_foreign`), whatever order they load in. So
+  one plugin's handle reaches another plugin's node with nothing said by the host. A plugin
+  built before the list declares none, and its keys are named by the host as before.
 - A plugin built before foreign cells (no `StepCx::foreign_more`) can't read one, so a node of it
   with a port of a type listed by `with_foreign` is refused when the graph is planned, naming the
   node, the port and the type. A plugin built after them is refused by an older host when it
@@ -220,7 +226,11 @@ A plan copies a value in five places. A refused type has none of them:
    a value by a handle crossing (a transfer of cost `Handoff` or `Import`) or refuses the plan.
 2. A decode or an encode: a wire-form conversion a unit makes on an input, or a conversion the
    planner inserts to or from the type. The planner never converts a refused type either way;
-   a graph that wants one made from another type says so with a node of its own.
+   a graph that wants one made from another type says so with a node of its own. One inserted
+   conversion is no copy and is allowed: a node that reads its input (`Access::Read`) and gives
+   another type, on the same backend as the nodes on both its sides, and is neither a codec's
+   conversion nor one to or from bytes. It borrows the refused value and makes something else
+   from it.
 3. The exclusive take: a by-value reader of a value another reader also sees. It gets a copy of
    the type made by a conversion from the type to itself.
 4. A value carried to or from a worker in another process.

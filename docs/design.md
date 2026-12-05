@@ -232,9 +232,11 @@ nothing else. There is no frame or image type in Daedalus. A type belongs to who
 nodes that use it, and can be a plain Rust struct.
 
 Movers don't know what they move. A transfer moves opaque bytes from one memory space to another,
-and nothing in Daedalus or its backends knows what a frame, an image or a camera is: no pixel
+and nothing that plans, moves or runs a graph knows what a frame, an image or a camera is: no pixel
 formats, plane layouts or format modifiers. Whoever produces a value describes it and answers for
-its contents.
+its contents. The one place that names such things is the chip telemetry in `backends/cpu`: the
+records a firmware reports about itself (see "On a chip" below). They are not values a graph
+carries, and no planner, transfer or step reads them.
 
 ```rust
 #[derive(Type)]
@@ -387,6 +389,22 @@ graph.feed(sample); graph.step(); let out = graph.take();
 The separate MCU macro, `NodeDesc`, `McuType` and `Scalar` go away. The three runtimes on `dev`
 (full, `no_std` tier, MCU profile) become one.
 
+### On a chip
+
+`daedalus-cpu` with the `chip` feature is what generated firmware runs on, with no heap. Beside
+the graph it holds what a board says about itself while it runs ([chips.md](chips.md#telemetry)):
+
+- **Telemetry records.** Fixed-size, little-endian records with a tag each: stage timings and
+  their percentiles, load, memory, power, link, boot, faults, and what a vision board measures
+  (its sensor, exposure, display, pose). A firmware fills them and frames them onto its link.
+- **Monitors.** `no_std` trackers and controllers a firmware calls each cycle (the `Mcu*` types):
+  budgets, health, pacing, watchdogs, calibration and update guards. Each is plain arithmetic
+  over what the firmware hands it; none opens a device.
+- **The fleet tools.** On a computer, `daedalus-cpu` decodes those frames from many boards
+  (`FleetTelemetry`, `FleetLog`) and reports them: tables, CSV, JSON, OpenMetrics, HTML, and a
+  small HTTP server for a live page (`FleetWebServer`, on the loopback address unless it is
+  given another).
+
 ## How it runs
 
 - **Linked:** a Host in your application. `feed`, `step`, `take`.
@@ -439,9 +457,10 @@ call, and an idle tick does almost nothing. Steady-state running allocates nothi
   comment.
 - `core/{abi,types,value,graph,plan,runner}` build for `thumbv7em-none-eabihf`,
   `thumbv6m-none-eabi` and `riscv32imac-unknown-none-elf` with no allocator.
-- No dependency on Lemnos anywhere.
+- No dependency on Lemnos but the three shared-memory crates at the pinned revision.
 - No Rust file over 800 lines.
-- No product names outside the planning files.
+- No sister-project name in `core/` or `backends/`, the layers that must stay general. A name
+  elsewhere is allowed where it is what makes the thing work.
 
 ## Settled details
 
@@ -663,10 +682,16 @@ documents the patch and refresh JSON.
 - A `LoadedHost` is one graph, so what sessions share is a `ServiceHost`: the registry, the
   backends, stored graphs by session name, the runs, the plan cache, the watches and the trace.
   Runs and watches are numbers the host gives out. A run is stepped by `step` requests, one tick
-  at a time, and has no thread of its own.
+  at a time, and has no thread of its own, unless it was started with `auto_step`: then one
+  thread of the host ticks it, and its outputs are read with `peek`
+  ([host.md](host.md#the-service)).
 - Each session has a reader thread and a writer thread. Answers wait in a queue of 256, and a
   client past that, or one a write has blocked on for 10 s, is disconnected. A watch holds 64
-  events and reports `lagged`. Nothing that runs a graph writes to a client.
+  events and reports `lagged`. Nothing that runs a graph writes to a client: a self-stepping
+  run's thread puts its fault and telemetry events into the watches' queues, as a `step`
+  request does, and the telemetry event at most every 50 ms.
+- Ops added after the first version: `take_out_plugin` (20), `delete_graph` (21),
+  `rename_graph` (22) and `peek` (23). A host built before one answers it `unsupported`.
 - A port is fed and taken through a `WireCodec` for its type key. Every scalar has one. A port
   whose type has none is refused with `unsupported`. A number, a bool and unit are fed in place,
   as little-endian bytes, never as a typed payload: a plugin node may forward its input cell,

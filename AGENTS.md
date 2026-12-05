@@ -2,7 +2,8 @@
 
 `next` is a clean-slate rebuild of Daedalus. It started empty on purpose. `dev` is the frozen
 reference, and nothing here changes it. The planned PRs with briefs are all merged; what is
-open is the unchecked rows of [`TODO.md`](TODO.md).
+open is the unchecked rows of [`TODO.md`](TODO.md). Judge `next` by what it does and what its
+users need, never by parity with `dev`.
 
 ## If you are picking this up
 
@@ -13,7 +14,8 @@ open is the unchecked rows of [`TODO.md`](TODO.md).
    if they differ. [`docs/architecture.html`](docs/architecture.html) is that document with diagrams.
 2. `TODO.md`'s checkboxes are the record of what is merged. `python3 scripts/pr-status.py` reads
    GitHub's `pr/<id>` branches, so a row landed under another branch name (J1 to J12, by
-   `scripts/dev/land.sh`) shows there as ready or blocked although it is merged.
+   `scripts/dev/land.sh`) or pushed straight to `next` (section L) shows there as ready or
+   blocked although it is merged.
 3. Take an open row. A planned PR's brief is `docs/prs/<id>.md`, and it is the whole assignment:
    what it needs, what it creates, which files on `dev` to read, what to build and what proves it.
    A bullet starting "Settled:" wins over an earlier bullet in the same brief. The K rows and the
@@ -23,17 +25,20 @@ open is the unchecked rows of [`TODO.md`](TODO.md).
 [`TODO.md`](TODO.md) is the full list. No PR
 runs in the cloud until the user says so, whatever a brief's `Runs:` line says.
 
-## Working a PR
+## Landing work
 
-- Base branch `next`, working branch `pr/<id>` (for example `pr/A2`), one PR into `next`.
-- Read `dev` as a reference: `git fetch origin dev:refs/remotes/origin/dev`, then
-  `git show origin/dev:<path>`. Bring in only
-  what the brief lists. The paths under "Read on dev" are from the repository root on `dev`.
-- Stay inside the paths your PR creates. Don't edit the root `Cargo.toml`, `TODO.md`, or a changelog.
-  `Cargo.lock` is committed since I7. Keeping to this is what lets many sessions run at once without
-  conflicts.
-- The one exception: a PR that adds a module to a crate from an earlier PR adds its own `mod` line
-  to that crate's `lib.rs`. On a conflict there, keep both lines.
+- Work lands on `next` by a fast-forward push: no PR, no force. It gets a row in `TODO.md`.
+- Before the push, pass locally what the change touches: the steps in `scripts/ci.d/` it can
+  break (`scripts/ci.sh <step>`), and the tests, `cargo fmt` and `cargo clippy` of the crates it
+  changed. No all-lanes run, and no other architecture unless the change is for it. A commit of
+  only docs or licence text needs no run. The commit message says what ran and its result.
+- GitHub's workflows are not waited on. They matter for a release, and a red that exists only on
+  a hosted runner is a release item in `TODO.md`.
+- `scripts/gate.sh` runs every step, and `scripts/dev/land.sh` runs it and merges a PR. They
+  remain for a change wide enough to need them, and for a release.
+- `dev` can be read as a reference: `git fetch origin dev:refs/remotes/origin/dev`, then
+  `git show origin/dev:<path>`.
+- `Cargo.lock` is committed.
 - Add a crate by creating its directory under the right folder. Workspace members are globs. Inherit
   third-party dependencies with `workspace = true`. Refer to another Daedalus crate by path
   (`daedalus-value = { path = "../value" }`).
@@ -43,26 +48,21 @@ runs in the cloud until the user says so, whatever a brief's `Runs:` line says.
   edit a named job in `ci.yml`, do one of those two. I7 may also edit `.gitignore` and `scripts/ci.d/`.
 - A crate that may use `unsafe` replaces `[lints] workspace = true` with its own `[lints.rust]` and
   `[lints.clippy]` tables, as `core/abi/Cargo.toml` does, because the workspace table forbids it.
-- If your PR needs a shared interface changed, stop and say so in the PR description. Shared
-  interfaces (`core/abi`, `core/types`, `core/value`, `core/graph`, `core/backend`, `core/registry`,
-  `core/macros`, `core/derive`, `core/plan`) change only through A-series PRs.
-- A PR merges when `scripts/gate.sh` passes. Paste the proof named in the brief into the PR
-  description.
+- A change to a shared interface (`core/abi`, `core/types`, `core/value`, `core/graph`,
+  `core/backend`, `core/registry`, `core/macros`, `core/derive`, `core/plan`) is its own commit,
+  and its message says what every user of the interface has to do.
 
 ## Workers
 
-A worker takes one item to a pushed branch. The lander runs `scripts/gate.sh` on it before it
-merges (`scripts/dev/land.sh`, offline in cargo homes of its own; see `docs/development.md`), and
-that run is the proof.
+A worker takes one item to a pushed branch, and whoever lands it runs what it touches, as above
+(see `docs/development.md` for the build directories and the cargo homes).
 
-- A worker doesn't run the full gate before pushing. It runs `scripts/check.sh`, the fail-before
-  proof for its change (the new check fails without the change and passes with it), and `cargo fmt`
-  and `cargo clippy` on what it touched. Nothing lands on a red gate.
+- A worker runs the fail-before proof for its change (the new check fails without the change and
+  passes with it), and `cargo fmt` and `cargo clippy` on what it touched. Nothing lands on a red.
 - How many times a test is repeated is set by risk and stated in the PR: many runs only for a change
   to timing or concurrency; three for a join of branches that each passed, and for an ordinary
   change.
-- A red landing gate is read and given a named cause before anything runs again. Never rerun in
-  hope.
+- A red run is read and given a named cause before anything runs again. Never rerun in hope.
 - Heavy jobs at once never outnumber the cores they are given (`taskset`, `CARGO_BUILD_JOBS`). More
   build or test chains than cores makes every one of them slower and flakier.
 - A worker starts warm, in a kept slot: a worktree at a fixed path with a build directory of its
@@ -99,13 +99,18 @@ that run is the proof.
 - Remove legacy outright: no compatibility shims and no code paths for old callers.
 - Hardware you can't reach gets a record at `testing/board-runs/<id>.md`. Its first line is a
   `Status:` line: `run on CM5 <date>`, `partly run on CM5 <date>` (what ran and what did not), or
-  `not run` with the reason. A PR is not held back for a board run.
+  `not run` with the reason. Work is not held back for a board run.
 - Never claim something works without having run it. Report failures with their output.
 - Breaking other repositories is fine. They aren't built here.
 - Never push tags. Never force-push `next` or `dev`. Don't change `dev`. Don't bump versions.
 - Don't estimate how long anything will take. Describe size by scope and risk.
-- Product names appear only in the planning files (this file, `TODO.md`, and everything in
-  `docs/` that describes the rebuild).
+- Names of boards, products and sister projects are allowed where they are what makes the thing
+  work. What is not wanted is building something for one named product when the general thing
+  could be built. `core/` and `backends/` are the layers that must stay general: the gate refuses
+  a sister project's name there (`scripts/boundaries.py`).
+- `backends/cpu`'s `chip` feature also holds what a firmware reports about itself and the tools
+  that read it on a computer ([`docs/chips.md`](docs/chips.md#telemetry)). Those records are not
+  graph values: nothing that plans, moves or runs a graph reads them.
 
 ## Board runs
 

@@ -290,6 +290,33 @@ feeding an input of another.
 - A client stores graphs, starts runs, and feeds, steps and takes them. Graphs and runs belong
   to the daemon: a client that disconnects leaves its runs as they were, and another client can
   go on with them.
+- A stored graph or made plan is deleted with `delete_graph` and renamed with `rename_graph`
+  (`daedalus-ctl delete-graph NAME`, `rename-graph FROM TO`), in the request's session. A name
+  the session doesn't have is refused as `unknown_graph`; a rename onto a name it already has
+  is refused as `invalid_request`, and a rename to the same name is acknowledged. A run holds
+  the graph it was loaded from, so deleting or renaming the stored one leaves every run as it is.
+- **A run that steps itself.** A start with `auto_step` (`daedalus-ctl start --auto-step`) gives
+  the run a thread of its own, named `daedalus-run-N`, which ticks it with no pacing: tick after
+  tick while there is work, and waiting when a tick finds none. A feed that wakes a step, a
+  reload, a cancel and a stop wake it at once, and it looks again at least every millisecond.
+  A draining stop ends the thread first and then runs its drain ticks.
+  - After each tick the thread takes what the run's output ports hold and keeps the newest value
+    of each port, in its wire form. `peek` (`daedalus-ctl peek RUN PORT`, `Client::peek`) answers
+    with that value, as often as it is asked and to every client that asks; a port that has
+    produced nothing answers with none. Values a port produced between two peeks are not kept
+    and not counted: such a port is a newest-only mailbox.
+  - A `take` on such a run is refused as `invalid_request`, naming `peek`: the port it would
+    read is emptied after every tick.
+  - Keeping the newest value encodes it, so a self-stepping run is not on the path that
+    allocates nothing (below).
+  - A host built before `auto_step` reads the start without the flag, and the run would never
+    step. Such a host lists no `peek` among the ops in its hello, so `Client::start` refuses the
+    start before sending it, as `unsupported: this host does not step a run by itself; it
+    predates auto_step`.
+- `peek` on a run stepped by requests takes everything the port has queued, keeps the newest and
+  answers with it, and answers with the same value again until the port produces another. So a
+  port is read with `take` or with `peek`, not both: a `take` after a `peek` finds only what was
+  produced since.
 - `daedalus-ctl` is the command line client, and `daedalus-client` the Rust one.
   `daedalus-ctl --help` lists the commands.
 - The daemon's backends come from the plugins in its plugin directory: see
@@ -353,6 +380,19 @@ feeding an input of another.
     most one client can make a run hold. A larger value is refused when the run starts, in words
     naming the value and the cap. With a window, a step's `time_ns` is non-zero over the service;
     with none, it is zero.
+  - *Step timings.* With a window, each telemetry row also carries the step's `p50_ns`, `p90_ns`,
+    `p99_ns` and `max_ns` over its timed runs: the percentiles from a histogram of 24 octaves
+    kept in the step's figures, which allocates nothing, and the maximum exact. The answer
+    carries `elapsed_ns`, the time since the run started or was last reloaded, and
+    `timed_tick_ns`, the timed ticks added up. All are zero with no window and from a host built
+    before them. `daedalus_client::heatmap(&info)` turns an answer into one row a step: its
+    average, its percentiles in microseconds, its share of the tick and its runs a second. The
+    JSON of a telemetry answer has those rows under `heatmap`, with `elapsed_ns` and
+    `timed_tick_ns`, when any of the figures is non-zero.
+- `inspect run` carries `plan_explain`: the explanation of the run's plan as JSON (its edges,
+  conversions, transfers, what is read in place, and the concerns), taken when the run started
+  and again at each reload. It is absent for a made plan bound by a host without the planner,
+  and from a host built before it.
 - Who may load or take out a plugin is who can reach the service: the socket's file permissions,
   or the loopback port. There is no per-session role or check beyond that. Any client that can
   connect can load a plugin, which runs its code in the daemon, and take one out.

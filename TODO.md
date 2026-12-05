@@ -197,3 +197,29 @@ Rows ruled 2026-11-21 to 2026-11-23, in working order. Each is its own PR. No br
 - [x] Explain concerns: `boundary_copy` also reports wire-form carriage: a value carried to or from a worker in another process (`b16_concerns`: `a_value_carried_to_a_worker_in_another_process_is_a_boundary_copy`, `the_same_graph_in_this_process_reports_no_carriage`, `a_worker_carriage_is_avoidable_when_an_in_process_candidate_exists`, `a_decoded_worker_input_is_one_copy_not_two`), and a service's host port feed or take in the daemon's plan record (`a_service_plan_names_each_host_port_value_as_a_copy_over_its_wire`, `plan_reload_patch_and_the_cache` in `core/host/tests/listen.rs`) ([plan-forms.md](docs/plan-forms.md)).
 - [x] A type that refuses a copy: `Typed::COPY` and `#[type_rules(copy = "refused")]`, the registry's union and T→T check, and the planner's five copies (transfer routing, decode, exclusive take, worker, service at run start) refused as `CopyRefused`; a plugin declares its refused types in its entry (`TypeRuleC`, read as refused when unknown), an older plugin declares none and is refused at plan where a conversion would copy its value, and a spent hand-over pool faults a refused type's step ([foreign-values.md](docs/foreign-values.md), [plan-forms.md](docs/plan-forms.md), [plugins.md](docs/plugins.md)).
 - [x] A key-only port inherits its type's copy rule: a port named by `type_key` alone has no rule of its own, and registering a node records the rule of each port's Rust type when it is `Typed`, under that type's key; a port naming another key than its type's is refused at registration (`RegError::PortKeyMismatch`) and at the plugin export; a plugin lists the refused key once. Evidence: `testing/crates/planner/tests/key_only_copy.rs` (`a_port_named_by_key_alone_refuses_a_copy_its_type_records`, `registering_the_reader_alone_records_the_refusal`), `core/macros/tests/typed_rules.rs` (`a_port_named_by_key_alone_records_its_typed_rule`, `an_optional_port_records_the_rule_of_its_inner_type`, `a_port_whose_type_has_no_typed_impl_records_nothing`, `a_port_naming_another_key_than_its_type_is_refused_by_name`), `testing/crates/node-plugin/tests/nodes.rs` (`a_port_named_by_key_alone_declares_its_types_refusal_in_the_entry`, `a_plugin_port_naming_another_key_than_its_type_is_refused_at_export_in_words`) ([foreign-values.md](docs/foreign-values.md#a-type-that-refuses-a-copy), [node-authoring.md](docs/node-authoring.md#ports)).
+
+## L. 2026-12-01 to 2026-12-04
+
+Pushed straight to `next`, with no `pr/<id>` branch and no brief: the commit is the record.
+
+- [x] Chip telemetry and the fleet tools in `backends/cpu` (the `agy/waveshare` line, merged in `af93abfc`): telemetry records with a tag each, the `Mcu*` monitors, and on a computer `FleetTelemetry`, `FleetLog`, the reports and `FleetWebServer`; `examples/chip_tilt` and `examples/05_host_frames` ([chips.md](docs/chips.md#telemetry)).
+- [x] Rust 1.100.1 (`14f09145`), and what it needed: rustdoc links (`3e824c18`), a trybuild message (`8e257dce`), where cargo puts a cdylib and a staticlib (`cd881c9a`), `synchronization.lib` on Windows (`dde381a1`).
+- [x] Speed: CRC-32C by four bytes a step (`a9332529`), the serial JSON lines scan (`f2c969dc`), the planner's copy checks (`fff533ce`), the runner and wire codec hot paths (`71b1e1f5`).
+- [x] Host input policies tested on the CPU backend and a domain (`5693f67d`).
+- [x] A conversion that reads a copy-refused type on one backend and gives another type is no copy, and is allowed (`56aec232`) ([foreign-values.md](docs/foreign-values.md#a-type-that-refuses-a-copy)).
+- [x] wgpu: held fences are reaped before submit fences resolve (`60b3fbbf`); buffer writes are flushed under the submit lock, so a raw submit can't overtake them (`53acd72c`).
+- [x] A conversion node's mark crosses the plugin boundary (`4499db76`), and a plugin backend's compile carries the declared outputs (`842656fe`).
+- [x] Windows MSVC builds without the Linux-only dma-buf dependencies (`b4540181`).
+- [x] A plugin declares its foreign handle types and a `PluginSet` joins them, so one plugin's handle reaches another's node with nothing said by the host (`fbd6fb3a`) ([foreign-values.md](docs/foreign-values.md#across-a-plugin-boundary)).
+- [x] The service for a live UI (`5dbef890`): `delete_graph`, `rename_graph`, step timing percentiles, `plan_explain` on a run, a run that steps itself (`auto_step`) and `peek` ([host.md](docs/host.md#the-service)).
+- [x] `heatmap` moved from the wire crate to the client (the `wire-panics` red); a `take` on a self-stepping run is refused, naming `peek`; `Client::start` refuses `auto_step` against a host built before it (`05b46240`).
+- [x] The names rule: a sister project's name is refused in `core/` and `backends/` only (`scripts/boundaries.py`).
+- [x] Licence: GPL-2.0-or-later.
+
+## Release items
+
+Nothing here holds work on `next`. Each is settled before a release.
+
+- [ ] The `GPU` workflow is red on the hosted runner since its Mesa went from 26.0.8 to 26.2.4 (2026-12-03, first red at `5693f67d`; no commit caused it). `backends/wgpu`'s `explicit_sync_tests::a_fence_that_cant_be_attached_makes_the_host_wait_and_says_why` expects `(attaches, host_waits)` to be `(0, 1)` and sees `(0, 0)`. To settle: whether the backend really neither attaches a fence nor waits on that lavapipe, or only the count moved. Not run on the development machine. The wgpu fixes `60b3fbbf` and `53acd72c` landed while it was red, so they have no green lavapipe run on GitHub.
+- [ ] GitHub's workflows are not waited on since 2026-12-04: a landing is a local pass of what it touches. Before a release, every workflow is green on the release commit.
+

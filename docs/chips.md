@@ -96,3 +96,29 @@ The blink graph in its three modes, in bytes:
 The runner's RAM is zeroed memory, so it takes no flash.
 
 The Pico firmware, with all three modes, the HAL and defmt, is 19128 B flash and 1928 B RAM. Budget: 20 KiB, 2 KiB.
+
+## Telemetry
+
+Beside the graph, the `chip` feature has what a board reports about itself. None of it needs a
+heap, and none of it is a value a graph carries.
+
+- **Records.** `ChipTelemetry<STAGES, FAULTS>` gathers a firmware's figures: per-stage timings
+  with average, P50, P90, P99 and maximum (`LatencyHist`, `RollingLatencyHist`, `LogLinearHist`),
+  the frame rate, the load of each core, memory, power, link and boot figures, a fault log, and
+  the records a vision board fills (its sensor and exposure, display, flow, pose and tag
+  figures). Each record is fixed-size and little-endian with a tag of its own, and a firmware
+  frames the ones it has onto its link. Percentiles are clamped so that P50 ≤ P90 ≤ P99 ≤ max.
+- **Monitors.** The `Mcu*` types (`chip::mcu_monitors` lists them) are trackers and controllers
+  a firmware calls once a cycle: stage and frame budgets, pacing, health roll-ups, watchdogs,
+  thermal and power governors, calibration and update guards, and the 48 to 64 byte receipts and
+  beacons that sum them up, each with a CRC-32C. A monitor is arithmetic over what it is handed:
+  it reads no register and opens no device.
+- **On the computer.** `daedalus_cpu::param_host::decode_chip_frame` reads a frame back.
+  `FleetTelemetry` keeps the latest of each board by its device id, and `FleetLog` records and
+  replays a session as JSON lines, from a serial capture too. From those come a status table, a
+  bench table and its diff against a baseline, alerts against thresholds, CSV, JSON, OpenMetrics
+  text, a one-file HTML report and timeline, and `FleetWebServer`: a small HTTP server with a
+  live page (`/`), `/api/status`, `/metrics` and `/events`. It binds the loopback address unless
+  it is given another.
+
+[`examples/chip_tilt`](../examples/chip_tilt) is a firmware pipeline that fills the records.
