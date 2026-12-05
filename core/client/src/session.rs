@@ -1,18 +1,13 @@
 //! One typed method per op. Each sends the op in the client's session and waits for its answer.
 
 use daedalus_wire::service::{
-    CacheAction, CacheInfo, CarryReport, Diagnostic, ErrorCode, EventKinds, InspectTarget,
-    Inspection, Op, OpKind, PlanOptions, PlanSummary, PluginInfo, PluginOut, Reply, RunId,
-    SESSION_CAP, ServiceError, StartConfig, StepSummary, StopMode, TraceEntry, TypedValue,
-    WatchTarget,
+    CacheAction, CacheInfo, CarryReport, Diagnostic, EventKinds, InspectTarget, Inspection, Op,
+    PlanOptions, PlanSummary, PluginInfo, PluginOut, Reply, RunId, SESSION_CAP, StartConfig,
+    StepSummary, StopMode, TraceEntry, TypedValue, WatchTarget,
 };
 
 use crate::connect::{Client, ClientError};
 use crate::watch::Watch;
-
-/// What a start that asks for `auto_step` is refused with by a host built before it.
-pub const PREDATES_AUTO_STEP: &str =
-    "this host does not step a run by itself; it predates auto_step";
 
 /// What a feed did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -161,20 +156,7 @@ impl Client {
     }
 
     /// Plans a stored graph and starts a run of it.
-    ///
-    /// A host built before `auto_step` reads a start without the flag, so the run would never
-    /// step. Such a host lists no `peek` among its ops, and a start that asks for `auto_step` is
-    /// refused here as `unsupported`, with [`PREDATES_AUTO_STEP`], before anything is sent.
     pub fn start(&self, graph: &str, config: StartConfig) -> Result<RunId, ClientError> {
-        if config.auto_step
-            && let Some(server) = self.server()
-            && !server.capabilities.serves(OpKind::Peek)
-        {
-            return Err(ClientError::Service(ServiceError::new(
-                ErrorCode::Unsupported,
-                PREDATES_AUTO_STEP,
-            )));
-        }
         let graph = graph.to_owned();
         match self.call(Op::Start { graph, config })? {
             Reply::Started { run } => Ok(run),

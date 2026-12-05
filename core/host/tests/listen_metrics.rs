@@ -387,24 +387,6 @@ fn auto_step_runs_continuously_and_peek_shares_latest_outputs_across_clients() {
         std::thread::sleep(Duration::from_millis(5));
     }
 
-    // A take on a run that steps itself is refused in words: its driver keeps only the newest
-    // value of each output, so the port a take reads is always empty.
-    for client in [&client_a, &client_b] {
-        match client.take(preview_run, "out") {
-            Err(ClientError::Service(error)) => {
-                assert_eq!(error.code, ErrorCode::InvalidRequest);
-                assert_eq!(
-                    error.message,
-                    format!(
-                        "run {preview_run} steps itself and keeps only the newest value of each \
-                         output: read port `out` with `peek`"
-                    )
-                );
-            }
-            other => panic!("expected a refusal that names peek, got {other:?}"),
-        }
-    }
-
     // Two concurrent readers peek the same latest outputs repeatedly without stealing.
     for _ in 0..5 {
         assert_eq!(

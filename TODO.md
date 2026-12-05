@@ -212,7 +212,7 @@ Pushed straight to `next`, with no `pr/<id>` branch and no brief: the commit is 
 - [x] Windows MSVC builds without the Linux-only dma-buf dependencies (`b4540181`).
 - [x] A plugin declares its foreign handle types and a `PluginSet` joins them, so one plugin's handle reaches another's node with nothing said by the host (`fbd6fb3a`) ([foreign-values.md](docs/foreign-values.md#across-a-plugin-boundary)).
 - [x] The service for a live UI (`5dbef890`): `delete_graph`, `rename_graph`, step timing percentiles, `plan_explain` on a run, a run that steps itself (`auto_step`) and `peek` ([host.md](docs/host.md#the-service)).
-- [x] `heatmap` moved from the wire crate to the client (the `wire-panics` red); a `take` on a self-stepping run is refused, naming `peek`; `Client::start` refuses `auto_step` against a host built before it (`05b46240`).
+- [x] `heatmap` moved from the wire crate to the client, as `daedalus_client::heatmap` (the `wire-panics` red) (`05b46240`).
 - [x] The names rule: a sister project's name is refused in `core/` and `backends/` only (`scripts/boundaries.py`).
 - [x] Licence: GPL-2.0-or-later.
 

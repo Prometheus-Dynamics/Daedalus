@@ -305,14 +305,11 @@ feeding an input of another.
     with that value, as often as it is asked and to every client that asks; a port that has
     produced nothing answers with none. Values a port produced between two peeks are not kept
     and not counted: such a port is a newest-only mailbox.
-  - A `take` on such a run is refused as `invalid_request`, naming `peek`: the port it would
-    read is emptied after every tick.
+  - Such a run's outputs are read with `peek`: the thread has emptied the port a `take` reads.
   - Keeping the newest value encodes it, so a self-stepping run is not on the path that
     allocates nothing (below).
-  - A host built before `auto_step` reads the start without the flag, and the run would never
-    step. Such a host lists no `peek` among the ops in its hello, so `Client::start` refuses the
-    start before sending it, as `unsupported: this host does not step a run by itself; it
-    predates auto_step`.
+  - `auto_step` is a flag at the end of the start, and `peek` is op 23: a host built before
+    them reads the start without the flag and answers `peek` as `unsupported`.
 - `peek` on a run stepped by requests takes everything the port has queued, keeps the newest and
   answers with it, and answers with the same value again until the port produces another. So a
   port is read with `take` or with `peek`, not both: a `take` after a `peek` finds only what was

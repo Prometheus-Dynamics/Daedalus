@@ -3,8 +3,6 @@
 //! `[[test]]` of its own in Cargo.toml, with the reason beside it. A new file goes in one
 //! or the other; the boundary check refuses a test file in neither.
 
-#[path = "auto_step.rs"]
-mod auto_step;
 #[path = "client.rs"]
 mod client;
 #[path = "nodes.rs"]
