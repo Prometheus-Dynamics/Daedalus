@@ -139,7 +139,7 @@ fn y(host: &mut LoadedHost) -> Option<u32> {
     host.host()
         .take_value("y")
         .unwrap()
-        .and_then(|value| value.typed::<u32>().copied())
+        .and_then(|value| value.read::<u32, _>(|held| *held))
 }
 
 /// Sends `opt` on one tick and `trig` on the next. What the reader gave, and how many handles to
@@ -211,7 +211,7 @@ fn two_readers(group: &str) -> (Option<u32>, Option<u32>) {
         .host()
         .take_value("y2")
         .unwrap()
-        .and_then(|value| value.typed::<u32>().copied());
+        .and_then(|value| value.read::<u32, _>(|held| *held));
     (first, second)
 }
 

@@ -50,14 +50,17 @@ fn an_buffer_is_typed_by_its_key_and_is_opaque() {
 fn a_value_holds_the_buffer_and_hands_it_back_by_type() {
     let value = hold(an_buffer());
     let shared = value.clone_inline();
-    let seen: &Buffer = value.typed().expect("a buffer");
-    assert_eq!((seen.width, seen.height, seen.stride), (640, 480, 2560));
-    assert!(seen.fd.as_raw_fd() >= 0);
-    assert_eq!(
-        shared.typed::<Buffer>().map(|buffer| buffer.width),
-        Some(640)
-    );
-    assert!(value.typed::<u32>().is_none());
+    let seen = value
+        .read(|seen: &Buffer| {
+            (
+                (seen.width, seen.height, seen.stride),
+                seen.fd.as_raw_fd() >= 0,
+            )
+        })
+        .expect("a buffer");
+    assert_eq!(seen, ((640, 480, 2560), true));
+    assert_eq!(shared.read::<Buffer, _>(|buffer| buffer.width), Some(640));
+    assert!(value.read::<u32, _>(|_| ()).is_none());
 }
 
 #[test]

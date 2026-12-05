@@ -18,6 +18,11 @@ impl<T> Carried<T> {
         self.0.lock().take()
     }
 
+    /// Reads the value where it is, leaving it for the taker. `None` if it was taken already.
+    pub fn read<R>(&self, read: impl FnOnce(&T) -> R) -> Option<R> {
+        self.0.lock().as_ref().map(read)
+    }
+
     /// Puts the next value in. Whatever the cell held before is dropped.
     pub fn put(&self, value: T) {
         *self.0.lock() = Some(value);

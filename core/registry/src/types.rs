@@ -6,13 +6,16 @@ use std::collections::BTreeMap;
 
 use daedalus_types::{TypeExpr, TypeKey};
 
-use crate::{RegError, SourceAt};
+use crate::{HeldForm, RegError, SourceAt};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypeRecord {
     pub key: TypeKey,
     pub expr: TypeExpr,
     pub at: SourceAt,
+    /// How a linked node's value of the type and its wire form turn into each other, when a
+    /// linked `#[node]` port of the type said so. A plugin's declaration says none.
+    pub held: Option<HeldForm>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -26,8 +29,10 @@ impl TypeTable {
     }
 
     pub fn register(&mut self, record: TypeRecord) -> Result<(), RegError> {
-        if let Some(known) = self.types.get(&record.key) {
+        if let Some(known) = self.types.get_mut(&record.key) {
             if known.expr == record.expr {
+                // The first linked type to say how its values are held says it for the key.
+                known.held = known.held.or(record.held);
                 return Ok(());
             }
             return Err(RegError::TypeConflict {

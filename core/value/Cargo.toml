@@ -10,7 +10,7 @@ repository.workspace = true
 
 [features]
 default = ["std"]
-alloc = ["daedalus-abi/alloc", "daedalus-types/alloc"]
+alloc = ["daedalus-abi/alloc", "daedalus-types/alloc", "dep:spin"]
 std = ["alloc", "daedalus-abi/std"]
 
 [package.metadata.daedalus]
@@ -19,6 +19,7 @@ heap_free = true
 [dependencies]
 daedalus-abi = { path = "../abi", default-features = false }
 daedalus-types = { path = "../types", default-features = false }
+spin = { workspace = true, optional = true }
 
 [dev-dependencies]
 daedalus-abi = { path = "../abi", features = ["count-alloc"] }

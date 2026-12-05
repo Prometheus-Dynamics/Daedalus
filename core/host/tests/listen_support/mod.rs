@@ -46,6 +46,9 @@ enum Kind {
     Echo,
     /// Hands a typed `String` or `Vec<u8>` on, the way a node written as a Rust function does.
     Typed,
+    /// Takes a typed `String` and hands its length on as a typed `u32`, on a port keyed `string`:
+    /// a value its key's codec reads nothing of.
+    Mislabeled,
     /// Doubles its input, and reports it on its two metrics: `seen` counts it and `span` takes it
     /// ten times over, the way a body reports its own work.
     Metered,
@@ -73,6 +76,7 @@ impl OwnedStep for Body {
         match self.kind {
             Kind::Echo => return self.echo(slots),
             Kind::Typed => return typed(slots),
+            Kind::Mislabeled => return mislabeled(slots),
             _ => {}
         }
         let Some(input) = slots.cell(0).and_then(|cell| read_inline::<u32>(cell)) else {
@@ -102,7 +106,7 @@ impl OwnedStep for Body {
                 cx.code = 42;
                 StepEnd::Fault
             }
-            Kind::Echo | Kind::Typed => StepEnd::Fault,
+            Kind::Echo | Kind::Typed | Kind::Mislabeled => StepEnd::Fault,
             Kind::Wait => {
                 WAITING.store(true, Ordering::SeqCst);
                 while !cx.cancelled() {
@@ -163,6 +167,22 @@ fn typed(slots: &mut Slots) -> StepEnd {
     StepEnd::Done
 }
 
+fn mislabeled(slots: &mut Slots) -> StepEnd {
+    let Some(text) = slots.cell(0).and_then(take_typed::<String>) else {
+        return StepEnd::Skipped;
+    };
+    let Some(cell) = slots.cell(1) else {
+        return StepEnd::Fault;
+    };
+    put_typed(
+        cell,
+        TypeIndex(0),
+        SpaceIndex(0),
+        Arc::new(text.len() as u32),
+    );
+    StepEnd::Done
+}
+
 pub struct TestBackend;
 
 impl Backend for TestBackend {
@@ -206,6 +226,7 @@ impl Backend for TestBackend {
             "t.double" | "t.blob" | "t.probe" | "p.double" => Kind::Double,
             "t.boom" => Kind::Boom,
             "t.metered" => Kind::Metered,
+            "t.mislabeled" => Kind::Mislabeled,
             id if id.starts_with("t.echo.") => Kind::Echo,
             id if id.starts_with("t.typed.") => Kind::Typed,
             _ => Kind::Wait,
@@ -267,6 +288,7 @@ pub fn registry() -> Registry {
             Box::new(scalar(Scalar::String)),
         ),
         ("t.typed.bytes".to_string(), Box::new(scalar(Scalar::Bytes))),
+        ("t.mislabeled".to_string(), Box::new(scalar(Scalar::String))),
     ];
     let echoes = ECHOED
         .iter()

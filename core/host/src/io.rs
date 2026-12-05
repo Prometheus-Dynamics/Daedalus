@@ -486,6 +486,22 @@ impl<'a> Host<'a> {
         })
     }
 
+    /// Stores a Rust value whose type the caller doesn't name in the input port `name`, by `ops`,
+    /// the runner's table for that type ([`daedalus_runner::ops_of`]), and wakes its consumers:
+    /// how a codec made from a linked type's held form feeds the value it read. Refused, and
+    /// nothing stored, when `ops` is another type's table.
+    pub fn feed_erased(
+        &mut self,
+        name: &str,
+        value: std::sync::Arc<dyn core::any::Any + Send + Sync>,
+        ops: &'static daedalus_runner::TypedOps,
+    ) -> Result<FeedOutcome, HostError> {
+        let at = self.input_at(name)?;
+        self.feed_by(name, at, |runner, spec| {
+            runner.feed_erased(spec.slot, spec.ty, spec.space, value, ops)
+        })
+    }
+
     /// Declares the version of what the input port `name` delivers, or clears it so the port
     /// compares by identity. A reusable node's stamp uses this instead of the value's identity.
     pub fn set_input_version(&mut self, name: &str, version: Option<u64>) -> Result<(), HostError> {

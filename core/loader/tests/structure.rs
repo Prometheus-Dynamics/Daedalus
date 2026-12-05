@@ -7,7 +7,7 @@
 use daedalus_loader::decl::{FORMAT, MAGIC, node, port, read_decl, write_decl};
 use daedalus_registry::{
     Fire, NodeDecl, OwnedBody, OwnedDecl, OwnedPort, PortDecl, Provider, RegError, Registry,
-    SourceAt, TypeRef, TypedRule,
+    SourceAt, TypeRef, TypedParts, TypedRule,
 };
 use daedalus_types::{CopyRule, Field, Scalar, TypeExpr, TypeKey};
 
@@ -19,8 +19,8 @@ const STRUCTURE: TypeExpr = TypeExpr::Struct(&[Field {
 }]);
 
 /// What a `#[node]` writes for a port of a `Typed` struct under [`KEY`].
-fn view_ids() -> Option<(TypeKey, CopyRule, TypeExpr)> {
-    Some((TypeKey::new(KEY), CopyRule::Allowed, STRUCTURE))
+fn view_ids() -> Option<TypedParts> {
+    Some((TypeKey::new(KEY), CopyRule::Allowed, STRUCTURE, None))
 }
 
 const fn input(typed: Option<TypedRule>) -> [PortDecl; 1] {

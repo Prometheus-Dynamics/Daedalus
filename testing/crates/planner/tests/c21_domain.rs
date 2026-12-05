@@ -152,7 +152,7 @@ fn number(value: u32) -> Arc<u32> {
 
 fn out(domain: &mut Domain, graph: &str) -> Option<u32> {
     let value = domain.take(graph, "y").unwrap()?;
-    value.typed::<u32>().copied()
+    value.read::<u32, _>(|held| *held)
 }
 
 /// `up` feeding `a` and `b`, added downstream first.

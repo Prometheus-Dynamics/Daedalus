@@ -10,7 +10,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use daedalus_graph::Lit;
-use daedalus_types::{Literal, TypeExpr, TypeKey};
+use daedalus_types::{Literal, TypeExpr};
 use daedalus_value::Access;
 
 use crate::{
@@ -433,14 +433,14 @@ impl Registry {
 }
 
 /// The keyed types a declaration's ports, fan-ins' and config fields say the structure of.
-fn owned_types(decl: &OwnedDecl) -> Vec<(TypeKey, TypeExpr)> {
+fn owned_types(decl: &OwnedDecl) -> Vec<crate::registry::Typing> {
     let fields = decl.config.iter().flat_map(|config| &config.fields);
     decl.inputs
         .iter()
         .chain(&decl.outputs)
         .chain(fields)
         .filter_map(|port| match (&port.ty, &port.expr) {
-            (TypeRef::Key(key), Some(expr)) => Some((key.clone(), expr.clone())),
+            (TypeRef::Key(key), Some(expr)) => Some((key.clone(), expr.clone(), None)),
             _ => None,
         })
         .collect()

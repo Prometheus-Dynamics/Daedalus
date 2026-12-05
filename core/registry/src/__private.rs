@@ -7,7 +7,8 @@ pub use daedalus_types::{
 };
 pub use daedalus_value::Access;
 
-pub use crate::record::TypedRule;
+pub use crate::held::{HeldForm, held_form};
+pub use crate::record::{TypedParts, TypedRule};
 
 /// What a slice or `str` parameter's value is held as.
 #[cfg(feature = "std")]

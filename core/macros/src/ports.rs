@@ -173,35 +173,42 @@ fn probed(ty: &Type) -> (Type, Option<Type>) {
 }
 
 /// The `TypedRule` of a port of Rust type `ty`: a function the registry calls, which gives the key,
-/// copy rule and expression of the type when it is `Typed` and not structural, and nothing
-/// otherwise. Written
-/// as autoref specialization, so a type with no `Typed` impl still compiles: it gives nothing.
+/// copy rule and expression of the type when it is `Typed` and not structural, with its held form
+/// when it also has a wire form, and nothing otherwise. Written as autoref specialization, so a
+/// type with no `Typed` or `WireForm` impl still compiles: it gives nothing.
 pub(crate) fn typed_rule(ty: &Type) -> TokenStream {
     let (whole, element) = probed(ty);
-    let read = match element {
-        Some(element) => quote! {{
-            let rule = (&__RuleProbe::<#whole>(::core::marker::PhantomData)).rule();
-            match rule {
-                ::core::option::Option::Some(_) => rule,
-                ::core::option::Option::None => {
-                    (&__RuleProbe::<#element>(::core::marker::PhantomData)).rule()
-                }
-            }
-        }},
-        None => quote! {
-            (&__RuleProbe::<#whole>(::core::marker::PhantomData)).rule()
-        },
+    let probe = |ty: &Type| {
+        quote! {
+            (&__RuleProbe::<#ty>(::core::marker::PhantomData)).rule().map(|(key, copy, expr)| {
+                (key, copy, expr, (&__HeldProbe::<#ty>(::core::marker::PhantomData)).held())
+            })
+        }
     };
+    let whole_read = probe(&whole);
+    let read = match element {
+        Some(element) => {
+            let element_read = probe(&element);
+            quote! { #whole_read.or_else(|| #element_read) }
+        }
+        None => whole_read,
+    };
+    let parts = quote!((
+        ::daedalus_registry::__private::TypeKey,
+        ::daedalus_registry::__private::CopyRule,
+        ::daedalus_registry::__private::TypeExpr
+    ));
+    let held = quote!(::core::option::Option<::daedalus_registry::__private::HeldForm>);
     quote! {{
         struct __RuleProbe<T: ?Sized>(::core::marker::PhantomData<fn() -> T>);
         trait __ViaTyped {
-            fn rule(&self) -> ::core::option::Option<(::daedalus_registry::__private::TypeKey, ::daedalus_registry::__private::CopyRule, ::daedalus_registry::__private::TypeExpr)>;
+            fn rule(&self) -> ::core::option::Option<#parts>;
         }
         trait __ViaNone {
-            fn rule(&self) -> ::core::option::Option<(::daedalus_registry::__private::TypeKey, ::daedalus_registry::__private::CopyRule, ::daedalus_registry::__private::TypeExpr)>;
+            fn rule(&self) -> ::core::option::Option<#parts>;
         }
         impl<T: ::daedalus_registry::__private::Typed + ?Sized> __ViaTyped for __RuleProbe<T> {
-            fn rule(&self) -> ::core::option::Option<(::daedalus_registry::__private::TypeKey, ::daedalus_registry::__private::CopyRule, ::daedalus_registry::__private::TypeExpr)> {
+            fn rule(&self) -> ::core::option::Option<#parts> {
                 if T::STRUCTURAL {
                     ::core::option::Option::None
                 } else {
@@ -210,11 +217,28 @@ pub(crate) fn typed_rule(ty: &Type) -> TokenStream {
             }
         }
         impl<T: ?Sized> __ViaNone for &__RuleProbe<T> {
-            fn rule(&self) -> ::core::option::Option<(::daedalus_registry::__private::TypeKey, ::daedalus_registry::__private::CopyRule, ::daedalus_registry::__private::TypeExpr)> {
+            fn rule(&self) -> ::core::option::Option<#parts> {
                 ::core::option::Option::None
             }
         }
-        fn __probe() -> ::core::option::Option<(::daedalus_registry::__private::TypeKey, ::daedalus_registry::__private::CopyRule, ::daedalus_registry::__private::TypeExpr)> {
+        struct __HeldProbe<T: ?Sized>(::core::marker::PhantomData<fn() -> T>);
+        trait __ViaWire {
+            fn held(&self) -> #held;
+        }
+        trait __ViaNoWire {
+            fn held(&self) -> #held;
+        }
+        impl<T: ::daedalus_registry::__private::WireForm + ::core::marker::Send + ::core::marker::Sync + 'static> __ViaWire for __HeldProbe<T> {
+            fn held(&self) -> #held {
+                ::daedalus_registry::__private::held_form::<T>()
+            }
+        }
+        impl<T: ?Sized> __ViaNoWire for &__HeldProbe<T> {
+            fn held(&self) -> #held {
+                ::core::option::Option::None
+            }
+        }
+        fn __probe() -> ::core::option::Option<::daedalus_registry::__private::TypedParts> {
             #read
         }
         ::core::option::Option::Some(::daedalus_registry::__private::TypedRule::new(__probe))

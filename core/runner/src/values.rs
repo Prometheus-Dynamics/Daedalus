@@ -90,6 +90,32 @@ impl Runner<'_> {
         Ok(fed)
     }
 
+    /// As [`Runner::feed_typed`], for a value whose concrete type the caller doesn't name, by
+    /// `ops`, the table of that type ([`crate::ops_of`]). Refused as untyped, and nothing stored,
+    /// when `ops` is another type's table.
+    #[cfg(feature = "alloc")]
+    pub fn feed_erased(
+        &mut self,
+        slot: u32,
+        ty: TypeIndex,
+        space: SpaceIndex,
+        value: alloc::sync::Arc<dyn core::any::Any + Send + Sync>,
+        ops: &'static owned::TypedOps,
+    ) -> Result<Fed, RunError> {
+        let index = self.queue_index(slot)?;
+        // Checked before any room is made, as `erased_raw` checks it again.
+        if (ops.type_id)() != core::any::Any::type_id(&*value) {
+            return Err(RunError::Untyped { slot });
+        }
+        let fed = self.room(slot)?;
+        if fed.stored() {
+            let raw =
+                owned::erased_raw(ty, space, value, ops).map_err(|_| RunError::Untyped { slot })?;
+            self.queues[index].push(self.storage, raw);
+        }
+        Ok(fed)
+    }
+
     /// Takes the oldest value out of `slot`'s queue, and hands its ownership to the caller. A
     /// value a step is still working on isn't in the queue yet for any reader, so it is never
     /// the one taken: it appears when the step's fence is ready.

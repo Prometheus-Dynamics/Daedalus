@@ -199,17 +199,20 @@ fn typed_rules(decl: &NodeDecl, refusals: &mut Vec<TypeKey>) -> Result<(), RegEr
     Ok(())
 }
 
+/// A type a declaration names: its key, its structure, and its held form when it has one.
+pub(crate) type Typing = (TypeKey, TypeExpr, Option<crate::HeldForm>);
+
 /// The keyed types a declaration's Rust types say the structure of: its ports', fan-ins' and
 /// config fields'.
-fn typed_exprs(decl: &NodeDecl) -> Vec<(TypeKey, TypeExpr)> {
+fn typed_exprs(decl: &NodeDecl) -> Vec<Typing> {
     let fields = decl.config.iter().flat_map(|config| config.fields);
     let ports = decl.inputs.iter().chain(decl.outputs).chain(fields);
     ports
-        .filter_map(|port| port.typed.and_then(TypedRule::expr))
+        .filter_map(|port| port.typed.and_then(TypedRule::typing))
         .chain(
             decl.fanin
                 .iter()
-                .filter_map(|fan| fan.typed.and_then(TypedRule::expr)),
+                .filter_map(|fan| fan.typed.and_then(TypedRule::typing)),
         )
         .collect()
 }
@@ -352,6 +355,7 @@ impl Registry {
             key: key.clone(),
             expr: T::EXPR,
             at,
+            held: None,
         })?;
         if T::COPY == CopyRule::Refused {
             self.refused.insert(key);
@@ -367,17 +371,13 @@ impl Registry {
 
     /// Refuses structures `found` that differ from the one the registry knows for the same key,
     /// or from each other.
-    pub(crate) fn check_types(
-        &self,
-        found: &[(TypeKey, TypeExpr)],
-        at: SourceAt,
-    ) -> Result<(), RegError> {
-        for (index, (key, expr)) in found.iter().enumerate() {
+    pub(crate) fn check_types(&self, found: &[Typing], at: SourceAt) -> Result<(), RegError> {
+        for (index, (key, expr, _)) in found.iter().enumerate() {
             let known = self.types.get(key).map(|known| (&known.expr, known.at));
             let earlier = found[..index]
                 .iter()
-                .find(|(other, _)| other == key)
-                .map(|(_, other)| (other, at));
+                .find(|(other, _, _)| other == key)
+                .map(|(_, other, _)| (other, at));
             if let Some((first, first_at)) = known.or(earlier)
                 && first != expr
             {
@@ -392,10 +392,15 @@ impl Registry {
     }
 
     /// Records structures [`Registry::check_types`] passed.
-    pub(crate) fn record_types(&mut self, found: Vec<(TypeKey, TypeExpr)>, at: SourceAt) {
-        for (key, expr) in found {
+    pub(crate) fn record_types(&mut self, found: Vec<Typing>, at: SourceAt) {
+        for (key, expr, held) in found {
             // Checked already: a key known before has this same structure, so this adds or keeps.
-            let _ = self.types.register(TypeRecord { key, expr, at });
+            let _ = self.types.register(TypeRecord {
+                key,
+                expr,
+                at,
+                held,
+            });
         }
     }
 

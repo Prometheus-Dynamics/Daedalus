@@ -1238,6 +1238,7 @@ dependencies = [
  "daedalus-abi",
  "daedalus-backend",
  "daedalus-graph",
+ "daedalus-runner",
  "daedalus-types",
  "daedalus-value",
 ]
@@ -1277,6 +1278,7 @@ version = "3.0.1-dev"
 dependencies = [
  "daedalus-abi",
  "daedalus-types",
+ "spin",
 ]
 
 [[package]]

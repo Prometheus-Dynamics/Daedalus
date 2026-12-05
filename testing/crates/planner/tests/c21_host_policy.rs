@@ -194,7 +194,7 @@ fn load_stored(graph: &GraphBody) -> LoadedHost {
 
 fn take(host: &mut LoadedHost, port: &str) -> Option<u32> {
     let value = host.host().take_value(port).unwrap()?;
-    value.typed::<u32>().copied()
+    value.read::<u32, _>(|held| *held)
 }
 
 fn feed(host: &mut LoadedHost, port: &str, value: u32) {

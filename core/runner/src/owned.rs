@@ -238,7 +238,7 @@ pub unsafe fn release(slot: &Slot) {
 }
 
 #[cfg(feature = "alloc")]
-pub use typed::{TypedOps, typed_ops, typed_raw};
+pub use typed::{TypedOps, erased_raw, ops_of, typed_ops, typed_raw};
 
 #[cfg(feature = "alloc")]
 mod typed {
@@ -334,6 +334,37 @@ mod typed {
             len: 0,
             cap: (table as *const TypedOps).expose_provenance(),
         }
+    }
+
+    /// The table for `T`, for [`erased_raw`]: what code that names `T` hands to code that holds
+    /// a `T` without naming it.
+    pub fn ops_of<T: Send + Sync + 'static>() -> &'static TypedOps {
+        &Ops::<T>::OPS
+    }
+
+    /// As [`typed_raw`], for a value whose concrete type the caller doesn't name, by `ops`, the
+    /// table of that type. The value back, unmoved, when `ops` is another type's table.
+    pub fn erased_raw(
+        ty: TypeIndex,
+        space: SpaceIndex,
+        value: Arc<dyn Any + Send + Sync>,
+        ops: &'static TypedOps,
+    ) -> Result<Slot, Arc<dyn Any + Send + Sync>> {
+        if (ops.type_id)() != Any::type_id(&*value) {
+            return Err(value);
+        }
+        Ok(Slot {
+            state: SlotState::Full as u32,
+            space: u32::from(space.0),
+            type_index: ty.0,
+            owner: kind_word(OwnerKind::Typed),
+            version: 0,
+            reserved: 0,
+            // The value is the table's type, checked above: the table releases it as that type.
+            data: Arc::into_raw(value).cast::<u8>().cast_mut(),
+            len: 0,
+            cap: (ops as *const TypedOps).expose_provenance(),
+        })
     }
 }
 

@@ -411,3 +411,43 @@ fn auto_step_runs_continuously_and_peek_shares_latest_outputs_across_clients() {
     client_a.stop(preview_run, StopMode::Drain).unwrap();
     client_a.stop(json_run, StopMode::Immediate).unwrap();
 }
+
+#[test]
+fn an_output_its_codec_reads_nothing_of_makes_a_peek_refuse_naming_port_and_key() {
+    let (_host, addr) = serving_with(None);
+    let client = connect(addr);
+    client
+        .put_graph("mislabeled", &graph_typed("t.mislabeled", "string"))
+        .unwrap();
+    let auto = StartConfig {
+        auto_step: true,
+        ..StartConfig::default()
+    };
+    let run = client.start("mislabeled", auto).unwrap();
+    let text = TypedValue::new(
+        WireType::Scalar(Scalar::String),
+        WireValue::String("seven".to_owned()),
+    );
+    client.feed(run, "in", text).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let refused = loop {
+        match client.peek(run, "out") {
+            Ok(None) => {}
+            Ok(Some(value)) => panic!("a value its codec can't read crossed: {value:?}"),
+            Err(error) => break error,
+        }
+        assert!(Instant::now() < deadline, "the peek never said why");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    match refused {
+        ClientError::Service(error) => {
+            assert_eq!(error.code, ErrorCode::ValueType);
+            assert_eq!(
+                error.message,
+                "the value in `out` is not held as a `string`: its codec read nothing of it"
+            );
+        }
+        other => panic!("expected a service refusal, got {other:?}"),
+    }
+    client.stop(run, StopMode::Immediate).unwrap();
+}

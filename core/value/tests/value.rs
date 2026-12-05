@@ -81,9 +81,42 @@ fn bytes_cover_byte_owners_only() {
 #[test]
 fn typed_checks_the_rust_type() {
     let v = value(Owner::Typed(Arc::new(41u32)));
-    assert_eq!(v.typed::<u32>(), Some(&41));
-    assert_eq!(v.typed::<u64>(), None);
-    assert_eq!(inline(b"x").typed::<u32>(), None);
+    assert_eq!(v.read::<u32, _>(|held| *held), Some(41));
+    assert_eq!(v.read::<u64, _>(|held| *held), None);
+    assert_eq!(inline(b"x").read::<u32, _>(|held| *held), None);
+}
+
+#[test]
+fn a_value_in_a_carried_cell_is_read_where_it_is_and_taken_once() {
+    let cell = Arc::new(Carried::holding(String::from("seen")));
+    let v = value(Owner::Typed(cell.clone()));
+    assert_eq!(v.read::<String, _>(Clone::clone).as_deref(), Some("seen"));
+    assert_eq!(
+        v.read::<String, _>(String::len),
+        Some(4),
+        "a read leaves it"
+    );
+    assert_eq!(
+        v.clone_inline().into_typed::<String>().unwrap().as_deref(),
+        Some("seen")
+    );
+    assert_eq!(v.read::<String, _>(String::len), None, "taken");
+    assert_eq!(v.clone_inline().into_typed::<String>().unwrap(), None);
+    let other = v.into_typed::<u32>().expect_err("not a u32");
+    assert!(
+        matches!(other.owner, Owner::Typed(_)),
+        "given back as it was"
+    );
+
+    // A value held as it is: a sole holder gets it back, a shared one a clone.
+    let held = value(Owner::Typed(Arc::new(String::from("own"))));
+    let shared = held.clone_inline();
+    assert_eq!(held.into_typed::<String>().unwrap().as_deref(), Some("own"));
+    assert_eq!(
+        shared.into_typed::<String>().unwrap().as_deref(),
+        Some("own")
+    );
+    assert!(inline(b"x").into_typed::<u32>().is_err());
 }
 
 #[test]

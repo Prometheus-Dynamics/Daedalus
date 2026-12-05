@@ -300,6 +300,21 @@ feeding an input of another.
   reloads. A value of another structure is refused as `value_type`, with both structures in the
   words (`which travels as {views: list<i64>}, not as list<i64>`). A structure that holds an
   opaque type has none: its bytes are that type's own codec's.
+  - A linked `#[node]` port of a `Typed` type that also has a `WireForm` records how the type's
+    Rust value and its wire form turn into each other. With that, a value fed to the port reaches
+    the node as the Rust value, read from its wire form by the type's own `WireForm`, and an
+    output the node holds as the Rust value is written as its wire form to be read back. Wire
+    bytes the type does not read are refused as `value_type`, naming the port and the key. A key
+    linked nodes hold so is fed as their Rust value: a plugin's node of the same key in that host
+    is not given bytes.
+- **Nothing crosses as nothing.** A codec reads a typed value however its producer holds it: as
+  it is, or in the cell a CPU node refills for its one taker (`Carried`), read where it is and
+  left for whoever takes it. `Value::read` and `Value::into_typed` are the one place that knows
+  both, and `Host::take`, every codec and the C API go through them. A value that its own key's
+  codec still reads nothing of is refused, never dropped: `take` and `peek` answer `value_type`
+  with "the value in `PORT` is not held as a `KEY`: its codec read nothing of it", and a run that
+  steps itself keeps those words for the port, so its `peek` answers them until a value that
+  reads replaces it.
 - A stored graph or made plan is deleted with `delete_graph` and renamed with `rename_graph`
   (`daedalus-ctl delete-graph NAME`, `rename-graph FROM TO`), in the request's session. A name
   the session doesn't have is refused as `unknown_graph`; a rename onto a name it already has

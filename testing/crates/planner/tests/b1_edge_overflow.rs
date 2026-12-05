@@ -84,6 +84,6 @@ fn a_document_can_ask_a_bounded_edge_to_coalesce() {
         .host()
         .take_value("y")
         .unwrap()
-        .and_then(|value| value.typed::<u32>().copied());
+        .and_then(|value| value.read::<u32, _>(|held| *held));
     assert_eq!(y, Some(2));
 }

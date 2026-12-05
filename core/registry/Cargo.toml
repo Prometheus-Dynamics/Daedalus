@@ -14,6 +14,10 @@ std = [
     "daedalus-types/alloc",
     "daedalus-value/std",
 ]
+# How a linked type's Rust value and its wire form turn into each other (`HeldForm`), for a host
+# that serves values as bytes. Off in a build that stands for a plugin, which is never a host and
+# has no runner (see `daedalus-loader`'s manifest).
+held = ["std", "dep:daedalus-runner", "daedalus-runner/alloc"]
 
 [package.metadata.daedalus]
 heap_free = true
@@ -22,6 +26,7 @@ heap_free = true
 daedalus-abi = { path = "../abi", default-features = false }
 daedalus-backend = { path = "../backend", optional = true }
 daedalus-graph = { path = "../graph", default-features = false }
+daedalus-runner = { path = "../runner", default-features = false, optional = true }
 daedalus-types = { path = "../types", default-features = false }
 daedalus-value = { path = "../value", default-features = false }
 

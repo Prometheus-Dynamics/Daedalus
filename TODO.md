@@ -216,6 +216,7 @@ Pushed straight to `next`, with no `pr/<id>` branch and no brief: the commit is 
 - [x] The names rule: a sister project's name is refused in `core/` and `backends/` only (`scripts/boundaries.py`).
 - [x] Licence: GPL-2.0-or-later.
 - [x] A port of a keyed type whose structure the registry knows is fed and taken through the service as that structure: a plugin's declaration carries each port's type expression, a linked `#[node]` port records its `Typed` type's, and the service makes the codec from it (the calibration board run's `drop_views`) ([host.md](docs/host.md#the-service)).
+- [x] Nothing crosses a codec as nothing: a typed output a CPU node hands to its one taker in a refilled cell (`Carried`) is read by every codec, `Host::take` and the C API through `Value::read`/`into_typed`; an output its key's codec reads nothing of makes `take` and `peek` refuse naming the port and key; a linked `Typed` + `WireForm` type's structured values reach its nodes' typed parameters decoded, and its outputs cross as its structure (calibration's `frames` and the AprilTag `apriltag_json`, always null on a linked host) ([host.md](docs/host.md#the-service)).
 
 ## Release items
 

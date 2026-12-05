@@ -157,7 +157,7 @@ fn drive(group: &str, from: Feed, policy: EdgePolicyDoc) -> (Option<String>, Opt
         .host()
         .take_value("y")
         .unwrap()
-        .and_then(|value| value.typed::<u32>().copied());
+        .and_then(|value| value.read::<u32, _>(|held| *held));
     (None, y)
 }
 

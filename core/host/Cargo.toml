@@ -26,7 +26,7 @@ daedalus-graph = { path = "../graph", optional = true }
 daedalus-plan = { path = "../plan", optional = true }
 daedalus-planner = { path = "../planner", optional = true }
 daedalus-made = { path = "../made", optional = true }
-daedalus-registry = { path = "../registry", optional = true }
+daedalus-registry = { path = "../registry", optional = true, features = ["held"] }
 daedalus-runner = { path = "../runner" }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }

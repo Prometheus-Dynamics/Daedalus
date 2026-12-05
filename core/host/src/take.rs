@@ -1,9 +1,6 @@
 //! Typed takes: the payload's Rust type is checked, and a sole holder gets the value without a copy.
 
-use core::any::Any;
-use std::sync::Arc;
-
-use daedalus_runner::{Carried, INLINE_BYTES, value_of};
+use daedalus_runner::{INLINE_BYTES, value_of};
 use daedalus_types::Typed;
 use daedalus_value::Owner;
 
@@ -20,25 +17,18 @@ impl Host<'_> {
         let Some(value) = self.take_value(name)? else {
             return Ok(None);
         };
-        let Owner::Typed(payload) = value.owner else {
-            return Err(HostError::NotTyped {
-                port: Label::new(name),
-            });
-        };
-        let payload: Arc<dyn Any + Send + Sync> = payload;
         // A value in a cell the producer refills is moved out of it: no copy, and nothing is cloned.
-        let payload = match payload.downcast::<Carried<T>>() {
-            Ok(cell) => return Ok(cell.take()),
-            Err(other) => other,
-        };
-        let typed = payload
-            .downcast::<T>()
-            .map_err(|_| HostError::WrongRustType {
-                port: Label::new(name),
-            })?;
-        Ok(Some(
-            Arc::try_unwrap(typed).unwrap_or_else(|shared| (*shared).clone()),
-        ))
+        match value.into_typed::<T>() {
+            Ok(taken) => Ok(taken),
+            Err(value) => Err(match value.owner {
+                Owner::Typed(_) => HostError::WrongRustType {
+                    port: Label::new(name),
+                },
+                _ => HostError::NotTyped {
+                    port: Label::new(name),
+                },
+            }),
+        }
     }
 
     /// Takes the oldest value out of `name` as a plain `Copy` value, however it's held: a CPU node
@@ -60,13 +50,8 @@ impl Host<'_> {
         let Some(value) = self.take_value_at(name, spec)? else {
             return Ok(None);
         };
-        if let Owner::Typed(payload) = &value.owner {
-            if let Some(cell) = payload.downcast_ref::<Carried<T>>() {
-                return Ok(cell.take());
-            }
-            if let Some(typed) = payload.downcast_ref::<T>() {
-                return Ok(Some(*typed));
-            }
+        if let Some(typed) = value.read::<T, _>(|held| *held) {
+            return Ok(Some(typed));
         }
         let bytes = value.bytes().ok_or_else(wrong)?;
         let mut cell = [0; INLINE_BYTES];

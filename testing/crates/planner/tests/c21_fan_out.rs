@@ -60,7 +60,7 @@ fn take(host: &mut LoadedHost, port: &str) -> Option<u32> {
     host.host()
         .take_value(port)
         .unwrap()
-        .and_then(|value| value.typed::<u32>().copied())
+        .and_then(|value| value.read::<u32, _>(|held| *held))
 }
 
 #[test]

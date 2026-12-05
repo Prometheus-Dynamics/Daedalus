@@ -17,8 +17,11 @@ use daedalus_wire::service::{
 };
 
 use super::lock;
-use super::values::WireCodecs;
+use super::values::{WireCodecs, unread};
 use crate::{Dir, HostError, Level, LoadedHost, Telemetry};
+
+/// An output's latest value as it crosses the wire, or the words of why its codec could not read it.
+pub(crate) type Captured = Result<TypedValue, String>;
 
 /// The most ticks of overhead a run may keep, `StartConfig::overhead_window`. A window keeps one
 /// sample a tick, of `TickSample` (24 bytes), and is sized once when the plan loads, so this
@@ -55,8 +58,9 @@ pub(crate) struct RunEntry {
     /// Output ports (name -> type_key) cached at start and reload so `peek` on an auto-stepping
     /// run validates the port without contending on `self.run`.
     pub(crate) output_ports: Mutex<BTreeMap<String, String>>,
-    /// Latest wire-encoded value observed on each output port, for non-destructive `peek`.
-    pub(crate) latest: Mutex<BTreeMap<String, TypedValue>>,
+    /// Latest wire-encoded value observed on each output port, for non-destructive `peek`, or
+    /// why the latest value could not be read.
+    pub(crate) latest: Mutex<BTreeMap<String, Captured>>,
     /// True when this run is driven continuously by its background driver thread.
     pub(crate) auto_step: bool,
     cancel: CancelHandle,
@@ -267,11 +271,15 @@ impl RunEntry {
             while let Ok(Some(value)) = host.take_value(&port) {
                 last = Some(value);
             }
+            // A value its own key's codec reads nothing of is a fault: a peek answers it, naming
+            // the port and the key, until a value that reads replaces it.
             if let Some(value) = last
                 && let Some(codec) = codecs.get(&type_key)
-                && let Some(wire) = (codec.read)(&value)
             {
-                updates.push((port, TypedValue::new(codec.ty.clone(), wire)));
+                let read = (codec.read)(&value)
+                    .map(|wire| TypedValue::new(codec.ty.clone(), wire))
+                    .ok_or_else(|| unread(&port, &type_key));
+                updates.push((port, read));
             }
         }
         drop(run);

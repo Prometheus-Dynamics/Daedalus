@@ -6,7 +6,7 @@
 //!
 //! - `Readers`: the producer keeps the `Arc`s it published in a small pool. Once every consumer has
 //!   let go of one, the producer refills it in place. Consumers only read, so nothing is taken.
-//! - `Taker`: the value sits in a [`daedalus_runner::Carried`], a shared cell that holds an `Option`. The one
+//! - `Taker`: the value sits in a [`daedalus_value::Carried`], a shared cell that holds an `Option`. The one
 //!   consumer takes the value out of the cell, and leaves the cell in place. Once the consumer has
 //!   let go of a cell, the producer puts the next value in it. A value is moved, never copied.
 //!
@@ -150,7 +150,8 @@ mod with_alloc {
     use core::mem::replace;
 
     use daedalus_abi::Slot;
-    use daedalus_runner::{Carried, UNSTAMPED, put_typed, take_typed};
+    use daedalus_runner::{UNSTAMPED, put_typed, take_typed};
+    use daedalus_value::Carried;
 
     use super::{Keep, Keeper, POOL_LIMIT};
 

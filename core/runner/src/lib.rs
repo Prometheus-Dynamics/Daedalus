@@ -21,8 +21,6 @@ mod backpressure;
 mod bits;
 mod cancel;
 #[cfg(feature = "alloc")]
-mod carried;
-#[cfg(feature = "alloc")]
 mod detail;
 mod error;
 #[cfg(all(feature = "std", target_os = "linux"))]
@@ -78,8 +76,6 @@ pub use async_step::FutureFence;
 pub use backpressure::BackpressureStrategy;
 pub use cancel::{CANCEL_REASON, CancelWord, skip_cancelled};
 #[cfg(feature = "alloc")]
-pub use carried::Carried;
-#[cfg(feature = "alloc")]
 pub use detail::DetailStore;
 pub use error::{LoadError, MaskError, RunError};
 pub use failure::{FailurePolicy, MAX_CAP_NS, PolicyError, StepHealth};
@@ -102,7 +98,7 @@ pub use lanes::{LaneError, Lanes, Pool};
 pub use nested::{Nested, NestedStep, SlotList, drop_owned, read_bool, share_typed, typed_view};
 pub use owned::{INLINE_BYTES, InlineCell, OWNER_TYPED, Untyped, known_owner, place};
 #[cfg(feature = "alloc")]
-pub use owned::{TypedOps, typed_ops, typed_raw};
+pub use owned::{TypedOps, erased_raw, ops_of, typed_ops, typed_raw};
 pub use policy::Recovery;
 pub use probe::{
     ClockFn, HISTOGRAM_BUCKETS, ProbeClock, StepFigures, StepHistogram, TickProbe, TickSample,

@@ -295,7 +295,7 @@ fn a_type_is_fed_by_its_own_key_whatever_it_is_made_of() {
     host.feed_typed("in", Arc::new(Made(9))).unwrap();
     host.step().unwrap();
     let back = host.take_value("out").unwrap().expect("one value");
-    assert_eq!(back.typed::<Made>().map(|made| made.0), Some(9));
+    assert_eq!(back.read::<Made, _>(|made| made.0), Some(9));
 }
 
 #[test]

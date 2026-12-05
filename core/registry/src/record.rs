@@ -6,6 +6,8 @@ use daedalus_graph::GroupDef;
 use daedalus_types::{CopyRule, Literal, TypeExpr, TypeKey};
 use daedalus_value::Access;
 
+use crate::held::HeldForm;
+
 /// `file:line`, written by the macro.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SourceAt(pub &'static str);
@@ -71,26 +73,35 @@ impl PortRule {
     }
 }
 
+/// What the function a `#[node]` writes for each port gives of the port's Rust type: its key, copy
+/// rule and structure, and how its value and its wire form turn into each other when it has one.
+pub type TypedParts = (TypeKey, CopyRule, TypeExpr, Option<HeldForm>);
+
 /// The key, copy rule and structure of a port's Rust type, read by the function a `#[node]` writes
 /// for each port: `Some` for a `Typed` type that is not structural, `None` for anything else. Two
 /// are equal when they give the same rule: a function pointer's address means nothing to compare.
 #[derive(Clone, Copy)]
-pub struct TypedRule(fn() -> Option<(TypeKey, CopyRule, TypeExpr)>);
+pub struct TypedRule(fn() -> Option<TypedParts>);
 
 impl TypedRule {
-    pub const fn new(rule: fn() -> Option<(TypeKey, CopyRule, TypeExpr)>) -> TypedRule {
+    pub const fn new(rule: fn() -> Option<TypedParts>) -> TypedRule {
         TypedRule(rule)
     }
 
     /// The key and copy rule the type records, when it is `Typed` and not structural.
     pub fn get(self) -> Option<(TypeKey, CopyRule)> {
-        (self.0)().map(|(key, copy, _)| (key, copy))
+        (self.0)().map(|(key, copy, _, _)| (key, copy))
     }
 
     /// The type's key and its expression, when it is `Typed` and not structural: what the type
     /// is made of, which is how its value is laid out as bytes.
     pub fn expr(self) -> Option<(TypeKey, TypeExpr)> {
-        (self.0)().map(|(key, _, expr)| (key, expr))
+        (self.0)().map(|(key, _, expr, _)| (key, expr))
+    }
+
+    /// The type's key, its expression, and its held form when it has a wire form.
+    pub fn typing(self) -> Option<(TypeKey, TypeExpr, Option<HeldForm>)> {
+        (self.0)().map(|(key, _, expr, held)| (key, expr, held))
     }
 }
 

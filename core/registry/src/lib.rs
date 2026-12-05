@@ -10,6 +10,7 @@
 mod error;
 #[cfg(feature = "std")]
 mod expr_bytes;
+mod held;
 #[cfg(feature = "std")]
 mod offer;
 #[cfg(feature = "std")]
@@ -27,6 +28,7 @@ mod types;
 pub use error::{KeyMismatch, RegError};
 #[cfg(feature = "std")]
 pub use expr_bytes::expr_from_bytes;
+pub use held::HeldForm;
 #[cfg(feature = "std")]
 pub use offer::OfferData;
 #[cfg(feature = "std")]
@@ -37,7 +39,7 @@ pub use owned::{
 pub use record::{
     BodyRecord, ConfigDecl, Conversion, FanInDecl, Fire, MetricDecl, MetricUnit, NoCode, NodeDecl,
     NodeRecord, PortDecl, PortRule, Provider, SourceAt, StateDecl, TransferClass, TransferRecord,
-    TypeRef, TypedRule, port_type,
+    TypeRef, TypedParts, TypedRule, port_type,
 };
 #[cfg(feature = "std")]
 pub use registry::{ConversionEntry, Entry, Registry, TakenOut};

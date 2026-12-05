@@ -11,6 +11,8 @@
 extern crate alloc;
 
 mod access;
+#[cfg(feature = "alloc")]
+mod carried;
 #[cfg(feature = "std")]
 pub mod foreign;
 mod inline;
@@ -23,6 +25,8 @@ mod ring;
 mod value;
 
 pub use access::Access;
+#[cfg(feature = "alloc")]
+pub use carried::Carried;
 pub use daedalus_abi::SharedBytes;
 pub use inline::InlineBytes;
 pub use owner::{Owner, OwnerKind};

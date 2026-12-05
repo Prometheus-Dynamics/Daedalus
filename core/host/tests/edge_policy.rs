@@ -460,7 +460,7 @@ fn a_typed_feed_follows_the_slots_policy_and_releases_what_it_drops() {
     assert_eq!(second.dropped, Some(DropReason::LatestOnlyReplace));
     assert_eq!(std::sync::Arc::strong_count(&first), 1);
     let kept = host.runner().take_value(0).unwrap();
-    assert_eq!(kept.typed::<Reading>().map(|reading| reading.0), Some(2));
+    assert_eq!(kept.read::<Reading, _>(|reading| reading.0), Some(2));
 }
 
 #[test]

@@ -174,7 +174,7 @@ fn int_of(value: &Value, bytes: usize, signed: bool) -> Option<i128> {
     // A node may hold even a small number behind a reference.
     macro_rules! typed {
         ($($ty:ty),*) => {
-            None$(.or_else(|| value.typed::<$ty>().map(|held| *held as i128)))*
+            None$(.or_else(|| value.read::<$ty, _>(|held| *held as i128)))*
         };
     }
     typed!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize)
@@ -185,9 +185,8 @@ fn float_of(value: &Value, bytes: usize) -> Option<f64> {
         (Some(stored), 4) => Some(f64::from(f32::from_le_bytes(stored.try_into().ok()?))),
         (Some(stored), _) => Some(f64::from_le_bytes(stored.try_into().ok()?)),
         (None, _) => value
-            .typed::<f64>()
-            .copied()
-            .or_else(|| value.typed::<f32>().map(|held| f64::from(*held))),
+            .read::<f64, _>(|held| *held)
+            .or_else(|| value.read::<f32, _>(|held| f64::from(*held))),
     }
 }
 
@@ -242,9 +241,9 @@ fn take_in(
         Some(Kind::Float { bytes }) => float_of(&value, bytes)
             .map(Taken::F64)
             .ok_or(Status::TYPE_MISMATCH),
-        _ => match (value.bytes(), value.typed::<bool>()) {
+        _ => match (value.bytes(), value.read::<bool, _>(|held| *held)) {
             (Some([byte]), _) => Ok(Taken::Bool(*byte != 0)),
-            (None, Some(held)) => Ok(Taken::Bool(*held)),
+            (None, Some(held)) => Ok(Taken::Bool(held)),
             _ => Err(Status::TYPE_MISMATCH),
         },
     };
@@ -402,20 +401,20 @@ unsafe fn take_bytes(
             Err(error) => return fail(Status::RUN_FAILED, error),
         },
     };
-    let stored: &[u8] = match value.bytes() {
-        Some(stored) => stored,
-        None => match value.typed::<Vec<u8>>() {
-            Some(held) => held,
-            None => {
-                entry.waiting.insert(index, value);
-                return Status::TYPE_MISMATCH;
-            }
-        },
+    let copy = |stored: &[u8]| {
+        // SAFETY: `present` is not null, and the rest is the caller's contract.
+        unsafe {
+            present.write(1);
+            copy_out(stored, buf, cap, len)
+        }
     };
-    // SAFETY: `present` is not null, and the rest is the caller's contract.
-    let status = unsafe {
-        present.write(1);
-        copy_out(stored, buf, cap, len)
+    let copied = match value.bytes() {
+        Some(stored) => Some(copy(stored)),
+        None => value.read::<Vec<u8>, _>(|held| copy(held)),
+    };
+    let Some(status) = copied else {
+        entry.waiting.insert(index, value);
+        return Status::TYPE_MISMATCH;
     };
     match status {
         Status::OK => entry.telemetry.takes += 1,

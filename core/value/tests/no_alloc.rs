@@ -63,7 +63,7 @@ fn recycled_value_allocates_nothing_when_warm() {
                 owner: Owner::Typed(held),
             };
             let b = a.clone_inline();
-            assert!(b.typed::<Buffer>().is_some());
+            assert!(b.read::<Buffer, _>(|_| ()).is_some());
             assert_eq!(pool.idle(), 0);
             drop((a, b));
             assert_eq!(

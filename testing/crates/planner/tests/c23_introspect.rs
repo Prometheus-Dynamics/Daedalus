@@ -170,7 +170,7 @@ fn run(host: &mut LoadedHost) -> u32 {
     host.host().feed("v", input()).unwrap();
     host.step().unwrap();
     let value = host.host().take_value("result").unwrap().unwrap();
-    *value.typed::<u32>().unwrap()
+    value.read::<u32, _>(|held| *held).unwrap()
 }
 
 #[test]

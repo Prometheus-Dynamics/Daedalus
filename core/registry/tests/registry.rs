@@ -244,6 +244,7 @@ fn one_key_has_one_structure() {
         key: key.clone(),
         expr: TypeExpr::Scalar(scalar),
         at: SourceAt(at),
+        held: None,
     };
     table.register(record("a:1", Scalar::U8)).unwrap();
     table.register(record("b:2", Scalar::U8)).unwrap();

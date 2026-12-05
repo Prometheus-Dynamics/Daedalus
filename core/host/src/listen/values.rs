@@ -14,7 +14,7 @@ use std::string::String;
 use std::sync::{Arc, RwLock};
 use std::vec::Vec;
 
-use daedalus_registry::Registry;
+use daedalus_registry::{HeldForm, Registry};
 use daedalus_types::{Scalar, TypeKey};
 use daedalus_value::{InlineBytes, Owner, Value};
 use daedalus_wire::codec::Writer;
@@ -27,8 +27,15 @@ use crate::{FeedOutcome, Host, HostError};
 pub enum FeedRefusal {
     /// The wire value is not one this type is built from.
     Shape,
+    /// The value's wire form is not one the Rust type the port's nodes hold reads.
+    Unread,
     /// The host refused the payload.
     Host(HostError),
+}
+
+/// Why an output's value crosses no wire: its key's codec read nothing of it.
+pub(crate) fn unread(port: &str, key: &str) -> String {
+    format!("the value in `{port}` is not held as a `{key}`: its codec read nothing of it")
 }
 
 type FeedFn = Box<
@@ -41,6 +48,9 @@ pub struct WireCodec {
     pub(crate) ty: WireType,
     pub(crate) feed: FeedFn,
     pub(crate) read: ReadFn,
+    /// The held form a learned codec was made with: a key learned again with one it lacked gets
+    /// a new codec.
+    held: Option<HeldForm>,
 }
 
 impl WireCodec {
@@ -51,13 +61,14 @@ impl WireCodec {
         from_wire: impl Fn(&WireValue) -> Option<T> + Send + Sync + 'static,
     ) -> WireCodec {
         WireCodec {
+            held: None,
             ty,
             feed: Box::new(move |host, port, value| {
                 let payload = from_wire(value).ok_or(FeedRefusal::Shape)?;
                 host.feed_typed(port, Arc::new(payload))
                     .map_err(FeedRefusal::Host)
             }),
-            read: Box::new(move |value| value.typed::<T>().map(&to_wire)),
+            read: Box::new(move |value| value.read::<T, _>(&to_wire)),
         }
     }
 
@@ -69,6 +80,7 @@ impl WireCodec {
         from_wire: impl Fn(&WireValue) -> Option<InlineBytes<16>> + Send + Sync + 'static,
     ) -> WireCodec {
         WireCodec {
+            held: None,
             ty,
             feed: Box::new(move |host, port, value| {
                 let bytes = from_wire(value).ok_or(FeedRefusal::Shape)?;
@@ -86,6 +98,7 @@ impl WireCodec {
         from_wire: impl Fn(&WireValue) -> Option<Arc<[u8]>> + Send + Sync + 'static,
     ) -> WireCodec {
         WireCodec {
+            held: None,
             ty,
             feed: Box::new(move |host, port, value| {
                 let bytes = from_wire(value).ok_or(FeedRefusal::Shape)?;
@@ -97,10 +110,13 @@ impl WireCodec {
 
     /// A codec for a keyed type made of `ty`: the client sends the value as `ty`, and the port gets
     /// the type's wire form, which a backend that reads a cell's bytes takes and a node's own
-    /// `WireForm` reads. A value a node holds as anything but its bytes is not read.
-    pub fn structured(ty: WireType) -> WireCodec {
+    /// `WireForm` reads. With `held`, the form of a linked type whose nodes hold its values as Rust
+    /// values, the port gets that Rust value, read from the wire form by the type's own
+    /// `WireForm`, and an output a node holds so is written as its wire form to be read back.
+    pub fn structured(ty: WireType, held: Option<HeldForm>) -> WireCodec {
         let reads = ty.clone();
         WireCodec {
+            held,
             ty: ty.clone(),
             feed: Box::new(move |host, port, value| {
                 let mut out = Writer::new();
@@ -108,9 +124,24 @@ impl WireCodec {
                 // `ty`: it has the structure, so this refuses only what no packet carries.
                 encode_bare(&ty, value, &Schema::new(), &mut out)
                     .map_err(|_| FeedRefusal::Shape)?;
-                feed_owner(host, port, Owner::Shared(Arc::from(out.buf)))
+                let Some(held) = held else {
+                    return feed_owner(host, port, Owner::Shared(Arc::from(out.buf)));
+                };
+                let (value, ops) = (held.read)(&out.buf).ok_or(FeedRefusal::Unread)?;
+                host.feed_erased(port, value, ops)
+                    .map_err(FeedRefusal::Host)
             }),
-            read: Box::new(move |value| decode_placed(&reads, value.bytes()?, &Schema::new()).ok()),
+            read: Box::new(move |value| {
+                let held_bytes;
+                let bytes = match value.bytes() {
+                    Some(bytes) => bytes,
+                    None => {
+                        held_bytes = held?.bytes(value)?;
+                        &held_bytes[..]
+                    }
+                };
+                decode_placed(&reads, bytes, &Schema::new()).ok()
+            }),
         }
     }
 
@@ -165,7 +196,7 @@ macro_rules! number {
                 },
             )
             // A node may also hand a number out as a typed payload.
-            .or_read(|value| value.typed::<$ty>().map(|value| WireValue::$wire(*value as $back))),
+            .or_read(|value| value.read::<$ty, _>(|value| WireValue::$wire(*value as $back))),
         );
     )*};
 }
@@ -236,11 +267,7 @@ impl WireCodecs {
                     _ => None,
                 },
             )
-            .or_read(|value| {
-                value
-                    .typed::<String>()
-                    .map(|text| WireValue::String(text.clone()))
-            }),
+            .or_read(|value| value.read::<String, _>(|text| WireValue::String(text.clone()))),
         );
         codecs.insert(
             &Scalar::Bytes.key(),
@@ -252,11 +279,7 @@ impl WireCodecs {
                     _ => None,
                 },
             )
-            .or_read(|value| {
-                value
-                    .typed::<Vec<u8>>()
-                    .map(|bytes| WireValue::Bytes(bytes.clone()))
-            }),
+            .or_read(|value| value.read::<Vec<u8>, _>(|bytes| WireValue::Bytes(bytes.clone()))),
         );
         codecs
     }
@@ -284,7 +307,7 @@ impl WireCodecs {
                     _ => None,
                 },
             )
-            .or_read(|value| value.typed::<bool>().map(|value| WireValue::Bool(*value))),
+            .or_read(|value| value.read::<bool, _>(|value| WireValue::Bool(*value))),
         );
         codecs.insert(
             &Scalar::Unit.key(),
@@ -343,11 +366,11 @@ impl WireCodecs {
                 .unwrap_or_else(|error| error.into_inner());
             if learned
                 .get(info.type_key)
-                .is_none_or(|known| known.ty != ty)
+                .is_none_or(|known| known.ty != ty || known.held != record.held)
             {
                 learned.insert(
                     String::from(info.type_key),
-                    Arc::new(WireCodec::structured(ty)),
+                    Arc::new(WireCodec::structured(ty, record.held)),
                 );
             }
         }

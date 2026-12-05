@@ -16,8 +16,9 @@ use daedalus_abi::{
     BytesC, OWNER_HANDED, OwnedStep, Slot, SlotState, Slots, Step, StepCx, StepEnd,
 };
 use daedalus_backend::{CompileCx, Refusal, Transfer, TransferCost};
-use daedalus_runner::{Carried, put, take_typed};
+use daedalus_runner::{put, take_typed};
 use daedalus_types::Scalar;
+use daedalus_value::Carried;
 
 use crate::adapter::PLUGIN_SPACE;
 use crate::owned::Holder;

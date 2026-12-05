@@ -15,7 +15,7 @@ use daedalus_wire::service::{
 
 use super::runs::{OVERHEAD_WINDOW_CAP, RunEntry};
 use super::session::Session;
-use super::values::FeedRefusal;
+use super::values::{FeedRefusal, unread};
 use super::{Engine, ServiceHost, lock};
 use crate::report::BoundedNames;
 use crate::{HostError, LoadOptions, LoadedHost, ReloadError, ReloadReport};
@@ -374,7 +374,17 @@ impl ServiceHost {
                 let key = port_key(host, port, crate::Dir::Input);
                 Err(refuse(
                     ErrorCode::ValueType,
-                    std::format!("the value is not a `{key}`"),
+                    std::format!("port `{port}` carries `{key}`, and the value is not one"),
+                ))
+            }
+            Err(FeedRefusal::Unread) => {
+                let key = port_key(host, port, crate::Dir::Input);
+                Err(refuse(
+                    ErrorCode::ValueType,
+                    std::format!(
+                        "port `{port}` carries `{key}`, whose Rust type did not read the value's \
+                         wire form"
+                    ),
                 ))
             }
             Err(FeedRefusal::Host(error)) => Err(port_error(&error)),
@@ -455,10 +465,7 @@ impl ServiceHost {
         };
         let wire = (codec.read)(&value).ok_or_else(|| {
             let key = port_key(host, port, crate::Dir::Output);
-            refuse(
-                ErrorCode::ValueType,
-                std::format!("the value in `{port}` is not held as a `{key}`"),
-            )
+            refuse(ErrorCode::ValueType, unread(port, &key))
         })?;
         Ok(Reply::Value(Some(TypedValue::new(codec.ty.clone(), wire))))
     }
@@ -480,7 +487,11 @@ impl ServiceHost {
                     std::format!("port `{port}` carries `{type_key}`, which has no wire codec"),
                 ));
             }
-            return Ok(Reply::Value(lock(&entry.latest).get(port).cloned()));
+            return match lock(&entry.latest).get(port) {
+                None => Ok(Reply::Value(None)),
+                Some(Ok(typed)) => Ok(Reply::Value(Some(typed.clone()))),
+                Some(Err(words)) => Err(refuse(ErrorCode::ValueType, words.clone())),
+            };
         }
         let mut run = lock(&entry.run);
         let host = run.host.host();
@@ -494,10 +505,7 @@ impl ServiceHost {
             Some(value) => {
                 let wire = (codec.read)(&value).ok_or_else(|| {
                     let key = port_key(host, port, crate::Dir::Output);
-                    refuse(
-                        ErrorCode::ValueType,
-                        std::format!("the value in `{port}` is not held as a `{key}`"),
-                    )
+                    refuse(ErrorCode::ValueType, unread(port, &key))
                 })?;
                 Some(TypedValue::new(codec.ty.clone(), wire))
             }
@@ -505,10 +513,10 @@ impl ServiceHost {
         drop(run);
         let mut latest = lock(&entry.latest);
         if let Some(typed) = updated {
-            latest.insert(String::from(port), typed.clone());
+            latest.insert(String::from(port), Ok(typed.clone()));
             Ok(Reply::Value(Some(typed)))
         } else {
-            Ok(Reply::Value(latest.get(port).cloned()))
+            Ok(Reply::Value(latest.get(port).cloned().and_then(Result::ok)))
         }
     }
 
