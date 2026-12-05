@@ -268,7 +268,9 @@ step fails: the tick is contained and the step backs off, as above.
 ## Running continuously
 
 `loaded.start()` gives a `StreamGraph`: a worker thread ticks the graph, and the caller feeds
-input handles and reads output handles that never block on a slow node.
+input handles and reads output handles that never block on a slow node. An output handle's
+`recv_timeout` waits for the port's next value with a bound and is woken when the worker
+delivers it; `try_recv` takes what is waiting without waiting.
 
 ## Cancelling
 
@@ -337,6 +339,19 @@ feeding an input of another.
     produced nothing answers with none. Values a port produced between two peeks are not kept
     and not counted: such a port is a newest-only mailbox.
   - Such a run's outputs are read with `peek`: the thread has emptied the port a `take` reads.
+  - **Waiting for the next output.** A watch that asks for `output` events
+    (`EventKinds::OUTPUT`, `daedalus-ctl watch RUN --kinds output`) gets every value the run's
+    output ports produce, in order, as `output` events: the run, the tick, the port, and the
+    value in its wire form, or the words of why its key's codec read nothing of it. A taker waits
+    for the next one with a bound, `Watch::next_event_timeout`, and is woken when the value
+    comes, with no polling. The thread reads and encodes every value only while a watch asks for
+    outputs, and asks after the tick under the run's lock, so a watch made before a feed sees
+    the value that feed makes; the event is sent after `peek`'s newest is kept, so a `peek`
+    after it reads that value or a newer one. A watcher too slow for its 64 events gets
+    `lagged`, as for any event. `output` is not in `EventKinds::ALL`, so a watch of every run
+    does not carry every value unasked. It is kind 4 and bit 4: a client built before it reads
+    the event as `unknown`, and a host built before it refuses the watch that asks for it.
+    In process, a running graph's `GraphOutput::recv_timeout` is the same wait (below).
   - Keeping the newest value encodes it, so a self-stepping run is not on the path that
     allocates nothing (below).
   - `auto_step` is a flag at the end of the start, and `peek` is op 23: a host built before

@@ -367,6 +367,16 @@ pub fn event(id: u64, event: &Event) -> String {
         EventBody::Ended { run, reason } => {
             format!("event {id} ended run={run} reason={}", reason.name())
         }
+        EventBody::Output(output) => {
+            let what = match &output.value {
+                Ok(typed) => value(typed),
+                Err(words) => format!("unread {}", quote(words)),
+            };
+            format!(
+                "event {id} output run={} tick={} port={} {what}",
+                output.run, output.tick, output.port
+            )
+        }
         EventBody::Unknown { kind } => format!("event {id} unknown kind={kind}"),
     }
 }

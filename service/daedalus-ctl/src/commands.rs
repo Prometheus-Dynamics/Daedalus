@@ -32,7 +32,7 @@ commands:
   step RUN [COUNT]
   take RUN PORT
   peek RUN PORT
-  watch RUN|all [--kinds fault,telemetry] [--count N]
+  watch RUN|all [--kinds fault,telemetry,output] [--count N]
   reload RUN GRAPH
   cancel RUN
   stop RUN [--immediate]
@@ -463,9 +463,10 @@ impl Command {
                     kinds = kinds.with(match kind {
                         "fault" => EventKinds::FAULT,
                         "telemetry" => EventKinds::TELEMETRY,
+                        "output" => EventKinds::OUTPUT,
                         other => {
                             return Err(format!(
-                                "watch: --kinds is fault or telemetry, not `{other}`"
+                                "watch: --kinds is fault, telemetry or output, not `{other}`"
                             ));
                         }
                     });

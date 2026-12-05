@@ -185,7 +185,13 @@ pub struct EventKinds(pub u8);
 impl EventKinds {
     pub const FAULT: EventKinds = EventKinds(1);
     pub const TELEMETRY: EventKinds = EventKinds(2);
+    /// Faults and telemetry. Outputs carry values, so only a watch that names them gets them.
     pub const ALL: EventKinds = EventKinds(3);
+    /// Every value of an output port of a run that steps itself. Added after the first
+    /// version: a host built before it refuses a watch that asks for it, in words.
+    pub const OUTPUT: EventKinds = EventKinds(4);
+    /// Every kind this side knows.
+    pub const KNOWN: EventKinds = EventKinds(7);
 
     pub const fn has(self, kind: EventKinds) -> bool {
         self.0 & kind.0 == kind.0
@@ -688,7 +694,7 @@ impl Op {
                     tag => return Err(bad("watch target", u32::from(tag))),
                 };
                 let kinds = input.u8()?;
-                if kinds & !EventKinds::ALL.0 != 0 {
+                if kinds & !EventKinds::KNOWN.0 != 0 {
                     return Err(bad("event kinds", u32::from(kinds)));
                 }
                 Op::Watch {

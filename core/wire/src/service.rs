@@ -43,7 +43,7 @@ use std::collections::VecDeque;
 
 pub use borrowed::{ClientMsgRef, OpRef, RequestRef};
 pub use errors::{Diagnostic, ErrorCode, ServiceError, Severity};
-pub use events::{EndReason, EventBody, FaultEvent, TelemetryEvent};
+pub use events::{EndReason, EventBody, FaultEvent, OutputEvent, TelemetryEvent};
 pub use fields::TypedValue;
 pub use metrics::{MetricRow, telemetry_answer_len};
 pub use nodes::{ConfigInfo, Lit, MetricInfo, NodeInfo, nodes_answer_len};
@@ -347,7 +347,7 @@ pub struct Response {
 }
 
 /// One event of one watch.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Event {
     pub sub: SubId,
     pub body: EventBody,
@@ -391,7 +391,7 @@ impl ServerMsg {
             ServerMsg::Event(event) => {
                 out.u8(kind::EVENT);
                 out.u64(event.sub);
-                event.body.encode(&mut out)?;
+                event.body.encode(&mut out, codecs)?;
             }
         }
         Ok(out.buf)
@@ -411,7 +411,7 @@ impl ServerMsg {
             }
             kind::EVENT => ServerMsg::Event(Event {
                 sub: input.u64()?,
-                body: EventBody::decode(&mut input)?,
+                body: EventBody::decode(&mut input, codecs)?,
             }),
             other => return Err(WireError::UnknownKind(other)),
         };

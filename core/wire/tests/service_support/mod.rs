@@ -6,10 +6,11 @@ use daedalus_types::Scalar;
 use daedalus_wire::service::{
     CacheAction, CacheInfo, Capabilities, CarryReport, ClientMsg, DEFAULT_SESSION, Diagnostic,
     EndReason, ErrorCode, Event, EventBody, EventKinds, FaultEvent, HostInfo, InspectTarget,
-    Inspection, Names, Op, OpKind, PlanForm, PlanOptions, PlanSummary, PluginInfo, PluginOut,
-    PortInfo, Reply, Request, Response, RunBrief, RunInfo, RunState, SERVICE_VERSION, ServerMsg,
-    ServiceError, ServiceHello, Severity, StartConfig, StepSummary, StopMode, TelemetryEvent,
-    TelemetryInfo, TelemetryLevel, TelemetryRow, TraceEntry, TypedValue, WatchTarget,
+    Inspection, Names, Op, OpKind, OutputEvent, PlanForm, PlanOptions, PlanSummary, PluginInfo,
+    PluginOut, PortInfo, Reply, Request, Response, RunBrief, RunInfo, RunState, SERVICE_VERSION,
+    ServerMsg, ServiceError, ServiceHello, Severity, StartConfig, StepSummary, StopMode,
+    TelemetryEvent, TelemetryInfo, TelemetryLevel, TelemetryRow, TraceEntry, TypedValue,
+    WatchTarget,
 };
 use daedalus_wire::service::{ConfigInfo, Lit, MetricInfo, MetricRow, NodeInfo, nodes};
 use daedalus_wire::{WireType, WireValue};
@@ -394,6 +395,18 @@ pub fn events() -> Vec<EventBody> {
             run: 0,
             reason: EndReason::Shutdown,
         },
+        EventBody::Output(OutputEvent {
+            run: 7,
+            tick: 40,
+            port: "out".to_string(),
+            value: Ok(value()),
+        }),
+        EventBody::Output(OutputEvent {
+            run: 7,
+            tick: 41,
+            port: "out".to_string(),
+            value: Err("the value in `out` is not held as a `t.k`".to_string()),
+        }),
     ]
 }
 

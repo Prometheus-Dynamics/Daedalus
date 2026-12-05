@@ -301,7 +301,8 @@ impl ServiceHost {
             let mut pending_ticks = 0u64;
             let mut last_emit = Instant::now();
             while !host.is_stopping() && !run.driver_should_stop() {
-                match run.tick_and_capture(host.now_ns(), &host.codecs) {
+                let watched = || lock(&host.watchers).wants(run.id, EventKinds::OUTPUT);
+                match run.tick_and_capture(host.now_ns(), &host.codecs, watched) {
                     Ok(ticked) => {
                         pending_ticks += 1;
                         pending_calls += u64::from(ticked.report.step_calls);
@@ -311,6 +312,13 @@ impl ServiceHost {
                             let mut watchers = lock(&host.watchers);
                             for fault in ticked.faults {
                                 watchers.emit(run.id, EventKinds::FAULT, &EventBody::Fault(fault));
+                            }
+                        }
+                        if !ticked.outputs.is_empty() {
+                            let mut watchers = lock(&host.watchers);
+                            for output in ticked.outputs {
+                                let body = EventBody::Output(output);
+                                watchers.emit(run.id, EventKinds::OUTPUT, &body);
                             }
                         }
                         if pending_ticks > 0 && last_emit.elapsed() >= AUTO_STEP_TELEMETRY_PERIOD {

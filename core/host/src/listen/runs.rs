@@ -12,8 +12,9 @@ use std::vec::Vec;
 use daedalus_runner::owned_run::CancelHandle;
 use daedalus_runner::{RunError, TickReport};
 use daedalus_wire::service::{
-    ErrorCode, FaultEvent, MetricRow, PortInfo, RunBrief, RunId, RunInfo, RunState, ServiceError,
-    StartConfig, TelemetryInfo, TelemetryLevel, TelemetryRow, TypedValue, telemetry_answer_len,
+    ErrorCode, FaultEvent, MetricRow, OutputEvent, PortInfo, RunBrief, RunId, RunInfo, RunState,
+    ServiceError, StartConfig, TelemetryInfo, TelemetryLevel, TelemetryRow, TypedValue,
+    telemetry_answer_len,
 };
 
 use super::lock;
@@ -104,6 +105,9 @@ fn level(level: TelemetryLevel) -> Level {
 pub(crate) struct Ticked {
     pub(crate) report: TickReport,
     pub(crate) faults: Vec<FaultEvent>,
+    /// Every value the run's output ports produced this tick, in order, when a watch asks for
+    /// outputs. Empty otherwise.
+    pub(crate) outputs: Vec<OutputEvent>,
 }
 
 impl RunEntry {
@@ -286,16 +290,21 @@ impl RunEntry {
 
     /// Runs one tick for an auto-stepping run and snapshots the newest value of any host output
     /// port that produced output on this tick so concurrent `peek` callers read it without
-    /// starving each other or contending with the tick loop.
+    /// starving each other or contending with the tick loop. When `watched` says a watch asks for
+    /// outputs, every value the tick produced comes back in [`Ticked::outputs`] too, in order.
+    /// It is asked after the tick, under the run's lock: a watch made before a feed sees the
+    /// value that feed makes.
     pub(crate) fn tick_and_capture(
         &self,
         now_ns: u64,
         codecs: &WireCodecs,
+        watched: impl FnOnce() -> bool,
     ) -> Result<Ticked, ServiceError> {
         self.live()?;
         let mut run = self.lock_for_tick();
         run.host.host().wake_queued_inputs();
-        let ticked = self.tick_locked(&mut run, now_ns)?;
+        let mut ticked = self.tick_locked(&mut run, now_ns)?;
+        let tick = run.tick;
         let host = run.host.host();
         let has_output = host
             .port_infos()
@@ -303,6 +312,7 @@ impl RunEntry {
         if !has_output {
             return Ok(ticked);
         }
+        let watched = watched();
         let ready: Vec<(String, String)> = host
             .port_infos()
             .filter(|info| info.dir == Dir::Output && info.queued > 0)
@@ -310,19 +320,32 @@ impl RunEntry {
             .collect();
         let mut updates = Vec::with_capacity(ready.len());
         for (port, type_key) in ready {
-            let mut last = None;
-            while let Ok(Some(value)) = host.take_value(&port) {
-                last = Some(value);
-            }
             // A value its own key's codec reads nothing of is a fault: a peek answers it, naming
             // the port and the key, until a value that reads replaces it.
+            let read = |value: &daedalus_value::Value| -> Option<Captured> {
+                let codec = codecs.get(&type_key)?;
+                Some(
+                    (codec.read)(value)
+                        .map(|wire| TypedValue::new(codec.ty.clone(), wire))
+                        .ok_or_else(|| unread(&port, &type_key)),
+                )
+            };
+            let mut last = None;
+            while let Ok(Some(value)) = host.take_value(&port) {
+                if watched && let Some(value) = read(&value) {
+                    ticked.outputs.push(OutputEvent {
+                        run: self.id,
+                        tick,
+                        port: port.clone(),
+                        value,
+                    });
+                }
+                last = Some(value);
+            }
             if let Some(value) = last
-                && let Some(codec) = codecs.get(&type_key)
+                && let Some(captured) = read(&value)
             {
-                let read = (codec.read)(&value)
-                    .map(|wire| TypedValue::new(codec.ty.clone(), wire))
-                    .ok_or_else(|| unread(&port, &type_key));
-                updates.push((port, read));
+                updates.push((port, captured));
             }
         }
         drop(run);
@@ -401,7 +424,11 @@ impl RunEntry {
                 })
                 .collect()
         };
-        Ok(Ticked { report, faults })
+        Ok(Ticked {
+            report,
+            faults,
+            outputs: Vec::new(),
+        })
     }
 
     pub(crate) fn brief(&self) -> RunBrief {

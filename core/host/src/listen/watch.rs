@@ -68,6 +68,18 @@ impl Watchers {
         self.subs.len()
     }
 
+    /// Whether any watch on `run` asked for `kind`: a run reads what only a watch would get
+    /// once someone asks for it.
+    pub(crate) fn wants(&self, run: RunId, kind: EventKinds) -> bool {
+        self.subs.values().any(|watcher| {
+            let follows = match watcher.target {
+                WatchTarget::All => true,
+                WatchTarget::Run(target) => target == run,
+            };
+            follows && watcher.kinds.has(kind)
+        })
+    }
+
     /// Queues `body` for every watch on `run` that asked for `kind`.
     pub(crate) fn emit(&mut self, run: RunId, kind: EventKinds, body: &EventBody) {
         self.subs.retain(|sub, watcher| {

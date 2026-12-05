@@ -476,6 +476,25 @@ pub fn event(event: &Event) -> Value {
             "run": run,
             "reason": reason.name(),
         }),
+        // A value, or the words of why its codec read nothing of it: never a null for nothing.
+        EventBody::Output(output) => {
+            let (value, unread) = match &output.value {
+                Ok(typed) => (
+                    json!({ "type": type_name(&typed.ty), "value": value_json(&typed.ty, &typed.value) }),
+                    Value::Null,
+                ),
+                Err(words) => (Value::Null, json!(words)),
+            };
+            json!({
+                "event": "output",
+                "sub": sub,
+                "run": output.run,
+                "tick": output.tick,
+                "port": output.port,
+                "value": value,
+                "unread": unread,
+            })
+        }
         // From a newer daemon. It is printed as what it is, so nothing is taken for another event.
         EventBody::Unknown { kind } => json!({
             "event": "unknown",

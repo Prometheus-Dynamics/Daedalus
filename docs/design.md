@@ -689,7 +689,9 @@ documents the patch and refresh JSON.
   client past that, or one a write has blocked on for 10 s, is disconnected. A watch holds 64
   events and reports `lagged`. Nothing that runs a graph writes to a client: a self-stepping
   run's thread puts its fault and telemetry events into the watches' queues, as a `step`
-  request does, and the telemetry event at most every 50 ms.
+  request does, and the telemetry event at most every 50 ms. It puts an `output` event for
+  every value its output ports produce, only into a watch that asked for outputs: that is how a
+  client waits for a port's next output with a bound, woken when it comes.
 - Ops added after the first version: `take_out_plugin` (20), `delete_graph` (21),
   `rename_graph` (22) and `peek` (23). A host built before one answers it `unsupported`.
 - A port is fed and taken through a `WireCodec` for its type key. Every scalar has one. A port

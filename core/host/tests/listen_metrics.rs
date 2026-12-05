@@ -7,13 +7,14 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use daedalus_client::{Client, ClientError, Endpoint, Options};
+use daedalus_client::{Client, ClientError, Endpoint, Options, WatchPoll};
 use daedalus_host::listen::{ListenOptions, OVERHEAD_WINDOW_CAP, ServiceHost};
 use daedalus_runner::TickSample;
 use daedalus_types::Scalar;
 use daedalus_wire::service::{
-    ErrorCode, InspectTarget, Inspection, MetricRow, StartConfig, StopMode, TelemetryInfo,
-    TelemetryLevel, TypedValue, telemetry_answer_len,
+    ErrorCode, Event, EventBody, EventKinds, InspectTarget, Inspection, MetricRow, OutputEvent,
+    StartConfig, StopMode, TelemetryInfo, TelemetryLevel, TypedValue, WatchTarget,
+    telemetry_answer_len,
 };
 use daedalus_wire::{WireType, WireValue};
 use listen_support::{
@@ -492,4 +493,96 @@ fn a_feed_gets_in_between_two_ticks_of_a_run_that_never_idles() {
         std::thread::yield_now();
     }
     driver.stop(run, StopMode::Immediate).unwrap();
+}
+
+fn auto() -> StartConfig {
+    StartConfig {
+        auto_step: true,
+        ..StartConfig::default()
+    }
+}
+
+/// The output event a watch's wait found, or a panic naming what it found instead.
+fn output(woken: WatchPoll) -> OutputEvent {
+    match woken {
+        WatchPoll::Event(Event {
+            body: EventBody::Output(output),
+            ..
+        }) => output,
+        other => panic!("the wait found {other:?}, not an output"),
+    }
+}
+
+#[test]
+fn a_fed_self_stepping_run_wakes_a_taker_waiting_on_its_next_output_at_once() {
+    let (_host, addr) = serving_with(None);
+    let client = connect(addr);
+    client.put_graph("double", &graph("t.double")).unwrap();
+    let run = client.start("double", auto()).unwrap();
+    let watch = client
+        .watch(WatchTarget::Run(run), EventKinds::OUTPUT)
+        .unwrap();
+
+    // Nothing fed, nothing comes: the wait ends at its bound, and the watch stays open.
+    assert_eq!(
+        watch.next_event_timeout(Duration::from_millis(20)),
+        WatchPoll::Timeout
+    );
+
+    // A taker waits with a bound far longer than the run takes. The feed wakes it with the value,
+    // long before the bound: it is woken when the value comes, not when its wait runs out.
+    let bound = Duration::from_secs(60);
+    let taker = std::thread::spawn(move || {
+        let woken = watch.next_event_timeout(bound);
+        (woken, Instant::now(), watch)
+    });
+    let fed = Instant::now();
+    client.feed(run, "in", u32_value(21)).unwrap();
+    let (woken, at, watch) = taker.join().unwrap();
+    let first = output(woken);
+    assert_eq!(
+        (first.run, first.port.as_str(), first.value),
+        (run, "out", Ok(u32_value(42)))
+    );
+    assert!(
+        at.duration_since(fed) < bound / 10,
+        "the taker was woken {:?} after the feed",
+        at.duration_since(fed)
+    );
+
+    // Every value comes, in order, and a peek reads the newest after its event.
+    for n in [1, 2, 3] {
+        client.feed(run, "in", u32_value(n)).unwrap();
+        let next = output(watch.next_event_timeout(bound));
+        assert_eq!(next.value, Ok(u32_value(n * 2)));
+        assert!(next.tick > first.tick);
+    }
+    assert_eq!(client.peek(run, "out").unwrap(), Some(u32_value(6)));
+    client.stop(run, StopMode::Immediate).unwrap();
+}
+
+#[test]
+fn an_output_its_codec_reads_nothing_of_wakes_the_taker_with_the_words_of_why() {
+    let (_host, addr) = serving_with(None);
+    let client = connect(addr);
+    client
+        .put_graph("mislabeled", &graph_typed("t.mislabeled", "string"))
+        .unwrap();
+    let run = client.start("mislabeled", auto()).unwrap();
+    let watch = client
+        .watch(WatchTarget::Run(run), EventKinds::OUTPUT)
+        .unwrap();
+    let text = TypedValue::new(
+        WireType::Scalar(Scalar::String),
+        WireValue::String("seven".to_owned()),
+    );
+    client.feed(run, "in", text).unwrap();
+    let woken = output(watch.next_event_timeout(Duration::from_secs(60)));
+    assert_eq!(
+        woken.value,
+        Err(
+            "the value in `out` is not held as a `string`: its codec read nothing of it".to_owned()
+        )
+    );
+    client.stop(run, StopMode::Immediate).unwrap();
 }

@@ -1,9 +1,9 @@
 //! The events a watch delivers.
 
-use super::fields::{bad, flag, get_opt_str, get_strs, put_opt_str, put_strs};
+use super::fields::{TypedValue, bad, flag, get_opt_str, get_strs, put_opt_str, put_strs};
 use super::requests::RunId;
-use crate::WireError;
 use crate::codec::{Reader, Writer};
+use crate::{Schema, WireError};
 
 /// Why a watch, or a run it follows, ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,8 +75,22 @@ pub struct TelemetryEvent {
     pub skipped: u64,
 }
 
+/// A value one output port of a run that steps itself produced: every value, in order, while a
+/// watch asks for [`EventKinds::OUTPUT`](super::requests::EventKinds::OUTPUT). A taker waits on
+/// it with a bound and is woken when the value comes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OutputEvent {
+    pub run: RunId,
+    /// The tick that produced it.
+    pub tick: u64,
+    pub port: String,
+    /// The value in its wire form, or the words of why its type's codec read nothing of it,
+    /// naming the port and the key. A value never crosses as nothing.
+    pub value: Result<TypedValue, String>,
+}
+
 /// What a watch delivers.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum EventBody {
     Fault(FaultEvent),
     Telemetry(TelemetryEvent),
@@ -90,6 +104,9 @@ pub enum EventBody {
         run: RunId,
         reason: EndReason,
     },
+    /// A new value of an output port. Added after the first version, as kind 4: a client built
+    /// before it reads it as [`EventBody::Unknown`], and only a watch that asks gets it.
+    Output(OutputEvent),
     /// An event of a kind this side doesn't have: the server is newer. A watcher sees that
     /// something happened and what kind it was, and nothing is taken to be something else.
     Unknown {
@@ -98,7 +115,7 @@ pub enum EventBody {
 }
 
 impl EventBody {
-    pub(crate) fn encode(&self, out: &mut Writer) -> Result<(), WireError> {
+    pub(crate) fn encode(&self, out: &mut Writer, codecs: &Schema) -> Result<(), WireError> {
         match self {
             EventBody::Fault(fault) => {
                 out.u8(0);
@@ -132,12 +149,28 @@ impl EventBody {
                 out.u64(*run);
                 out.u8(*reason as u8);
             }
+            EventBody::Output(event) => {
+                out.u8(4);
+                out.u64(event.run);
+                out.u64(event.tick);
+                out.str(&event.port)?;
+                match &event.value {
+                    Ok(value) => {
+                        out.bool(false);
+                        value.encode(out, codecs)?;
+                    }
+                    Err(words) => {
+                        out.bool(true);
+                        out.str(words)?;
+                    }
+                }
+            }
             EventBody::Unknown { kind } => out.u8(*kind),
         }
         Ok(())
     }
 
-    pub(crate) fn decode(input: &mut Reader<'_>) -> Result<EventBody, WireError> {
+    pub(crate) fn decode(input: &mut Reader<'_>, codecs: &Schema) -> Result<EventBody, WireError> {
         Ok(match input.u8()? {
             0 => {
                 let mut fault = FaultEvent {
@@ -180,6 +213,19 @@ impl EventBody {
                     .find(|reason| *reason as u8 == tag)
                     .ok_or(bad("end reason", u32::from(tag)))?;
                 EventBody::Ended { run, reason }
+            }
+            4 => {
+                let (run, tick, port) = (input.u64()?, input.u64()?, input.str()?);
+                let value = match flag(input, "output flag")? {
+                    false => Ok(TypedValue::decode(input, codecs)?),
+                    true => Err(input.str()?),
+                };
+                EventBody::Output(OutputEvent {
+                    run,
+                    tick,
+                    port,
+                    value,
+                })
             }
             kind => EventBody::Unknown { kind },
         })

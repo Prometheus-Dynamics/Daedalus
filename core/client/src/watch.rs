@@ -15,7 +15,7 @@ use daedalus_wire::service::{Event, EventBody, WatchQueue};
 use crate::connect::Client;
 
 /// What a timed wait for the next event found.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum WatchPoll {
     /// The next event, in order.
     Event(Event),
