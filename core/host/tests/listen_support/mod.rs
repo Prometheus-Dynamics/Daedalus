@@ -3,8 +3,8 @@
 
 #![allow(dead_code)] // Each test uses part of this module.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use daedalus_abi::{OwnedStep, Slots, Step, StepCx, StepEnd};
@@ -49,6 +49,9 @@ enum Kind {
     /// Takes a typed `String` and hands its length on as a typed `u32`, on a port keyed `string`:
     /// a value its key's codec reads nothing of.
     Mislabeled,
+    /// Has no input, so it runs every tick, and waits at [`DOORBELL`] each time, the way a source
+    /// that waits for its device's doorbell does.
+    Doorbell,
     /// Doubles its input, and reports it on its two metrics: `seen` counts it and `span` takes it
     /// ten times over, the way a body reports its own work.
     Metered,
@@ -77,6 +80,7 @@ impl OwnedStep for Body {
             Kind::Echo => return self.echo(slots),
             Kind::Typed => return typed(slots),
             Kind::Mislabeled => return mislabeled(slots),
+            Kind::Doorbell => return DOORBELL.ring(slots),
             _ => {}
         }
         let Some(input) = slots.cell(0).and_then(|cell| read_inline::<u32>(cell)) else {
@@ -106,7 +110,7 @@ impl OwnedStep for Body {
                 cx.code = 42;
                 StepEnd::Fault
             }
-            Kind::Echo | Kind::Typed | Kind::Mislabeled => StepEnd::Fault,
+            Kind::Echo | Kind::Typed | Kind::Mislabeled | Kind::Doorbell => StepEnd::Fault,
             Kind::Wait => {
                 WAITING.store(true, Ordering::SeqCst);
                 while !cx.cancelled() {
@@ -183,6 +187,53 @@ fn mislabeled(slots: &mut Slots) -> StepEnd {
     StepEnd::Done
 }
 
+/// The step hook of `t.doorbell`: each tick's step counts itself in and waits until the test lets
+/// that many ticks through, so a test knows which tick is running and holds it there.
+pub struct Doorbell {
+    ticks: Mutex<(u32, u32)>,
+    moved: Condvar,
+}
+
+pub static DOORBELL: Doorbell = Doorbell {
+    ticks: Mutex::new((0, 0)),
+    moved: Condvar::new(),
+};
+
+impl Doorbell {
+    fn ring(&self, slots: &mut Slots) -> StepEnd {
+        let mut ticks = self.ticks.lock().unwrap_or_else(|p| p.into_inner());
+        ticks.0 += 1;
+        let tick = ticks.0;
+        self.moved.notify_all();
+        while ticks.1 < tick {
+            ticks = self.moved.wait(ticks).unwrap_or_else(|p| p.into_inner());
+        }
+        drop(ticks);
+        match slots.cell(0) {
+            Some(cell) => {
+                put_inline(cell, TypeIndex(0), SpaceIndex(0), &tick.to_le_bytes());
+                StepEnd::Done
+            }
+            None => StepEnd::Fault,
+        }
+    }
+
+    /// Waits until the step of tick `tick` is running: held, until [`let_through`] lets it go.
+    pub fn wait_for(&self, tick: u32) {
+        let mut ticks = self.ticks.lock().unwrap_or_else(|p| p.into_inner());
+        while ticks.0 < tick {
+            ticks = self.moved.wait(ticks).unwrap_or_else(|p| p.into_inner());
+        }
+    }
+
+    /// Lets every tick up to `tick` finish its step.
+    pub fn let_through(&self, tick: u32) {
+        let mut ticks = self.ticks.lock().unwrap_or_else(|p| p.into_inner());
+        ticks.1 = ticks.1.max(tick);
+        self.moved.notify_all();
+    }
+}
+
 pub struct TestBackend;
 
 impl Backend for TestBackend {
@@ -227,6 +278,7 @@ impl Backend for TestBackend {
             "t.boom" => Kind::Boom,
             "t.metered" => Kind::Metered,
             "t.mislabeled" => Kind::Mislabeled,
+            "t.doorbell" => Kind::Doorbell,
             id if id.starts_with("t.echo.") => Kind::Echo,
             id if id.starts_with("t.typed.") => Kind::Typed,
             _ => Kind::Wait,
@@ -326,6 +378,52 @@ pub fn registry() -> Registry {
         registry.register_owned(decl).unwrap();
     }
     registry
+        .register_owned(OwnedDecl::new(
+            "t.doorbell",
+            "listen test",
+            Vec::new(),
+            vec![OwnedPort::new("out", u32_ty())],
+            OwnedBody {
+                backend: "t".to_string(),
+                text: "t.doorbell".to_string(),
+                code: None,
+            },
+        ))
+        .unwrap();
+    registry
+}
+
+/// `host.in -> t.double -> host.out`, beside `t.doorbell -> host.bell`: a run that ticks
+/// continuously, and an input a feed reaches between two of its ticks.
+pub fn graph_doorbell() -> String {
+    let mut bridge = NodeDoc::new("host");
+    bridge.kind = NodeKindDoc::HostBridge;
+    for port in ["in", "out", "bell"] {
+        bridge
+            .port_types
+            .insert(port.to_string(), "u32".to_string());
+    }
+    let edge = |from: u32, from_port: &str, to: u32, to_port: &str| EdgeDoc {
+        from: PortRefDoc {
+            node: from,
+            port: from_port.to_string(),
+        },
+        to: PortRefDoc {
+            node: to,
+            port: to_port.to_string(),
+        },
+        policy: EdgePolicyDoc::default(),
+    };
+    let body = GraphBody {
+        nodes: vec![bridge, NodeDoc::new("t.double"), NodeDoc::new("t.doorbell")],
+        edges: vec![
+            edge(0, "in", 1, "in"),
+            edge(1, "out", 0, "out"),
+            edge(2, "out", 0, "bell"),
+        ],
+        groups: Vec::new(),
+    };
+    GraphDoc::new(body).to_json().unwrap()
 }
 
 /// A graph document: a host bridge with ports `in` and `out`, around one node.

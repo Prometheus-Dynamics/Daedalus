@@ -3,8 +3,8 @@
 
 use std::collections::BTreeMap;
 use std::string::String;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Condvar, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use std::vec::Vec;
@@ -72,7 +72,15 @@ pub(crate) struct RunEntry {
     wake_lock: Mutex<u64>,
     wake_cv: Condvar,
     pub(crate) driver: Mutex<Option<JoinHandle<()>>>,
-    pub(crate) run: Mutex<Run>,
+    /// The run. A request takes it with [`RunEntry::lock_run`], and the driver with
+    /// [`RunEntry::lock_for_tick`], which lets every waiting request in first.
+    run: Mutex<Run>,
+    /// Requests waiting for `run`. `Mutex` hands no lock over in order: a driver that ticks back
+    /// to back takes `run` again before a waiting request wakes, and a feed could wait for ever.
+    waiting: AtomicUsize,
+    /// Where the driver waits for `waiting` to fall to zero.
+    gate: Mutex<()>,
+    gate_cv: Condvar,
 }
 
 fn collect_output_ports(host: &mut LoadedHost) -> BTreeMap<String, String> {
@@ -127,6 +135,9 @@ impl RunEntry {
             wake_lock: Mutex::new(0),
             wake_cv: Condvar::new(),
             driver: Mutex::new(None),
+            waiting: AtomicUsize::new(0),
+            gate: Mutex::new(()),
+            gate_cv: Condvar::new(),
             run: Mutex::new(Run {
                 host,
                 config,
@@ -234,10 +245,42 @@ impl RunEntry {
         self.wake();
     }
 
+    /// The run, for a request. A request waits for the tick in progress at most: the driver
+    /// starts no tick while a request is waiting.
+    pub(crate) fn lock_run(&self) -> MutexGuard<'_, Run> {
+        self.waiting.fetch_add(1, Ordering::SeqCst);
+        let run = lock(&self.run);
+        if self.waiting.fetch_sub(1, Ordering::SeqCst) == 1 {
+            // Under the gate's lock, so a driver between its check and its wait can't miss it.
+            let _gate = lock(&self.gate);
+            self.gate_cv.notify_all();
+        }
+        run
+    }
+
+    /// The run, for the driver's next tick, once no request is waiting for it.
+    fn lock_for_tick(&self) -> MutexGuard<'_, Run> {
+        let mut gate = lock(&self.gate);
+        while self.waiting.load(Ordering::SeqCst) > 0 {
+            gate = self
+                .gate_cv
+                .wait(gate)
+                .unwrap_or_else(|poison| poison.into_inner());
+        }
+        drop(gate);
+        lock(&self.run)
+    }
+
+    /// How many requests are waiting for the run. A test pins the order of a request and a tick
+    /// with it.
+    pub(crate) fn requests_waiting(&self) -> usize {
+        self.waiting.load(Ordering::SeqCst)
+    }
+
     /// Runs one tick at the host time `now_ns`.
     pub(crate) fn tick(&self, now_ns: u64) -> Result<Ticked, ServiceError> {
         self.live()?;
-        let mut run = lock(&self.run);
+        let mut run = self.lock_run();
         self.tick_locked(&mut run, now_ns)
     }
 
@@ -250,7 +293,7 @@ impl RunEntry {
         codecs: &WireCodecs,
     ) -> Result<Ticked, ServiceError> {
         self.live()?;
-        let mut run = lock(&self.run);
+        let mut run = self.lock_for_tick();
         run.host.host().wake_queued_inputs();
         let ticked = self.tick_locked(&mut run, now_ns)?;
         let host = run.host.host();
@@ -375,7 +418,7 @@ impl RunEntry {
         let state = self.state();
         let graph = lock(&self.graph).clone();
         let plan_explain = lock(&self.plan_explain).clone();
-        let mut run = lock(&self.run);
+        let mut run = self.lock_run();
         let ports = run
             .host
             .host()
@@ -403,7 +446,7 @@ impl RunEntry {
     /// The run's telemetry, at most `budget` bytes as an answer: the metric rows fill up to it,
     /// and the rest are counted in `metrics_omitted`. See [`TELEMETRY_BYTES`].
     pub(crate) fn telemetry(&self, budget: usize) -> Result<TelemetryInfo, ServiceError> {
-        let mut run = lock(&self.run);
+        let mut run = self.lock_run();
         let wanted = run.config.telemetry;
         let elapsed_ns = u64::try_from(run.started.elapsed().as_nanos()).unwrap_or(u64::MAX);
         let timed_tick_ns = run.host.timed_tick_ns();
@@ -457,7 +500,7 @@ impl RunEntry {
 
     /// How many values wait in the run's host ports.
     pub(crate) fn queued(&self) -> u32 {
-        let mut run = lock(&self.run);
+        let mut run = self.lock_run();
         run.host.host().port_infos().map(|port| port.queued).sum()
     }
 }

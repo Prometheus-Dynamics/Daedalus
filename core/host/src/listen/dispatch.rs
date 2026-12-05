@@ -314,7 +314,7 @@ impl ServiceHost {
                             }
                         }
                         if pending_ticks > 0 && last_emit.elapsed() >= AUTO_STEP_TELEMETRY_PERIOD {
-                            let tick = lock(&run.run).tick;
+                            let tick = run.lock_run().tick;
                             let event = EventBody::Telemetry(TelemetryEvent {
                                 run: run.id,
                                 tick,
@@ -343,7 +343,7 @@ impl ServiceHost {
 
     fn feed(&self, entry: &Arc<RunEntry>, port: &str, value: &TypedValue) -> Answer {
         entry.live()?;
-        let mut run = lock(&entry.run);
+        let mut run = entry.lock_run();
         let host = run.host.host();
         // Looked up, not copied: the codec belongs to the service host, so nothing is held from
         // the run's host past this line. A refusal looks the key up again for its message.
@@ -441,7 +441,7 @@ impl ServiceHost {
                 }
             }
         }
-        summary.tick = lock(&entry.run).tick;
+        summary.tick = entry.lock_run().tick;
         if summary.ticks > 0 {
             let event = EventBody::Telemetry(TelemetryEvent {
                 run: entry.id,
@@ -456,7 +456,7 @@ impl ServiceHost {
     }
 
     fn take(&self, entry: &Arc<RunEntry>, port: &str) -> Answer {
-        let mut run = lock(&entry.run);
+        let mut run = entry.lock_run();
         let host = run.host.host();
         // Checked before the value is taken, so a refusal leaves it in the port.
         let codec = self.port_codec(host, port, crate::Dir::Output, entry.id)?;
@@ -493,7 +493,7 @@ impl ServiceHost {
                 Some(Err(words)) => Err(refuse(ErrorCode::ValueType, words.clone())),
             };
         }
-        let mut run = lock(&entry.run);
+        let mut run = entry.lock_run();
         let host = run.host.host();
         let codec = self.port_codec(host, port, crate::Dir::Output, entry.id)?;
         let mut last = None;
@@ -525,7 +525,7 @@ impl ServiceHost {
         // The run first, then the engine, held through the reload as a start holds it, so a
         // take-out never races the new steps in. Not the other way round: a tick holds the run,
         // and the engine would wait on it for every session.
-        let mut run = lock(&entry.run);
+        let mut run = entry.lock_run();
         let config = run.config.clone();
         let engine = lock(&self.engine);
         let (bound, plan_explain) = engine.bound_explained(session, name, &config)?;
@@ -575,7 +575,7 @@ impl ServiceHost {
                 std::format!("run {} was already stopped", entry.id),
             ));
         }
-        let tick = lock(&entry.run).tick;
+        let tick = entry.lock_run().tick;
         let dropped = entry.queued();
         lock(&self.watchers).end_run(entry.id, EndReason::Stopped);
         Ok(Reply::Stopped {

@@ -16,7 +16,9 @@ use daedalus_wire::service::{
     TelemetryLevel, TypedValue, telemetry_answer_len,
 };
 use daedalus_wire::{WireType, WireValue};
-use listen_support::{FakeLoader, TestBackend, graph, graph_typed, registry, u32_value};
+use listen_support::{
+    DOORBELL, FakeLoader, TestBackend, graph, graph_doorbell, graph_typed, registry, u32_value,
+};
 
 /// The label of the node the graph runs, which is its key in a run's metric rows.
 const NODE: &str = "work";
@@ -450,4 +452,44 @@ fn an_output_its_codec_reads_nothing_of_makes_a_peek_refuse_naming_port_and_key(
         other => panic!("expected a service refusal, got {other:?}"),
     }
     client.stop(run, StopMode::Immediate).unwrap();
+}
+
+#[test]
+fn a_feed_gets_in_between_two_ticks_of_a_run_that_never_idles() {
+    let (host, addr) = serving_with(None);
+    let driver = connect(addr);
+    driver.put_graph("doorbell", &graph_doorbell()).unwrap();
+    let auto = StartConfig {
+        auto_step: true,
+        ..StartConfig::default()
+    };
+    let run = driver.start("doorbell", auto).unwrap();
+
+    // Tick 1 is held in its step, with the run's lock. A feed from another client waits for it.
+    DOORBELL.wait_for(1);
+    let feeder = std::thread::spawn(move || connect(addr).feed(run, "in", u32_value(21)));
+    while host.requests_waiting(run) != Some(1) {
+        std::thread::yield_now();
+    }
+
+    // Tick 1 ends. The feed goes before tick 2 starts: by the time tick 2 is in its step, no
+    // request is waiting, and the feed is answered.
+    DOORBELL.let_through(1);
+    DOORBELL.wait_for(2);
+    assert_eq!(
+        host.requests_waiting(run),
+        Some(0),
+        "the feed waited past a tick"
+    );
+    DOORBELL.let_through(u32::MAX);
+    let fed = feeder.join().unwrap().expect("the feed is taken");
+    assert!(!fed.dropped);
+
+    // And it reached its node: tick 2 doubled it.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while driver.peek(run, "out").unwrap() != Some(u32_value(42)) {
+        assert!(Instant::now() < deadline, "the fed value never came out");
+        std::thread::yield_now();
+    }
+    driver.stop(run, StopMode::Immediate).unwrap();
 }

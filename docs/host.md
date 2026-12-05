@@ -325,6 +325,12 @@ feeding an input of another.
   tick while there is work, and waiting when a tick finds none. A feed that wakes a step, a
   reload, a cancel and a stop wake it at once, and it looks again at least every millisecond.
   A draining stop ends the thread first and then runs its drain ticks.
+  - A request waits for the tick in progress at most. A request that needs the run (`feed`,
+    `take`, `step`, `inspect`, `reload`, `stop`) counts itself in before it waits for the run's
+    lock, and the thread starts no tick while one is waiting. A lock alone hands nothing over in
+    order: the thread, ticking back to back, would take the lock again before a waiting feed
+    woke, and a source that blocks inside its tick (a device's doorbell) could starve feeds for
+    minutes on a four-core board. `ServiceHost::requests_waiting` gives the count.
   - After each tick the thread takes what the run's output ports hold and keeps the newest value
     of each port, in its wire form. `peek` (`daedalus-ctl peek RUN PORT`, `Client::peek`) answers
     with that value, as often as it is asked and to every client that asks; a port that has

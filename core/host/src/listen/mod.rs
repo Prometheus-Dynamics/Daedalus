@@ -488,6 +488,14 @@ impl ServiceHost {
         lock(&self.runs).len()
     }
 
+    /// How many requests are waiting for run `run`, or `None` for a run the host doesn't hold. A
+    /// run that steps itself starts no tick while one is waiting.
+    pub fn requests_waiting(&self, run: RunId) -> Option<usize> {
+        lock(&self.runs)
+            .get(&run)
+            .map(|entry| entry.requests_waiting())
+    }
+
     /// How many watches are subscribed.
     pub fn watch_count(&self) -> usize {
         lock(&self.watchers).len()
