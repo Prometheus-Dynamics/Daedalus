@@ -109,7 +109,7 @@ NAMED_NOT_KEYED = {
                          "its outputs (`fixture_outputs`)",
 }
 # The notes: no build or test outside a whole-tree package reads them.
-NOTE = re.compile(r"(\.md$|^docs/|^\.github/|^LICENSE-[^/]*$)")
+NOTE = re.compile(r"(\.md$|^docs/|^\.github/|^LICENSE[^/]*$)")
 # Keyed by each package's own entry, below.
 LOCKFILE = "Cargo.lock"
 # Read by nothing at all.

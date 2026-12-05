@@ -17,4 +17,4 @@ shows what is left.
   ([with diagrams](docs/architecture.html)).
 - [`TODO.md`](TODO.md): every planned PR, what landed after the plan, and the release items.
 
-MIT OR Apache-2.0.
+GPL-2.0-or-later: see [`LICENSE`](LICENSE). Third-party code keeps its own licence.
