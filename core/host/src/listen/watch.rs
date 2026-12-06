@@ -4,8 +4,11 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
+use std::vec::Vec;
 
-use daedalus_wire::service::{EndReason, EventBody, EventKinds, RunId, SubId, WatchTarget};
+use daedalus_wire::service::{
+    EndReason, EventBody, EventKinds, OutputEvent, RunId, SubId, WatchTarget,
+};
 
 use super::session::Session;
 
@@ -26,6 +29,8 @@ pub(crate) struct Watchers {
     /// Mirror of how many entries ask for `EventKinds::OUTPUT`, for a lock-free fast path in the
     /// auto-step driver.
     output_count: Arc<AtomicUsize>,
+    /// Scratch list of matching output watchers reused across ticks (always empty between calls).
+    targets: Vec<(SubId, Arc<Session>)>,
 }
 
 impl Watchers {
@@ -38,6 +43,7 @@ impl Watchers {
             subs: BTreeMap::new(),
             total_count,
             output_count,
+            targets: Vec::new(),
         }
     }
 
@@ -135,6 +141,50 @@ impl Watchers {
         });
         if self.subs.len() != before {
             self.sync_counts();
+        }
+    }
+
+    /// Queues a tick's output events for every watch on `run` that asked for `EventKinds::OUTPUT`.
+    /// Moves the events into the last (or sole) matching watcher without cloning, and pushes each
+    /// watcher's batch under one lock and one wakeup.
+    pub(crate) fn emit_outputs(&mut self, run: RunId, outputs: &mut Vec<OutputEvent>) {
+        if outputs.is_empty() {
+            return;
+        }
+        let before = self.subs.len();
+        self.targets.clear();
+        let targets = &mut self.targets;
+        self.subs.retain(|sub, watcher| {
+            let follows = match watcher.target {
+                WatchTarget::All => true,
+                WatchTarget::Run(target) => target == run,
+            };
+            if !follows || !watcher.kinds.has(EventKinds::OUTPUT) {
+                return true;
+            }
+            match watcher.session.upgrade() {
+                Some(session) => {
+                    targets.push((*sub, session));
+                    true
+                }
+                None => false,
+            }
+        });
+        if self.subs.len() != before {
+            self.sync_counts();
+        }
+        let mut remaining = self.targets.len();
+        if remaining == 0 {
+            outputs.clear();
+            return;
+        }
+        for (sub, session) in self.targets.drain(..) {
+            remaining -= 1;
+            if remaining == 0 {
+                session.push_events(sub, outputs.drain(..).map(EventBody::Output));
+            } else {
+                session.push_events(sub, outputs.iter().cloned().map(EventBody::Output));
+            }
         }
     }
 

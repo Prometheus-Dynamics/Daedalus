@@ -54,6 +54,9 @@ enum Item {
     Event(Event),
 }
 
+/// Most outbound items drained in one writer lock and coalesced into one write syscall.
+const MAX_WRITE_BATCH: usize = 64;
+
 /// Packet buffers a session keeps for its next answers, at most.
 pub const SPARE_PACKETS: usize = 4;
 /// A written packet buffer bigger than this is dropped, not kept: one large answer doesn't hold
@@ -160,9 +163,30 @@ impl Session {
     /// Queues an event of one watch. It never waits: a full queue drops its oldest.
     pub(crate) fn push_event(&self, sub: SubId, body: EventBody) {
         let mut out = self.out();
+        if out.phase == Phase::Closed {
+            return;
+        }
         if let Some(watch) = out.watches.iter_mut().find(|w| w.queue.sub() == sub) {
             watch.queue.push(body);
             self.ready.notify_all();
+        }
+    }
+
+    /// Queues a batch of events for one watch under one lock and one wakeup.
+    pub(crate) fn push_events(&self, sub: SubId, bodies: impl IntoIterator<Item = EventBody>) {
+        let mut out = self.out();
+        if out.phase == Phase::Closed {
+            return;
+        }
+        if let Some(watch) = out.watches.iter_mut().find(|w| w.queue.sub() == sub) {
+            let mut pushed = false;
+            for body in bodies {
+                watch.queue.push(body);
+                pushed = true;
+            }
+            if pushed {
+                self.ready.notify_all();
+            }
         }
     }
 
@@ -192,27 +216,43 @@ impl Session {
         self.ready.notify_all();
     }
 
-    /// The next thing to write, waiting for one. `None` when the session is over.
-    fn next(&self) -> Option<Item> {
+    /// Waits for work and drains up to [`MAX_WRITE_BATCH`] ready items (answers first, then
+    /// round-robin watch events) under one lock. Returns `false` when the session is over.
+    fn drain_ready(&self, batch: &mut Vec<Item>) -> bool {
+        batch.clear();
         let mut out = self.out();
         loop {
             if out.phase == Phase::Closed {
-                return None;
+                return false;
             }
-            if let Some(packet) = out.answers.pop_front() {
-                return Some(Item::Packet(packet));
+            while batch.len() < MAX_WRITE_BATCH {
+                let Some(packet) = out.answers.pop_front() else {
+                    break;
+                };
+                batch.push(Item::Packet(packet));
             }
-            let count = out.watches.len();
-            for offset in 0..count {
-                let at = (out.turn + offset) % count;
-                if let Some(event) = out.watches[at].queue.pop() {
-                    out.turn = at + 1;
-                    return Some(Item::Event(event));
+            while batch.len() < MAX_WRITE_BATCH {
+                let count = out.watches.len();
+                let mut found = false;
+                for offset in 0..count {
+                    let at = (out.turn + offset) % count;
+                    if let Some(event) = out.watches[at].queue.pop() {
+                        out.turn = at + 1;
+                        batch.push(Item::Event(event));
+                        found = true;
+                        break;
+                    }
                 }
+                if !found {
+                    break;
+                }
+            }
+            if !batch.is_empty() {
+                return true;
             }
             out.watches.retain(|watch| !watch.ended);
             if out.phase == Phase::Draining {
-                return None;
+                return false;
             }
             out = self.ready.wait(out).unwrap_or_else(PoisonError::into_inner);
         }
@@ -341,24 +381,88 @@ pub(crate) fn serve(host: &Arc<ServiceHost>, mut channel: Channel, refuse: Optio
             .name("daedalus-session-write".into())
             .stack_size(super::SMALL_STACK)
             .spawn(move || {
-                while let Some(item) = session.next() {
+                let mut batch = Vec::with_capacity(MAX_WRITE_BATCH);
+                let mut event_buf = Vec::with_capacity(FIRST_PACKET_BYTES);
+                let mut wire_buf = Vec::with_capacity(FIRST_PACKET_BYTES);
+                while session.drain_ready(&mut batch) {
+                    let count = batch.len();
                     let (written, allocations) = super::probe::measured(|| {
-                        let packet = match item {
-                            Item::Packet(packet) => packet,
-                            Item::Event(event) => {
-                                let out = Writer::reusing(session.packet_buffer());
-                                match ServerMsg::Event(event).encode_into(out, &codecs) {
-                                    Ok(packet) => packet,
-                                    Err(_) => return Some(true),
+                        if count == 1 {
+                            let Some(item) = batch.pop() else {
+                                return true;
+                            };
+                            return match item {
+                                Item::Packet(packet) => {
+                                    let ok =
+                                        write_packet(&mut writer, &packet, DEFAULT_CAP).is_ok();
+                                    session.give_back(packet);
+                                    ok
+                                }
+                                Item::Event(event) => {
+                                    let out = Writer::reusing(std::mem::take(&mut event_buf));
+                                    match ServerMsg::Event(event).encode_into(out, &codecs) {
+                                        Ok(packet) => {
+                                            let ok =
+                                                write_packet(&mut writer, &packet, DEFAULT_CAP)
+                                                    .is_ok();
+                                            event_buf = packet;
+                                            ok
+                                        }
+                                        Err(_) => true,
+                                    }
+                                }
+                            };
+                        }
+                        wire_buf.clear();
+                        let mut ok = true;
+                        for item in batch.drain(..) {
+                            match item {
+                                Item::Packet(packet) => {
+                                    if packet.len() > DEFAULT_CAP as usize {
+                                        session.give_back(packet);
+                                        ok = false;
+                                        break;
+                                    }
+                                    wire_buf
+                                        .extend_from_slice(&(packet.len() as u32).to_le_bytes());
+                                    wire_buf.extend_from_slice(&packet);
+                                    session.give_back(packet);
+                                }
+                                Item::Event(event) => {
+                                    let out = Writer::reusing(std::mem::take(&mut event_buf));
+                                    if let Ok(packet) =
+                                        ServerMsg::Event(event).encode_into(out, &codecs)
+                                    {
+                                        if packet.len() > DEFAULT_CAP as usize {
+                                            event_buf = packet;
+                                            ok = false;
+                                            break;
+                                        }
+                                        wire_buf.extend_from_slice(
+                                            &(packet.len() as u32).to_le_bytes(),
+                                        );
+                                        wire_buf.extend_from_slice(&packet);
+                                        event_buf = packet;
+                                    }
                                 }
                             }
-                        };
-                        let written = write_packet(&mut writer, &packet, DEFAULT_CAP).is_ok();
-                        session.give_back(packet);
-                        Some(written)
+                        }
+                        if ok && !wire_buf.is_empty() {
+                            ok = writer.write_all(&wire_buf).is_ok() && writer.flush().is_ok();
+                        }
+                        ok
                     });
+                    if event_buf.capacity() > KEPT_PACKET_BYTES {
+                        event_buf = Vec::with_capacity(FIRST_PACKET_BYTES);
+                    }
+                    if wire_buf.capacity() > KEPT_PACKET_BYTES {
+                        wire_buf = Vec::with_capacity(FIRST_PACKET_BYTES);
+                    }
                     host_for_writer.probe.packet(allocations);
-                    if written != Some(true) {
+                    for _ in 1..count {
+                        host_for_writer.probe.packet(0);
+                    }
+                    if !written {
                         break;
                     }
                 }

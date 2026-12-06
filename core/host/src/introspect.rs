@@ -29,7 +29,14 @@ impl Host<'_> {
                 name: spec.name,
                 type_key: spec.key.as_str(),
                 dir: spec.dir,
-                policy: self.port_policy(spec.name).unwrap_or_default(),
+                policy: if spec.dir == Dir::Input {
+                    self.inbound
+                        .get(at)
+                        .map(|entry| entry.policy)
+                        .unwrap_or_default()
+                } else {
+                    PortPolicy::default()
+                },
                 held: spec.dir == Dir::Input && self.is_context(spec.slot),
                 queued: self.waiting(spec.slot),
             })

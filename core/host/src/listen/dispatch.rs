@@ -65,9 +65,8 @@ fn carry(report: &ReloadReport) -> CarryReport {
 
 /// A port's type key, for a refusal's message.
 fn port_key(host: &crate::Host<'static>, port: &str, dir: crate::Dir) -> String {
-    host.port_infos()
-        .find(|info| info.name == port && info.dir == dir)
-        .map_or_else(String::new, |info| String::from(info.type_key))
+    host.port_type_key(port, dir)
+        .map_or_else(String::new, String::from)
 }
 
 fn port_error(error: &HostError) -> ServiceError {
@@ -320,12 +319,8 @@ impl ServiceHost {
                                 watchers.emit(run.id, EventKinds::FAULT, &EventBody::Fault(fault));
                             }
                         }
-                        if !ticked.outputs.is_empty() {
-                            let mut watchers = lock(&host.watchers);
-                            for output in ticked.outputs {
-                                let body = EventBody::Output(output);
-                                watchers.emit(run.id, EventKinds::OUTPUT, &body);
-                            }
+                        if !scratch.outputs.is_empty() {
+                            lock(&host.watchers).emit_outputs(run.id, &mut scratch.outputs);
                         }
                         if pending_ticks > 0 && last_emit.elapsed() >= AUTO_STEP_TELEMETRY_PERIOD {
                             if host.has_watchers() {
@@ -415,26 +410,20 @@ impl ServiceHost {
         dir: crate::Dir,
         run: RunId,
     ) -> Result<Arc<super::WireCodec>, ServiceError> {
-        let info = host
-            .port_infos()
-            .find(|info| info.name == port && info.dir == dir)
-            .ok_or_else(|| {
-                let which = match dir {
-                    crate::Dir::Input => "input",
-                    crate::Dir::Output => "output",
-                };
-                refuse(
-                    ErrorCode::UnknownPort,
-                    std::format!("run {run} has no {which} port `{port}`"),
-                )
-            })?;
-        self.codecs.get(info.type_key).ok_or_else(|| {
+        let type_key = host.port_type_key(port, dir).ok_or_else(|| {
+            let which = match dir {
+                crate::Dir::Input => "input",
+                crate::Dir::Output => "output",
+            };
+            refuse(
+                ErrorCode::UnknownPort,
+                std::format!("run {run} has no {which} port `{port}`"),
+            )
+        })?;
+        self.codecs.get(type_key).ok_or_else(|| {
             refuse(
                 ErrorCode::Unsupported,
-                std::format!(
-                    "port `{port}` carries `{}`, which has no wire codec",
-                    info.type_key
-                ),
+                std::format!("port `{port}` carries `{type_key}`, which has no wire codec"),
             )
         })
     }

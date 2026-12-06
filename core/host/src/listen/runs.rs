@@ -52,6 +52,7 @@ pub(crate) struct LatestState {
 pub(crate) struct DriverScratch {
     raw_latest: Vec<(usize, Value)>,
     raw_events: Vec<(usize, Value)>,
+    pub(crate) outputs: Vec<OutputEvent>,
 }
 
 /// The most ticks of overhead a run may keep, `StartConfig::overhead_window`. A window keeps one
@@ -74,8 +75,8 @@ pub(crate) struct Run {
     pub(crate) step_calls: u64,
     pub(crate) faults: u64,
     pub(crate) skipped: u64,
-    /// Output port names in the exact index order of `LatestState::ports`.
-    pub(crate) output_names: Vec<String>,
+    /// Output port table indices in the exact index order of `LatestState::ports`.
+    pub(crate) output_ports: Vec<usize>,
     /// Bumped on every reload so captured indices never cross a reload boundary.
     pub(crate) output_generation: u64,
 }
@@ -121,25 +122,21 @@ pub(crate) struct RunEntry {
 fn collect_output_slots(
     host: &mut LoadedHost,
     codecs: &WireCodecs,
-) -> (Vec<String>, Vec<OutputSlot>) {
-    let mut names = Vec::new();
+) -> (Vec<usize>, Vec<OutputSlot>) {
+    let mut indices = Vec::new();
     let mut slots = Vec::new();
-    for info in host
-        .host()
-        .port_infos()
-        .filter(|info| info.dir == Dir::Output)
-    {
-        let name = String::from(info.name);
-        let type_key = String::from(info.type_key);
+    for (port_index, name, type_key) in host.host().output_port_indices() {
+        let name = String::from(name);
+        let type_key = String::from(type_key);
         let codec = codecs.get(&type_key);
-        names.push(name.clone());
+        indices.push(port_index);
         slots.push(OutputSlot {
             name,
             type_key,
             codec,
         });
     }
-    (names, slots)
+    (indices, slots)
 }
 
 fn read_slot(slot: &OutputSlot, value: &Value) -> Option<Captured> {
@@ -165,9 +162,6 @@ pub(crate) struct Ticked {
     pub(crate) tick: u64,
     pub(crate) report: TickReport,
     pub(crate) faults: Vec<FaultEvent>,
-    /// Every value the run's output ports produced this tick, in order, when a watch asks for
-    /// outputs. Empty otherwise.
-    pub(crate) outputs: Vec<OutputEvent>,
 }
 
 pub(crate) struct RunInit<'a> {
@@ -193,7 +187,7 @@ impl RunEntry {
             plan_explain,
             codecs,
         } = init;
-        let (output_names, output_slots) = collect_output_slots(&mut host, codecs);
+        let (output_ports, output_slots) = collect_output_slots(&mut host, codecs);
         let values = (0..output_slots.len()).map(|_| None).collect();
         let auto_step = config.auto_step;
         let cancel = host.cancel_handle();
@@ -230,15 +224,15 @@ impl RunEntry {
                 step_calls: 0,
                 faults: 0,
                 skipped: 0,
-                output_names,
+                output_ports,
                 output_generation: 0,
             }),
         }
     }
 
     pub(crate) fn refresh_output_ports(&self, run: &mut Run, codecs: &WireCodecs) {
-        let (names, slots) = collect_output_slots(&mut run.host, codecs);
-        run.output_names = names;
+        let (ports, slots) = collect_output_slots(&mut run.host, codecs);
+        run.output_ports = ports;
         run.output_generation = run.output_generation.wrapping_add(1);
         let mut latest = lock(&self.latest);
         latest.generation = run.output_generation;
@@ -407,9 +401,10 @@ impl RunEntry {
     /// Runs one tick for an auto-stepping run and snapshots the newest value of any host output
     /// port that produced output on this tick so concurrent `peek` callers read it without
     /// starving each other or contending with the tick loop. When `watched` says a watch asks for
-    /// outputs, every value the tick produced comes back in [`Ticked::outputs`] too, in order,
-    /// encoded outside `self.run` once per value. When no watch asks for outputs, raw values are
-    /// moved into `latest` with zero codec work on the tick path and encoded lazily on `peek`.
+    /// outputs, every value the tick produced is pushed into `scratch.outputs` in order, encoded
+    /// outside `self.run` once per value and shared with `peek`. When no watch asks for outputs,
+    /// raw values are moved into `latest` with zero codec work on the tick path and encoded lazily
+    /// on `peek`.
     pub(crate) fn tick_and_capture(
         &self,
         now_ns: u64,
@@ -417,34 +412,36 @@ impl RunEntry {
         watched: impl FnOnce() -> bool,
     ) -> Result<Ticked, ServiceError> {
         self.live()?;
+        scratch.outputs.clear();
         let mut run = self.lock_for_tick();
         run.host.host().wake_queued_inputs();
-        let mut ticked = self.tick_locked(&mut run, now_ns)?;
-        if run.output_names.is_empty() {
+        let ticked = self.tick_locked(&mut run, now_ns)?;
+        if run.output_ports.is_empty() {
             return Ok(ticked);
         }
-        let has_output = run
-            .host
-            .host()
-            .port_infos()
-            .any(|info| info.dir == Dir::Output && info.queued > 0);
+        let tick = run.tick;
+        let generation = run.output_generation;
+        let Run {
+            host, output_ports, ..
+        } = &mut *run;
+        let host = host.host();
+        let has_output = output_ports
+            .iter()
+            .any(|&port_idx| host.output_queued_at(port_idx) > 0);
         if !has_output {
             return Ok(ticked);
         }
         // Asked under `self.run` right after the tick so a watch made before a feed sees the
         // value that feed makes.
         let watched = watched();
-        let tick = run.tick;
-        let generation = run.output_generation;
         scratch.raw_latest.clear();
         scratch.raw_events.clear();
-        let Run {
-            host, output_names, ..
-        } = &mut *run;
-        let host = host.host();
-        for (idx, port) in output_names.iter().enumerate() {
+        for (idx, &port_idx) in output_ports.iter().enumerate() {
+            if host.output_queued_at(port_idx) == 0 {
+                continue;
+            }
             let mut last = None;
-            while let Ok(Some(value)) = host.take_value(port) {
+            while let Ok(Some(value)) = host.take_output_at(port_idx) {
                 if watched {
                     scratch.raw_events.push((idx, value));
                 } else {
@@ -470,7 +467,7 @@ impl RunEntry {
                         if let Some(captured) = read_slot(slot, &value) {
                             let port = slot.name.clone();
                             latest.values[idx] = Some(LatestSlot::Encoded(captured.clone()));
-                            ticked.outputs.push(OutputEvent {
+                            scratch.outputs.push(OutputEvent {
                                 run: self.id,
                                 tick,
                                 port,
@@ -617,7 +614,6 @@ impl RunEntry {
             tick: run.tick,
             report,
             faults,
-            outputs: Vec::new(),
         })
     }
 

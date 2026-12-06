@@ -273,18 +273,43 @@ fn a_malformed_or_oversize_packet_gets_a_typed_error() {
 
 /// A writer that takes the hello and one more packet, then fails as a timed-out socket does.
 struct Stalls {
-    writes: u32,
+    packets_left: u32,
+    header_have: usize,
+    header: [u8; 4],
+    body_left: usize,
     sink: std::io::PipeWriter,
 }
 
 impl Write for Stalls {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.writes += 1;
-        // A packet is two writes: its length, then its body.
-        if self.writes > 4 {
+        if self.packets_left == 0 {
             return Err(std::io::ErrorKind::TimedOut.into());
         }
-        self.sink.write(buf)
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let mut taken = 0;
+        if self.body_left == 0 {
+            let need = 4 - self.header_have;
+            let hdr = need.min(buf.len());
+            self.header[self.header_have..self.header_have + hdr].copy_from_slice(&buf[..hdr]);
+            self.header_have += hdr;
+            taken += hdr;
+            if self.header_have == 4 {
+                self.body_left = u32::from_le_bytes(self.header) as usize;
+                self.header_have = 0;
+            }
+        }
+        if self.header_have == 0 {
+            let body = self.body_left.min(buf.len() - taken);
+            taken += body;
+            self.body_left -= body;
+            if self.body_left == 0 {
+                self.packets_left -= 1;
+            }
+        }
+        self.sink.write_all(&buf[..taken])?;
+        Ok(taken)
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
@@ -314,7 +339,10 @@ fn a_write_that_times_out_disconnects_the_client() {
     send.send(Some(Channel {
         reader: Box::new(host_reads),
         writer: Box::new(Stalls {
-            writes: 0,
+            packets_left: 2,
+            header_have: 0,
+            header: [0; 4],
+            body_left: 0,
             sink: host_writes,
         }),
         close: Box::new({

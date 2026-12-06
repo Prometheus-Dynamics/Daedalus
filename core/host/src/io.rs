@@ -589,6 +589,50 @@ impl<'a> Host<'a> {
         woke
     }
 
+    /// The type key of port `name` when it exists in direction `dir`, without scanning ports.
+    #[cfg(feature = "listen")]
+    pub(crate) fn port_type_key(&self, name: &str, dir: Dir) -> Option<&'a str> {
+        let spec = self.ports.find(name)?;
+        (spec.dir == dir).then_some(spec.key.as_str())
+    }
+
+    /// Every output port's table index, name and type key, in sorted port order.
+    #[cfg(feature = "listen")]
+    pub(crate) fn output_port_indices(&self) -> std::vec::Vec<(usize, &'a str, &'a str)> {
+        (0..self.ports.len())
+            .filter_map(|at| {
+                let spec = self.ports.at(at)?;
+                (spec.dir == Dir::Output).then_some((at, spec.name, spec.key.as_str()))
+            })
+            .collect()
+    }
+
+    /// How many values wait in the output port at `port_index`, in O(1).
+    #[cfg(feature = "listen")]
+    pub(crate) fn output_queued_at(&self, port_index: usize) -> u32 {
+        let Some(spec) = self.ports.at(port_index) else {
+            return 0;
+        };
+        if spec.dir != Dir::Output {
+            return 0;
+        }
+        self.waiting(spec.slot)
+    }
+
+    /// Takes the oldest value out of the output port at `port_index`, without searching by name.
+    #[cfg(feature = "listen")]
+    pub(crate) fn take_output_at(&mut self, port_index: usize) -> Result<Option<Value>, HostError> {
+        let Some(spec) = self.ports.at(port_index) else {
+            return Ok(None);
+        };
+        if spec.dir != Dir::Output {
+            return Err(HostError::NotAnOutput {
+                port: Label::new(spec.name),
+            });
+        }
+        self.take_value_at(spec.name, spec)
+    }
+
     /// Sets the failure policy: the backoff, and whether a fault stops the run (`fail_fast`).
     /// Every step's own recovery still applies first.
     pub fn set_failure_policy(&mut self, policy: daedalus_runner::FailurePolicy) {

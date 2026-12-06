@@ -179,3 +179,385 @@ fn a_value_of_another_structure_is_refused_in_words() {
     client.stop(run, StopMode::Immediate).unwrap();
     host.shutdown();
 }
+
+#[cfg(unix)]
+mod bench_service {
+    use std::io::Write;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use daedalus_abi::{OwnedStep, Slots, Step, StepCx, StepEnd};
+    use daedalus_backend::{
+        Backend, CompileCx, Compiled, MemorySpace, NodeRef, Offer, PortRef, Refusal, Region,
+        SpaceKind, StepUnit, Transfer, UnitInfo,
+    };
+    use daedalus_client::{Client, Endpoint, Options, WatchPoll};
+    use daedalus_graph::{
+        EdgeDoc, EdgePolicyDoc, GraphBody, GraphDoc, NodeDoc, NodeKindDoc, PortRefDoc,
+    };
+    use daedalus_host::listen::{ServiceHost, WireCodecs};
+    use daedalus_registry::{OwnedBody, OwnedDecl, OwnedPort, Registry, TypeRef};
+    use daedalus_runner::{INLINE_BYTES, read_inline, write_inline};
+    use daedalus_types::{PortIndex, Scalar, TypeKey};
+    use daedalus_wire::service::{
+        Event, EventBody, EventKinds, StartConfig, StopMode, TypedValue, WatchTarget,
+    };
+    use daedalus_wire::{WireType, WireValue};
+
+    use crate::listen_support::u32_value;
+
+    struct StageStep {
+        out: [u8; INLINE_BYTES],
+    }
+
+    impl OwnedStep for StageStep {
+        fn run(&mut self, slots: &mut Slots, _cx: &mut StepCx) -> StepEnd {
+            let Some(x) = slots.cell(0).and_then(|c| read_inline::<u32>(c)) else {
+                return StepEnd::Skipped;
+            };
+            if let Some(cell) = slots.cell(1) {
+                write_inline(&x.wrapping_mul(2), &mut self.out, cell);
+            }
+            StepEnd::Done
+        }
+    }
+
+    struct PairStep {
+        out0: [u8; INLINE_BYTES],
+        out1: [u8; INLINE_BYTES],
+    }
+
+    impl OwnedStep for PairStep {
+        fn run(&mut self, slots: &mut Slots, _cx: &mut StepCx) -> StepEnd {
+            let Some(l) = slots.cell(0).and_then(|c| read_inline::<u32>(c)) else {
+                return StepEnd::Skipped;
+            };
+            let Some(r) = slots.cell(1).and_then(|c| read_inline::<u32>(c)) else {
+                return StepEnd::Skipped;
+            };
+            if let Some(cell) = slots.cell(2) {
+                write_inline(&l.wrapping_add(r), &mut self.out0, cell);
+            }
+            if let Some(cell) = slots.cell(3) {
+                write_inline(&l.wrapping_sub(r), &mut self.out1, cell);
+            }
+            StepEnd::Done
+        }
+    }
+
+    struct PairBackend;
+
+    impl Backend for PairBackend {
+        fn id(&self) -> &str {
+            "pair"
+        }
+        fn memory(&self) -> Vec<MemorySpace> {
+            vec![MemorySpace {
+                id: "pair.host".into(),
+                kind: SpaceKind::Host,
+                readable: true,
+            }]
+        }
+        fn transfers(&self) -> Vec<Transfer> {
+            Vec::new()
+        }
+        fn can_take(&self, offer: &Offer<'_>) -> Vec<NodeRef> {
+            offer
+                .nodes
+                .iter()
+                .map(|n| NodeRef {
+                    node: n.node,
+                    body: n.body,
+                })
+                .collect()
+        }
+        fn compile(&self, region: &Region<'_>, cx: &CompileCx<'_>) -> Result<Compiled, Refusal> {
+            let units = region
+                .nodes
+                .iter()
+                .map(|&node| {
+                    let body = cx.bodies.iter().find(|b| b.node == node).unwrap();
+                    if body.id == "t.pair" {
+                        StepUnit {
+                            step: Step::boxed(PairStep {
+                                out0: [0; INLINE_BYTES],
+                                out1: [0; INLINE_BYTES],
+                            }),
+                            info: UnitInfo {
+                                covers: vec![node],
+                                reads: vec![
+                                    PortRef {
+                                        node,
+                                        port: PortIndex(0),
+                                    },
+                                    PortRef {
+                                        node,
+                                        port: PortIndex(1),
+                                    },
+                                ],
+                                writes: vec![
+                                    PortRef {
+                                        node,
+                                        port: PortIndex(0),
+                                    },
+                                    PortRef {
+                                        node,
+                                        port: PortIndex(1),
+                                    },
+                                ],
+                                ..Default::default()
+                            },
+                            patch: None,
+                        }
+                    } else {
+                        StepUnit {
+                            step: Step::boxed(StageStep {
+                                out: [0; INLINE_BYTES],
+                            }),
+                            info: UnitInfo {
+                                covers: vec![node],
+                                reads: vec![PortRef {
+                                    node,
+                                    port: PortIndex(0),
+                                }],
+                                writes: vec![PortRef {
+                                    node,
+                                    port: PortIndex(0),
+                                }],
+                                ..Default::default()
+                            },
+                            patch: None,
+                        }
+                    }
+                })
+                .collect();
+            Ok(Compiled::Steps(units))
+        }
+    }
+
+    fn bench_registry() -> Registry {
+        let mut reg = Registry::new();
+        let u32_port = |name: &str| OwnedPort::new(name, TypeRef::Key(TypeKey::new("u32")));
+        reg.register_owned(OwnedDecl::new(
+            "t.stage",
+            "bench",
+            vec![u32_port("in")],
+            vec![u32_port("out")],
+            OwnedBody::text("pair", "t.stage"),
+        ))
+        .unwrap();
+        reg.register_owned(OwnedDecl::new(
+            "t.pair",
+            "bench",
+            vec![u32_port("left"), u32_port("right")],
+            vec![u32_port("depth"), u32_port("meta")],
+            OwnedBody::text("pair", "t.pair"),
+        ))
+        .unwrap();
+        reg
+    }
+
+    fn edge(from: (u32, &str), to: (u32, &str)) -> EdgeDoc {
+        EdgeDoc {
+            from: PortRefDoc {
+                node: from.0,
+                port: from.1.into(),
+            },
+            to: PortRefDoc {
+                node: to.0,
+                port: to.1.into(),
+            },
+            policy: EdgePolicyDoc::default(),
+        }
+    }
+
+    fn doc_json(body: GraphBody) -> String {
+        serde_json::to_string(&GraphDoc {
+            format: "daedalus.graph".into(),
+            schema_version: 1,
+            graph: body,
+            metadata: Default::default(),
+            requires: Default::default(),
+        })
+        .unwrap()
+    }
+
+    fn bridge(ports: &[&str]) -> NodeDoc {
+        let mut host = NodeDoc::new("host");
+        host.kind = NodeKindDoc::HostBridge;
+        for &p in ports {
+            host.port_types.insert(p.into(), "u32".into());
+        }
+        host
+    }
+
+    fn fanout_graph() -> String {
+        doc_json(GraphBody {
+            nodes: vec![
+                bridge(&["in", "out_a", "out_b", "out_c"]),
+                NodeDoc::new("t.stage"),
+                NodeDoc::new("t.stage"),
+                NodeDoc::new("t.stage"),
+                NodeDoc::new("t.stage"),
+                NodeDoc::new("t.stage"),
+            ],
+            edges: vec![
+                edge((0, "in"), (1, "in")),
+                edge((1, "out"), (2, "in")),
+                edge((2, "out"), (0, "out_a")),
+                edge((1, "out"), (3, "in")),
+                edge((3, "out"), (4, "in")),
+                edge((4, "out"), (0, "out_b")),
+                edge((3, "out"), (5, "in")),
+                edge((5, "out"), (0, "out_c")),
+            ],
+            groups: Vec::new(),
+        })
+    }
+
+    fn stereo_graph() -> String {
+        doc_json(GraphBody {
+            nodes: vec![
+                bridge(&["left", "right", "out_depth", "out_meta"]),
+                NodeDoc::new("t.stage"),
+                NodeDoc::new("t.stage"),
+                NodeDoc::new("t.pair"),
+            ],
+            edges: vec![
+                edge((0, "left"), (1, "in")),
+                edge((0, "right"), (2, "in")),
+                edge((1, "out"), (3, "left")),
+                edge((2, "out"), (3, "right")),
+                edge((3, "depth"), (0, "out_depth")),
+                edge((3, "meta"), (0, "out_meta")),
+            ],
+            groups: Vec::new(),
+        })
+    }
+
+    fn print_stats(label: &str, mut samples_us: Vec<f64>, wall_s: f64) {
+        samples_us.sort_by(f64::total_cmp);
+        let n = samples_us.len();
+        let avg = samples_us.iter().sum::<f64>() / n as f64;
+        let pct = |p: usize| samples_us[(p * (n - 1)).div_ceil(100)];
+        let mut out = std::io::stderr().lock();
+        let _ = writeln!(
+            out,
+            "BENCH_SVC_{label} ticks={n} wall_ms={:.3} fps={:.1} avg_us={avg:.3} p50_us={:.3} p90_us={:.3} p99_us={:.3} max_us={:.3}",
+            wall_s * 1_000.0,
+            n as f64 / wall_s,
+            pct(50),
+            pct(90),
+            pct(99),
+            samples_us[n - 1],
+        );
+    }
+
+    fn recv_n(watch: &daedalus_client::Watch, count: usize) {
+        let bound = Duration::from_secs(10);
+        for _ in 0..count {
+            match watch.next_event_timeout(bound) {
+                WatchPoll::Event(Event {
+                    body: EventBody::Output(_),
+                    ..
+                }) => {}
+                other => panic!("expected output event, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "service OUTPUT fan-out & stereo join benchmark; run with --release -- --ignored --nocapture"]
+    fn bench_service_multi_output_fanout_and_stereo_watch() {
+        let dir = std::env::temp_dir().join(format!("dd-svc-bench-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("svc.sock");
+        let host = ServiceHost::builder(bench_registry())
+            .backend(Arc::new(PairBackend))
+            .codecs(WireCodecs::byte_form())
+            .build();
+        let _listener = host.listen_unix(&sock).unwrap();
+        let client = Client::connect(Endpoint::unix(&sock), Options::default()).unwrap();
+        let client2 = Client::connect(Endpoint::unix(&sock), Options::default()).unwrap();
+
+        client.put_graph("fanout", &fanout_graph()).unwrap();
+        client.put_graph("stereo", &stereo_graph()).unwrap();
+        let cfg = StartConfig {
+            unmerged: true,
+            auto_step: true,
+            ..StartConfig::default()
+        };
+
+        // 1. 5-node 3-output fan-out with 1 OUTPUT watcher (2,000 ticks = 6,000 events).
+        let run = client.start("fanout", cfg.clone()).unwrap();
+        let w1 = client
+            .watch(WatchTarget::Run(run), EventKinds::OUTPUT)
+            .unwrap();
+        for i in 0..32u32 {
+            client.feed(run, "in", u32_value(i)).unwrap();
+            recv_n(&w1, 3);
+        }
+        let mut samples = Vec::with_capacity(2_000);
+        let wall = Instant::now();
+        for i in 0..2_000u32 {
+            let t0 = Instant::now();
+            client.feed(run, "in", u32_value(i)).unwrap();
+            recv_n(&w1, 3);
+            samples.push(t0.elapsed().as_nanos() as f64 / 1_000.0);
+        }
+        print_stats(
+            "FANOUT_5NODE_3OUT_1W",
+            samples,
+            wall.elapsed().as_secs_f64(),
+        );
+
+        // 2. 5-node 3-output fan-out with 2 OUTPUT watchers (1,000 ticks = 6,000 events).
+        let w2 = client2
+            .watch(WatchTarget::Run(run), EventKinds::OUTPUT)
+            .unwrap();
+        let mut samples = Vec::with_capacity(1_000);
+        let wall = Instant::now();
+        for i in 0..1_000u32 {
+            let t0 = Instant::now();
+            client.feed(run, "in", u32_value(i)).unwrap();
+            recv_n(&w1, 3);
+            recv_n(&w2, 3);
+            samples.push(t0.elapsed().as_nanos() as f64 / 1_000.0);
+        }
+        print_stats(
+            "FANOUT_5NODE_3OUT_2W",
+            samples,
+            wall.elapsed().as_secs_f64(),
+        );
+        drop(w1);
+        drop(w2);
+        client.stop(run, StopMode::Immediate).unwrap();
+
+        // 3. 2-input stereo join + 2 outputs with 1 OUTPUT watcher (2,000 ticks = 4,000 events).
+        let run = client.start("stereo", cfg).unwrap();
+        let ws = client
+            .watch(WatchTarget::Run(run), EventKinds::OUTPUT)
+            .unwrap();
+        let u32_v = |n: u32| TypedValue::new(WireType::Scalar(Scalar::U32), WireValue::U32(n));
+        for i in 0..32u32 {
+            client.feed(run, "left", u32_v(i + 5)).unwrap();
+            client.feed(run, "right", u32_v(i)).unwrap();
+            recv_n(&ws, 2);
+        }
+        let mut samples = Vec::with_capacity(2_000);
+        let wall = Instant::now();
+        for i in 0..2_000u32 {
+            let t0 = Instant::now();
+            client.feed(run, "left", u32_v(i + 5)).unwrap();
+            client.feed(run, "right", u32_v(i)).unwrap();
+            recv_n(&ws, 2);
+            samples.push(t0.elapsed().as_nanos() as f64 / 1_000.0);
+        }
+        print_stats("STEREO_2IN_2OUT_1W", samples, wall.elapsed().as_secs_f64());
+        drop(ws);
+        client.stop(run, StopMode::Immediate).unwrap();
+        host.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
