@@ -444,7 +444,17 @@ impl PluginBackend {
             .compile_with_room(&view, self.decode_room.unwrap_or(view.inputs.len()))
             .map_err(|error| Refusal::new(Vec::new(), &error.to_string()))?;
         // The loader numbers nodes by their place among those it was given. The planner wants
-        // its own.
+        // its own. Only inputs with an incoming edge can actually read from `cpu.wire`: unwired
+        // `NodeDoc.consts` and unwired optional inputs never cross the wire and must not report a
+        // `boundary_copy` decode.
+        let mut wired_inputs: Vec<PortRef> = region
+            .inputs
+            .iter()
+            .copied()
+            .chain(cx.edges.iter().map(|edge| edge.to))
+            .collect();
+        wired_inputs.sort_unstable();
+        wired_inputs.dedup();
         let graph_node = |local: NodeIndex| theirs.get(local.0 as usize).copied().unwrap_or(local);
         for unit in &mut units {
             for node in &mut unit.info.covers {
@@ -456,6 +466,9 @@ impl PluginBackend {
             for decode in &mut unit.info.decodes {
                 decode.input.node = graph_node(decode.input.node);
             }
+            unit.info
+                .decodes
+                .retain(|decode| wired_inputs.binary_search(&decode.input).is_ok());
         }
         // A patch is offered by the planner's node number; one way in shared by several units
         // stays one.

@@ -57,9 +57,18 @@ pub fn boundary_step(
     let inputs = cpu.shape.params.iter().filter(|param| has_port(param.role));
     let (inputs, outputs) = (inputs.count() as u16, record.decl.outputs.len() as u16);
     let index = NodeIndex(node);
+    let unwired_const = |port: u16| -> bool {
+        record
+            .decl
+            .inputs
+            .get(usize::from(port))
+            .is_some_and(|decl| {
+                decl.default.is_none() && place.consts.iter().any(|(name, _)| *name == decl.name)
+            })
+    };
     let inputs_across: Vec<PortRef> = ports(index, inputs)
         .into_iter()
-        .filter(|at| !place.inner_inputs.contains(&at.port.0))
+        .filter(|at| !place.inner_inputs.contains(&at.port.0) && !unwired_const(at.port.0))
         .collect();
     let (outputs_across, carried): (Vec<PortRef>, Vec<PortRef>) = ports(index, outputs)
         .into_iter()

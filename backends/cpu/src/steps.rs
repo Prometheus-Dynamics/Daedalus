@@ -306,9 +306,70 @@ pub trait NotLit<T> {
 
 impl<T> NotLit<T> for LitOf<T> {}
 
+/// Adaptive per-input cache for decoded `cpu.wire` values.
+///
+/// Streaming inputs whose `Slot::version` changes every tick stay on the caller's stack with zero
+/// heap allocations. When the same `(version, data, len)` repeats across ticks (held context inputs
+/// or multi-rate sensor edges), the decoded value is promoted once and borrowed with zero decode
+/// and zero allocations until the slot's version advances.
+#[derive(Default)]
+pub struct WireCache {
+    #[cfg(feature = "alloc")]
+    pub(crate) last_version: u32,
+    #[cfg(feature = "alloc")]
+    pub(crate) last_ptr: usize,
+    #[cfg(feature = "alloc")]
+    pub(crate) last_len: usize,
+    #[cfg(feature = "alloc")]
+    pub(crate) cached_version: u32,
+    #[cfg(feature = "alloc")]
+    pub(crate) cached_ptr: usize,
+    #[cfg(feature = "alloc")]
+    pub(crate) cached_len: usize,
+    #[cfg(feature = "alloc")]
+    pub(crate) value: Option<alloc::boxed::Box<dyn core::any::Any + Send>>,
+}
+
+/// Read-only view of a step's fixed input constants, disjoint from its wire decode cache.
+#[derive(Clone, Copy)]
+pub struct ConstView<'a> {
+    #[cfg(feature = "alloc")]
+    pub(crate) held: &'a [Option<daedalus_runner::Held>],
+    #[cfg(not(feature = "alloc"))]
+    _marker: PhantomData<&'a ()>,
+}
+
+impl<'a> ConstView<'a> {
+    pub const EMPTY: ConstView<'static> = ConstView {
+        #[cfg(feature = "alloc")]
+        held: &[],
+        #[cfg(not(feature = "alloc"))]
+        _marker: PhantomData,
+    };
+
+    #[inline]
+    pub fn slot(&self, at: usize) -> Option<&'a Slot> {
+        #[cfg(feature = "alloc")]
+        {
+            self.held.get(at)?.as_ref().map(daedalus_runner::Held::slot)
+        }
+        #[cfg(not(feature = "alloc"))]
+        {
+            let _ = at;
+            None
+        }
+    }
+}
+
 /// Where a step finds an input's constant.
 pub trait ConstTable {
     fn slot(&self, at: usize) -> Option<&Slot>;
+
+    /// Splits the table into its read-only constant slots and mutable per-input wire decode cache.
+    #[inline]
+    fn split(&mut self) -> (ConstView<'_>, &mut [WireCache]) {
+        (ConstView::EMPTY, &mut [])
+    }
 
     /// Takes the later values that arrived: an input's constant into the table, a config into
     /// `config`. Called when the runner marks the call ([`StepCx::consts_moved`]), so a run

@@ -6,7 +6,7 @@
 
 use daedalus_cpu::{Ctx, Fault};
 use daedalus_cpu_author::{FanIn, OutView, Refused};
-use daedalus_derive::{NodeConfig, Type, WireForm};
+use daedalus_derive::{FromLiteral, NodeConfig, Type, WireForm};
 use daedalus_macros::node;
 use daedalus_registry::NodeRecord;
 
@@ -60,7 +60,7 @@ fn counted(x: u32, ctx: &Ctx) -> u32 {
 }
 
 /// A value of the crate's own, with a crossing form.
-#[derive(Clone, Debug, PartialEq, Type, WireForm)]
+#[derive(Clone, Debug, PartialEq, Type, FromLiteral, WireForm)]
 #[type_key("np.pair")]
 pub struct Pair {
     pub low: u32,
@@ -438,8 +438,48 @@ fn divmod(x: u32) -> (u32, u32) {
     (x / 10, x % 10)
 }
 
+static TAG_TABLE_DECODES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A variable-size wire-crossed lookup table (e.g. calibration or known markers) whose `WireForm`
+/// counts how many times it was decoded from `cpu.wire`.
+#[derive(Clone, Debug, PartialEq, Type, FromLiteral)]
+#[type_key("np.tag_table")]
+pub struct TagTable {
+    pub tags: Vec<u32>,
+}
+
+impl daedalus_types::WireForm for TagTable {
+    fn wire_len(&self) -> usize {
+        <Vec<u32> as daedalus_types::WireForm>::wire_len(&self.tags)
+    }
+
+    fn write_wire(&self, out: &mut [u8]) -> usize {
+        <Vec<u32> as daedalus_types::WireForm>::write_wire(&self.tags, out)
+    }
+
+    fn read_wire(bytes: &[u8]) -> Option<(Self, usize)> {
+        TAG_TABLE_DECODES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let (tags, read) = <Vec<u32> as daedalus_types::WireForm>::read_wire(bytes)?;
+        Some((TagTable { tags }, read))
+    }
+}
+
+/// Combines a per-tick `x` with a constant or held `TagTable`.
+#[node(id = "np.tag_match", inputs(x, table), outputs(y))]
+fn tag_match(x: u32, table: &TagTable) -> u32 {
+    let sum: u32 = table.tags.iter().copied().fold(0u32, u32::wrapping_add);
+    x.wrapping_add(sum)
+}
+
+/// Returns how many times `TagTable::from_wire` ran inside this plugin.
+#[node(id = "np.tag_decodes", inputs(x), outputs(y))]
+fn tag_decodes(x: u32) -> u32 {
+    let _ = x;
+    TAG_TABLE_DECODES.load(std::sync::atomic::Ordering::Relaxed) as u32
+}
+
 /// Every node of this crate: what a host that links it registers.
-pub const NODES: [&NodeRecord; 29] = [
+pub const NODES: [&NodeRecord; 31] = [
     &TRIPLE_NODE,
     &TOTAL_NODE,
     &COUNTED_NODE,
@@ -469,6 +509,8 @@ pub const NODES: [&NodeRecord; 29] = [
     &WRAP_NODE,
     &UNWRAP_NODE,
     &DIVMOD_NODE,
+    &TAG_MATCH_NODE,
+    &TAG_DECODES_NODE,
 ];
 
 daedalus_cpu_plugin::export_nodes!("node-plugin", NODES);

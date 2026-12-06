@@ -14,7 +14,7 @@ use daedalus_value::OwnerKind;
 #[cfg(feature = "alloc")]
 use super::Wire;
 use super::keep::{Keep, Keeper, take_carried};
-use super::{ConstTable, ItemsView, Kind, Listed};
+use super::{ConstTable, ConstView, ItemsView, Kind, Listed, WireCache};
 
 /// Whether the wire mask says fixed input `at` reads `cpu.wire`. Never, in a build with no
 /// allocator: it has no `cpu.wire`, and the check folds away.
@@ -43,6 +43,74 @@ pub const fn wire_bit(at: usize) -> u32 {
 fn read_wire<T>(slot: &Slot, kind: Kind<T>) -> Option<T> {
     let wire = kind.wire?;
     (wire.read)(slot.bytes()?)
+}
+
+/// Reads a `cpu.wire` cell, caching its decoded value in `cache` once the same
+/// `(version, data, len)` repeats across ticks so held and multi-rate inputs decode once per
+/// update with zero steady-state allocations.
+#[cfg(feature = "alloc")]
+#[inline]
+fn read_wire_cached<'a, T: Send + 'static>(
+    slot: &Slot,
+    kind: Kind<T>,
+    hold: &'a mut Option<T>,
+    cache: Option<&'a mut WireCache>,
+) -> Option<&'a T> {
+    let Some(cache) = cache else {
+        *hold = read_wire(slot, kind);
+        return hold.as_ref();
+    };
+    let version = slot.version;
+    if version == 0 {
+        *hold = read_wire(slot, kind);
+        return hold.as_ref();
+    }
+    let ptr = slot.data as usize;
+    let len = slot.len;
+    if cache.value.is_some() {
+        if cache.cached_version == version && cache.cached_ptr == ptr && cache.cached_len == len {
+            return cache.value.as_deref().and_then(|v| v.downcast_ref::<T>());
+        }
+        let decoded = read_wire(slot, kind)?;
+        if let Some(entry) = cache
+            .value
+            .as_deref_mut()
+            .and_then(|v| v.downcast_mut::<T>())
+        {
+            *entry = decoded;
+        } else {
+            cache.value = Some(alloc::boxed::Box::new(decoded));
+        }
+        cache.cached_version = version;
+        cache.cached_ptr = ptr;
+        cache.cached_len = len;
+        return cache.value.as_deref().and_then(|v| v.downcast_ref::<T>());
+    }
+    let decoded = read_wire(slot, kind)?;
+    if cache.last_version == version && cache.last_ptr == ptr && cache.last_len == len {
+        cache.value = Some(alloc::boxed::Box::new(decoded));
+        cache.cached_version = version;
+        cache.cached_ptr = ptr;
+        cache.cached_len = len;
+        return cache.value.as_deref().and_then(|v| v.downcast_ref::<T>());
+    }
+    cache.last_version = version;
+    cache.last_ptr = ptr;
+    cache.last_len = len;
+    *hold = Some(decoded);
+    hold.as_ref()
+}
+
+#[cfg(not(feature = "alloc"))]
+#[inline]
+fn read_wire_cached<'a, T: Send + 'static>(
+    slot: &Slot,
+    kind: Kind<T>,
+    hold: &'a mut Option<T>,
+    _cache: Option<&'a mut WireCache>,
+) -> Option<&'a T> {
+    *hold = read_wire(slot, kind);
+    hold.as_ref()
 }
 
 const INLINE: u32 = OwnerKind::Inline as u32;
@@ -76,12 +144,13 @@ pub fn present<C: ConstTable>(cell: &Slot, consts: &C, at: usize) -> bool {
 
 /// Borrows input `at`. A small value is copied to `hold`, since its bytes may not be aligned.
 #[inline]
-pub fn read<'a, T: 'static, C: ConstTable>(
+pub fn read<'a, T: Send + 'static>(
     cell: &'a Slot,
-    consts: &'a C,
+    consts: ConstView<'a>,
     at: usize,
     kind: Kind<T>,
     hold: &'a mut Option<T>,
+    cache: Option<&'a mut WireCache>,
     wire: u32,
 ) -> Option<&'a T> {
     let slot = if is_full(cell) {
@@ -97,8 +166,7 @@ pub fn read<'a, T: 'static, C: ConstTable>(
     }
     // A constant is never a wire form.
     if wired(wire, at) && is_full(cell) {
-        *hold = read_wire(slot, kind);
-        return hold.as_ref();
+        return read_wire_cached(slot, kind, hold, cache);
     }
     if slot.owner == INLINE {
         *hold = inline_value(slot, kind);
@@ -125,13 +193,15 @@ pub fn read<'a, T: 'static, C: ConstTable>(
 /// numbers is viewed where its bytes are, when they are aligned on this machine: `view` says how.
 /// Any other is read as [`read`] reads it.
 #[inline]
-pub fn read_items<'a, L: Listed + 'static, C: ConstTable>(
+#[allow(clippy::too_many_arguments)]
+pub fn read_items<'a, L: Listed + Send + 'static>(
     cell: &'a Slot,
-    consts: &'a C,
+    consts: ConstView<'a>,
     at: usize,
     kind: Kind<L>,
     view: ItemsView<L::Item>,
     hold: &'a mut Option<L>,
+    cache: Option<&'a mut WireCache>,
     wire: u32,
 ) -> Option<&'a [L::Item]> {
     let slot = if is_full(cell) {
@@ -146,7 +216,7 @@ pub fn read_items<'a, L: Listed + 'static, C: ConstTable>(
     {
         return Some(items);
     }
-    read(cell, consts, at, kind, hold, wire).map(Listed::items)
+    read(cell, consts, at, kind, hold, cache, wire).map(Listed::items)
 }
 
 /// Reads input `at`, a list, as a [`ListView`](super::ListView): item by item from its wire form
@@ -154,12 +224,13 @@ pub fn read_items<'a, L: Listed + 'static, C: ConstTable>(
 /// [`read`] reads it, and the view borrows the list.
 #[cfg(feature = "alloc")]
 #[inline]
-pub fn read_list<'a, T: daedalus_types::WireForm + Clone + 'static, C: ConstTable>(
+pub fn read_list<'a, T: daedalus_types::WireForm + Clone + Send + 'static>(
     cell: &'a Slot,
-    consts: &'a C,
+    consts: ConstView<'a>,
     at: usize,
     kind: Kind<alloc::vec::Vec<T>>,
     hold: &'a mut Option<alloc::vec::Vec<T>>,
+    cache: Option<&'a mut WireCache>,
     wire: u32,
 ) -> Option<super::ListView<'a, T>> {
     if wired(wire, at)
@@ -168,7 +239,7 @@ pub fn read_list<'a, T: daedalus_types::WireForm + Clone + 'static, C: ConstTabl
     {
         return Some(view);
     }
-    read(cell, consts, at, kind, hold, wire).map(|list| super::ListView::of(list))
+    read(cell, consts, at, kind, hold, cache, wire).map(|list| super::ListView::of(list))
 }
 
 /// Takes the handed bytes a full cell holds, by move.
@@ -202,11 +273,12 @@ fn handed_bytes(slot: &Slot) -> Option<&[u8]> {
 
 /// Takes input `at` by value. A constant is copied, since it stays for the next tick.
 #[inline]
-pub fn take<T: 'static, C: ConstTable>(
+pub fn take<T: Send + 'static>(
     cell: &mut Slot,
-    consts: &C,
+    consts: ConstView<'_>,
     at: usize,
     kind: Kind<T>,
+    cache: Option<&mut WireCache>,
     wire: u32,
 ) -> Option<T> {
     // A foreign handle's count is taken as it is, or shared from a cell that keeps it.
@@ -218,6 +290,10 @@ pub fn take<T: 'static, C: ConstTable>(
         return shared.map(foreign.from_shared);
     }
     if is_full(cell) && wired(wire, at) {
+        if let (Some(clone), Some(cache)) = (kind.clone, cache) {
+            let mut hold = None;
+            return read_wire_cached(cell, kind, &mut hold, Some(cache)).map(clone);
+        }
         return read_wire(cell, kind);
     }
     // A value another node of this plugin handed over as it is, a handle among them.

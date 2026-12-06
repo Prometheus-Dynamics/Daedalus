@@ -89,7 +89,10 @@ macro_rules! __daedalus_body {
                 }
                 let mut __next = __fixed.iter_mut();
                 $($crate::__ready!($okind $oat; __out, __this);)*
-                $($crate::__bind!($role $at $arg: $ty; __next, __this, __cx, __fan);)*
+                let (__const_slots, __wire_cache) = $crate::__cpu::ConstTable::split(&mut __this.consts);
+                let mut __cache = __wire_cache.iter_mut();
+                let (__wire, __node) = (__this.wire, __this.node);
+                $($crate::__bind!($role $at $arg: $ty; __next, __cache, __const_slots, __wire, __node, __this, __cx, __fan);)*
                 let __ret = ($($name)*)($($arg),*);
                 let $pattern = $crate::__unfail!($flow; __ret, __this, __cx);
                 $($crate::__emit!($okind $oat $oname: $oty; __out, __this, __cx);)*
@@ -564,39 +567,39 @@ macro_rules! __config {
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __bind {
-    (out_view $at:tt $arg:ident: $ty:ty; $next:ident, $this:ident, $cx:ident, $fan:ident) => {
+    (out_view $at:tt $arg:ident: $ty:ty; $next:ident, $cache:ident, $cs:ident, $w:ident, $n:ident, $this:ident, $cx:ident, $fan:ident) => {
         let $arg = $crate::__cpu::OutView::<$ty>::new(&mut $this.keep.$at);
     };
-    (state $at:literal $arg:ident: $ty:ty; $next:ident, $this:ident, $cx:ident, $fan:ident) => {
+    (state $at:literal $arg:ident: $ty:ty; $next:ident, $cache:ident, $cs:ident, $w:ident, $n:ident, $this:ident, $cx:ident, $fan:ident) => {
         let $arg: &mut $ty = &mut $this.state;
     };
-    (config_ref $at:literal $arg:ident: $ty:ty; $next:ident, $this:ident, $cx:ident, $fan:ident) => {
+    (config_ref $at:literal $arg:ident: $ty:ty; $next:ident, $cache:ident, $cs:ident, $w:ident, $n:ident, $this:ident, $cx:ident, $fan:ident) => {
         let $arg: &$ty = &$this.config;
     };
-    (config_val $at:literal $arg:ident: $ty:ty; $next:ident, $this:ident, $cx:ident, $fan:ident) => {
+    (config_val $at:literal $arg:ident: $ty:ty; $next:ident, $cache:ident, $cs:ident, $w:ident, $n:ident, $this:ident, $cx:ident, $fan:ident) => {
         let $arg: $ty = ::core::clone::Clone::clone(&$this.config);
     };
-    (ctx $at:literal $arg:ident: $ty:ty; $next:ident, $this:ident, $cx:ident, $fan:ident) => {
+    (ctx $at:literal $arg:ident: $ty:ty; $next:ident, $cache:ident, $cs:ident, $w:ident, $n:ident, $this:ident, $cx:ident, $fan:ident) => {
         let $arg: &$ty = &*$cx;
     };
-    (fanin $at:literal $arg:ident: $ty:ty; $next:ident, $this:ident, $cx:ident, $fan:ident) => {
+    (fanin $at:literal $arg:ident: $ty:ty; $next:ident, $cache:ident, $cs:ident, $w:ident, $n:ident, $this:ident, $cx:ident, $fan:ident) => {
         let $arg: $crate::__cpu::ports::FanIn<'_, $ty> = {
             const __KIND: $crate::__cpu::Kind<$ty> = $crate::__kind!($ty);
-            $crate::__cpu::ports::FanIn::new(&*$fan, __KIND, $this.wire)
+            $crate::__cpu::ports::FanIn::new(&*$fan, __KIND, $w)
         };
     };
-    (read $at:literal $arg:ident: $ty:ty; $next:ident, $this:ident, $cx:ident, $fan:ident) => {
+    (read $at:literal $arg:ident: $ty:ty; $next:ident, $cache:ident, $cs:ident, $w:ident, $n:ident, $this:ident, $cx:ident, $fan:ident) => {
         let __cell = $next.next();
+        let __slot_cache = $cache.next();
         let mut __hold: ::core::option::Option<$ty> = ::core::option::Option::None;
-        let $arg: &$ty = match $crate::__read!($at, $ty; __cell, __hold, $this) {
+        let $arg: &$ty = match $crate::__read!($at, $ty; __cell, __slot_cache, __hold, $cs, $w) {
             ::core::option::Option::Some(value) => value,
-            ::core::option::Option::None => {
-                return $crate::__cpu::ports::unusable($cx, $this.node);
-            }
+            ::core::option::Option::None => return $crate::__cpu::ports::unusable($cx, $n),
         };
     };
-    (items $at:literal $arg:ident: $ty:ty; $next:ident, $this:ident, $cx:ident, $fan:ident) => {
+    (items $at:literal $arg:ident: $ty:ty; $next:ident, $cache:ident, $cs:ident, $w:ident, $n:ident, $this:ident, $cx:ident, $fan:ident) => {
         let __cell = $next.next();
+        let __slot_cache = $cache.next();
         let mut __hold: ::core::option::Option<$ty> = ::core::option::Option::None;
         let __items: ::core::option::Option<&[<$ty as $crate::__cpu::Listed>::Item]> = match __cell {
             ::core::option::Option::Some(cell) => {
@@ -604,75 +607,56 @@ macro_rules! __bind {
                 use $crate::__cpu::NotView as _;
                 const __KIND: $crate::__cpu::Kind<$ty> = $crate::__kind!($ty);
                 $crate::__cpu::ports::read_items(
-                    &*cell,
-                    &$this.consts,
-                    $at,
-                    __KIND,
-                    $crate::__cpu::ViewOf::<$ty>::VIEW,
-                    &mut __hold,
-                    $this.wire,
+                    &*cell, $cs, $at, __KIND, $crate::__cpu::ViewOf::<$ty>::VIEW, &mut __hold, __slot_cache, $w,
                 )
             }
             ::core::option::Option::None => ::core::option::Option::None,
         };
         let $arg = match __items {
             ::core::option::Option::Some(items) => items,
-            ::core::option::Option::None => {
-                return $crate::__cpu::ports::unusable($cx, $this.node);
-            }
+            ::core::option::Option::None => return $crate::__cpu::ports::unusable($cx, $n),
         };
     };
-    (list_view $at:literal $arg:ident: $ty:ty; $next:ident, $this:ident, $cx:ident, $fan:ident) => {
+    (list_view $at:literal $arg:ident: $ty:ty; $next:ident, $cache:ident, $cs:ident, $w:ident, $n:ident, $this:ident, $cx:ident, $fan:ident) => {
         let __cell = $next.next();
+        let __slot_cache = $cache.next();
         let mut __hold: ::core::option::Option<$ty> = ::core::option::Option::None;
         let __view = match __cell {
             ::core::option::Option::Some(cell) => {
                 const __KIND: $crate::__cpu::Kind<$ty> = $crate::__kind!($ty);
-                $crate::__cpu::ports::read_list(
-                    &*cell,
-                    &$this.consts,
-                    $at,
-                    __KIND,
-                    &mut __hold,
-                    $this.wire,
-                )
+                $crate::__cpu::ports::read_list(&*cell, $cs, $at, __KIND, &mut __hold, __slot_cache, $w)
             }
             ::core::option::Option::None => ::core::option::Option::None,
         };
         let $arg = match __view {
             ::core::option::Option::Some(view) => view,
-            ::core::option::Option::None => {
-                return $crate::__cpu::ports::unusable($cx, $this.node);
-            }
+            ::core::option::Option::None => return $crate::__cpu::ports::unusable($cx, $n),
         };
     };
-    (opt_read $at:literal $arg:ident: $ty:ty; $next:ident, $this:ident, $cx:ident, $fan:ident) => {
+    (opt_read $at:literal $arg:ident: $ty:ty; $next:ident, $cache:ident, $cs:ident, $w:ident, $n:ident, $this:ident, $cx:ident, $fan:ident) => {
         let __cell = $next.next();
+        let __slot_cache = $cache.next();
         let mut __hold: ::core::option::Option<$ty> = ::core::option::Option::None;
-        let $arg: ::core::option::Option<&$ty> = $crate::__read!($at, $ty; __cell, __hold, $this);
+        let $arg: ::core::option::Option<&$ty> = $crate::__read!($at, $ty; __cell, __slot_cache, __hold, $cs, $w);
     };
-    (take $at:literal $arg:ident: $ty:ty; $next:ident, $this:ident, $cx:ident, $fan:ident) => {
-        let $arg: $ty = match $crate::__take!($at, $ty; $next, $this) {
+    (take $at:literal $arg:ident: $ty:ty; $next:ident, $cache:ident, $cs:ident, $w:ident, $n:ident, $this:ident, $cx:ident, $fan:ident) => {
+        let $arg: $ty = match $crate::__take!($at, $ty; $next, $cache, $cs, $w) {
             ::core::option::Option::Some(value) => value,
-            ::core::option::Option::None => {
-                return $crate::__cpu::ports::unusable($cx, $this.node);
-            }
+            ::core::option::Option::None => return $crate::__cpu::ports::unusable($cx, $n),
         };
     };
-    (opt_take $at:literal $arg:ident: $ty:ty; $next:ident, $this:ident, $cx:ident, $fan:ident) => {
-        let $arg: ::core::option::Option<$ty> = $crate::__take!($at, $ty; $next, $this);
+    (opt_take $at:literal $arg:ident: $ty:ty; $next:ident, $cache:ident, $cs:ident, $w:ident, $n:ident, $this:ident, $cx:ident, $fan:ident) => {
+        let $arg: ::core::option::Option<$ty> = $crate::__take!($at, $ty; $next, $cache, $cs, $w);
     };
-    (modify $at:literal $arg:ident: $ty:ty; $next:ident, $this:ident, $cx:ident, $fan:ident) => {
-        let mut __value: $ty = match $crate::__take!($at, $ty; $next, $this) {
+    (modify $at:literal $arg:ident: $ty:ty; $next:ident, $cache:ident, $cs:ident, $w:ident, $n:ident, $this:ident, $cx:ident, $fan:ident) => {
+        let mut __value: $ty = match $crate::__take!($at, $ty; $next, $cache, $cs, $w) {
             ::core::option::Option::Some(value) => value,
-            ::core::option::Option::None => {
-                return $crate::__cpu::ports::unusable($cx, $this.node);
-            }
+            ::core::option::Option::None => return $crate::__cpu::ports::unusable($cx, $n),
         };
         let $arg: &mut $ty = &mut __value;
     };
-    (opt_modify $at:literal $arg:ident: $ty:ty; $next:ident, $this:ident, $cx:ident, $fan:ident) => {
-        let mut __value: ::core::option::Option<$ty> = $crate::__take!($at, $ty; $next, $this);
+    (opt_modify $at:literal $arg:ident: $ty:ty; $next:ident, $cache:ident, $cs:ident, $w:ident, $n:ident, $this:ident, $cx:ident, $fan:ident) => {
+        let mut __value: ::core::option::Option<$ty> = $crate::__take!($at, $ty; $next, $cache, $cs, $w);
         let $arg: ::core::option::Option<&mut $ty> = __value.as_mut();
     };
 }
@@ -680,17 +664,12 @@ macro_rules! __bind {
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __read {
-    ($at:literal, $ty:ty; $cell:ident, $hold:ident, $this:ident) => {{
+    ($at:literal, $ty:ty; $cell:ident, $slot_cache:ident, $hold:ident, $cs:ident, $w:ident) => {{
         const __KIND: $crate::__cpu::Kind<$ty> = $crate::__kind!($ty);
         match $cell {
-            ::core::option::Option::Some(cell) => $crate::__cpu::ports::read(
-                &*cell,
-                &$this.consts,
-                $at,
-                __KIND,
-                &mut $hold,
-                $this.wire,
-            ),
+            ::core::option::Option::Some(cell) => {
+                $crate::__cpu::ports::read(&*cell, $cs, $at, __KIND, &mut $hold, $slot_cache, $w)
+            }
             ::core::option::Option::None => ::core::option::Option::None,
         }
     }};
@@ -699,11 +678,12 @@ macro_rules! __read {
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __take {
-    ($at:literal, $ty:ty; $next:ident, $this:ident) => {{
+    ($at:literal, $ty:ty; $next:ident, $cache:ident, $cs:ident, $w:ident) => {{
         const __KIND: $crate::__cpu::Kind<$ty> = $crate::__kind!($ty);
+        let __slot_cache = $cache.next();
         match $next.next() {
             ::core::option::Option::Some(cell) => {
-                $crate::__cpu::ports::take(cell, &$this.consts, $at, __KIND, $this.wire)
+                $crate::__cpu::ports::take(cell, $cs, $at, __KIND, __slot_cache, $w)
             }
             ::core::option::Option::None => ::core::option::Option::None,
         }

@@ -17,7 +17,7 @@ pub use alloc::string::String as StepString;
 pub use daedalus_graph::Lit;
 
 use super::live::{Arrived, Live, Readers};
-use super::{ConstTable, Keep, Kind, LitOf, ports};
+use super::{ConstTable, ConstView, Keep, Kind, LitOf, WireCache, ports};
 use daedalus_abi::Slot;
 
 /// What one node in one graph needs from the plan.
@@ -202,11 +202,12 @@ impl<T: FromLiteral + 'static> LitOf<T> {
         Some(|value| with_literal(value, |literal| T::from_literal(literal).ok()));
 }
 
-/// One constant per fixed input that has one, and where a later value for one arrives. Empty
-/// when the node has none.
+/// One constant per fixed input that has one, per-input wire decode cache (when any input reads
+/// `cpu.wire`), and where a later value for one arrives. Empty when the node has none.
 #[derive(Default)]
 pub struct Consts {
     held: Vec<Option<Held>>,
+    wire_cache: Vec<WireCache>,
     live: Live,
 }
 
@@ -214,6 +215,11 @@ impl ConstTable for Consts {
     #[inline]
     fn slot(&self, at: usize) -> Option<&Slot> {
         self.held.get(at)?.as_ref().map(Held::slot)
+    }
+
+    #[inline]
+    fn split(&mut self) -> (ConstView<'_>, &mut [WireCache]) {
+        (ConstView { held: &self.held }, &mut self.wire_cache)
     }
 
     #[cold]
@@ -275,12 +281,16 @@ pub fn check_wire(setup: &Setup<'_>, outputs: &[(&str, bool, bool, &str)]) -> Re
     Ok(())
 }
 
-/// The empty table for `fixed` inputs. It only takes room if this node has a constant.
+/// The empty table for `fixed` inputs. It only takes room for constants when the node has one,
+/// and for wire decode caches when at least one fixed input reads `cpu.wire`.
 pub fn consts_for(setup: &Setup<'_>, fixed: usize) -> Consts {
     let any = setup.consts.iter().any(|one| one.node == setup.node);
     let mut consts = Consts::default();
     if any {
         consts.held.resize_with(fixed, || None);
+    }
+    if setup.wire_inputs & !ports::FAN_IN_WIRE != 0 {
+        consts.wire_cache.resize_with(fixed, WireCache::default);
     }
     consts
 }
