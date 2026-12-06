@@ -346,7 +346,7 @@ function decodeOp(input, codecs) {
       else if (tag === 1) target = { run: input.u64() };
       else throw badTag("watch target", tag);
       const kinds = input.u8();
-      if ((kinds & ~3) !== 0) throw badTag("event kinds", kinds);
+      if ((kinds & ~7) !== 0) throw badTag("event kinds", kinds);
       return { op: name, target, kinds };
     }
     case "unwatch": return { op: name, sub: input.u64() };
@@ -752,7 +752,7 @@ function decodeReply(input, codecs) {
 
 // Events.
 
-function encodeEvent(out, body) {
+function encodeEvent(out, body, codecs) {
   switch (body.type) {
     case "fault":
       out.u8(0);
@@ -774,12 +774,25 @@ function encodeEvent(out, body) {
       break;
     case "lagged": out.u8(2); out.u64(body.dropped); break;
     case "ended": out.u8(3); out.u64(body.run); out.u8(indexOf(END_REASONS, body.reason, "end reason")); break;
+    case "output":
+      out.u8(4);
+      out.u64(body.run);
+      out.u64(body.tick);
+      out.str(body.port);
+      if (body.unread != null) {
+        out.bool(true);
+        out.str(body.unread);
+      } else {
+        out.bool(false);
+        encodeTyped(out, body.value, codecs);
+      }
+      break;
     case "unknown": out.u8(body.eventKind); break;
     default: throw new wire.WireError(`no event ${body.type}`);
   }
 }
 
-function decodeEvent(input) {
+function decodeEvent(input, codecs) {
   const kind = input.u8();
   switch (kind) {
     case 0: {
@@ -812,6 +825,15 @@ function decodeEvent(input) {
       const tag = input.u8();
       if (tag >= END_REASONS.length) throw badTag("end reason", tag);
       return { type: "ended", run, reason: END_REASONS[tag] };
+    }
+    case 4: {
+      const run = input.u64();
+      const tick = input.u64();
+      const port = input.str();
+      if (flag(input, "output flag")) {
+        return { type: "output", run, tick, port, value: null, unread: input.str() };
+      }
+      return { type: "output", run, tick, port, value: decodeTyped(input, codecs), unread: null };
     }
     default: return { type: "unknown", eventKind: kind };
   }
@@ -877,7 +899,7 @@ export function encodeServer(message, codecs = new wire.Schema()) {
   } else {
     out.u8(KIND.EVENT);
     out.u64(message.sub);
-    encodeEvent(out, message.body);
+    encodeEvent(out, message.body, codecs);
   }
   return out.finish();
 }
@@ -892,6 +914,6 @@ export function decodeServer(body, codecs = new wire.Schema()) {
     if (flag(input, "result flag")) return { kind: "response", id, error: decodeServiceError(input) };
     return { kind: "response", id, reply: decodeReply(input, codecs) };
   }
-  if (kind === KIND.EVENT) return { kind: "event", sub: input.u64(), body: decodeEvent(input) };
+  if (kind === KIND.EVENT) return { kind: "event", sub: input.u64(), body: decodeEvent(input, codecs) };
   throw new wire.WireError(`unknown message kind ${kind.toString(16)}`);
 }

@@ -272,6 +272,8 @@ function publicEvent(body) {
       return { type: "lagged", dropped: safe(body.dropped) };
     case "ended":
       return { type: "ended", run: safe(body.run), reason: body.reason };
+    case "output":
+      return { type: "output", run: safe(body.run), tick: safe(body.tick), port: body.port, value: body.value, unread: body.unread };
     default:
       return { type: "unknown", eventKind: body.eventKind };
   }
@@ -426,7 +428,7 @@ export class Run {
   }
 }
 
-const KIND_BITS = { fault: 1, telemetry: 2, all: 3 };
+const KIND_BITS = { fault: 1, telemetry: 2, all: 3, output: 4 };
 
 /** A session view of a connection: its requests are in the session's namespace. */
 export class Client {
@@ -541,14 +543,21 @@ export class Client {
    * @returns {Promise<Watch>}
    */
   async watch(target = "all", kinds = "all") {
-    if (!(kinds in KIND_BITS)) throw new ClientError("bad_kinds", `watch kinds are fault, telemetry or all, not ${kinds}`);
+    let bits;
+    if (typeof kinds === "number" && Number.isInteger(kinds) && (kinds & ~7) === 0) {
+      bits = kinds;
+    } else if (kinds in KIND_BITS) {
+      bits = KIND_BITS[kinds];
+    } else {
+      throw new ClientError("bad_kinds", `watch kinds are fault, telemetry, output or all, not ${kinds}`);
+    }
     const link = this.link;
     const id = link.nextWatch++;
     const watch = new Watch(this, id, target === "all" ? "all" : { run: target.run });
     link.watches.set(id, watch);
     const wireTarget = target === "all" ? "all" : { run: BigInt(target.run) };
     try {
-      return await this.callWatching(wireTarget, KIND_BITS[kinds], watch);
+      return await this.callWatching(wireTarget, bits, watch);
     } catch (error) {
       link.watches.delete(id);
       throw error;
@@ -673,5 +682,6 @@ function startConfig(config) {
     priority: config.priority ?? [],
     nodeMetrics: config.nodeMetrics ?? false,
     overheadWindow: config.overheadWindow ?? 0,
+    autoStep: config.autoStep ?? false,
   };
 }

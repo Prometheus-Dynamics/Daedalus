@@ -123,7 +123,7 @@ public final class Codec {
             case ServerMsg.EventMsg event -> {
                 out.u8(Protocol.EVENT);
                 out.u64(event.event().sub());
-                writeEvent(out, event.event().body());
+                writeEvent(out, event.event().body(), codecs);
             }
         }
         return out.toByteArray();
@@ -142,7 +142,7 @@ public final class Codec {
             }
             case Protocol.EVENT -> {
                 long sub = in.u64();
-                yield new ServerMsg.EventMsg(new Event(sub, readEvent(in)));
+                yield new ServerMsg.EventMsg(new Event(sub, readEvent(in, codecs)));
             }
             default -> throw new IllegalArgumentException("unknown message kind " + kind);
         };
@@ -250,7 +250,7 @@ public final class Codec {
                     default -> throw new IllegalArgumentException("bad watch target " + tag);
                 };
                 int bits = in.u8();
-                if ((bits & ~3) != 0) throw new IllegalArgumentException("bad event kinds " + bits);
+                if ((bits & ~7) != 0) throw new IllegalArgumentException("bad event kinds " + bits);
                 yield new Ops.Watch(target, new Ops.EventKinds(bits));
             }
             case UNWATCH -> new Ops.Unwatch(in.u64());
@@ -682,7 +682,7 @@ public final class Codec {
 
     // ---- events -----------------------------------------------------------------------------
 
-    private static void writeEvent(Bytes.Writer out, EventBody body) {
+    private static void writeEvent(Bytes.Writer out, EventBody body, Set<String> codecs) {
         switch (body) {
             case Events.Fault f -> {
                 out.u8(0);
@@ -709,11 +709,24 @@ public final class Codec {
             }
             case Events.Lagged l -> { out.u8(2); out.u64(l.dropped()); }
             case Events.Ended e -> { out.u8(3); out.u64(e.run()); out.u8(e.reason().code()); }
+            case Events.Output o -> {
+                out.u8(4);
+                out.u64(o.run());
+                out.u64(o.tick());
+                out.str(o.port());
+                if (o.unread() != null) {
+                    out.bool(true);
+                    out.str(o.unread());
+                } else {
+                    out.bool(false);
+                    writeTyped(out, o.value(), codecs);
+                }
+            }
             case Events.Unknown u -> out.u8(u.kind());
         }
     }
 
-    private static EventBody readEvent(Bytes.Reader in) {
+    private static EventBody readEvent(Bytes.Reader in, Set<String> codecs) {
         int kind = in.u8();
         return switch (kind) {
             case 0 -> {
@@ -740,6 +753,15 @@ public final class Codec {
             case 1 -> new Events.Telemetry(in.u64(), in.u64(), in.u64(), in.u64(), in.u64());
             case 2 -> new Events.Lagged(in.u64());
             case 3 -> new Events.Ended(in.u64(), byCode(EndReason.values(), in.u8(), "end reason"));
+            case 4 -> {
+                long run = in.u64();
+                long tick = in.u64();
+                String port = in.str();
+                if (flag(in, "output flag")) {
+                    yield new Events.Output(run, tick, port, null, in.str());
+                }
+                yield new Events.Output(run, tick, port, readTyped(in, codecs), null);
+            }
             default -> new Events.Unknown(kind);
         };
     }

@@ -12,7 +12,9 @@ import dev.daedalus.service.Model.TraceEntry;
 import dev.daedalus.service.Protocol.Diagnostic;
 import dev.daedalus.service.Protocol.ErrorCode;
 import dev.daedalus.service.TypedValue;
+import dev.daedalus.wire.Types;
 import java.util.List;
+import java.util.Map;
 
 /**
  * The canonical text of each answer, as the drive contract states it. Every method here is the format
@@ -62,22 +64,54 @@ final class Show {
         return flag ? "true" : "false";
     }
 
+    private static String scalarBody(String name, Object value) {
+        return switch (name) {
+            case "unit" -> "";
+            case "bool" -> bool((Boolean) value);
+            case "i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize" -> String.valueOf(value);
+            case "string" -> String.valueOf(value);
+            case "bytes" -> hex((byte[]) value);
+            default -> null;
+        };
+    }
+
+    private static String valueParts(Types.Ty ty, Object value) {
+        if ("scalar".equals(ty.kind)) {
+            String body = scalarBody(ty.scalar, value);
+            return body == null ? null : ty.scalar + ":" + body;
+        }
+        if ("list".equals(ty.kind) && ty.items.size() == 1 && "scalar".equals(ty.items.get(0).kind)
+            && value instanceof List<?> items) {
+            String name = ty.items.get(0).scalar;
+            StringBuilder out = new StringBuilder("list<").append(name).append(">:[");
+            for (int i = 0; i < items.size(); i++) {
+                String body = scalarBody(name, items.get(i));
+                if (body == null) return null;
+                if (i > 0) out.append(',');
+                out.append(body);
+            }
+            return out.append(']').toString();
+        }
+        if ("struct".equals(ty.kind) && value instanceof Map<?, ?> fields) {
+            StringBuilder out = new StringBuilder("struct:{");
+            for (int i = 0; i < ty.names.size(); i++) {
+                String name = ty.names.get(i);
+                String rendered = valueParts(ty.items.get(i), fields.get(name));
+                if (rendered == null) return null;
+                if (i > 0) out.append(';');
+                out.append(name).append('=').append(rendered);
+            }
+            return out.append('}').toString();
+        }
+        return null;
+    }
+
     /**
-     * A value as {@code TYPE:VALUE}. A scalar of the suite's kinds is written; a float or a compound
-     * value is {@code other}, since the suite has none.
+     * A value as {@code TYPE:VALUE}, {@code list<TYPE>:[...]} or {@code struct:{...}}. Anything else is {@code other}.
      */
     static String value(TypedValue typed) {
-        if (!"scalar".equals(typed.ty().kind)) return "other";
-        String name = typed.ty().scalar;
-        Object value = typed.value();
-        return switch (name) {
-            case "unit" -> "unit:";
-            case "bool" -> "bool:" + bool((Boolean) value);
-            case "i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize" -> name + ":" + value;
-            case "string" -> "string:" + value;
-            case "bytes" -> "bytes:" + hex((byte[]) value);
-            default -> "other";
-        };
+        String rendered = valueParts(typed.ty(), typed.value());
+        return rendered == null ? "other" : rendered;
     }
 
     /** Lowercase hex, two digits a byte. */
@@ -241,6 +275,9 @@ final class Show {
             case dev.daedalus.service.Events.Lagged lagged -> "event " + id + " lagged dropped=" + u(lagged.dropped());
             case dev.daedalus.service.Events.Ended ended -> "event " + id + " ended run=" + u(ended.run())
                 + " reason=" + ended.reason().label();
+            case dev.daedalus.service.Events.Output output -> "event " + id + " output run=" + u(output.run())
+                + " port=" + output.port() + " "
+                + (output.unread() != null ? "unread " + quote(output.unread()) : value(output.value()));
             case dev.daedalus.service.Events.Unknown unknown -> "event " + id + " unknown kind=" + unknown.kind();
         };
     }

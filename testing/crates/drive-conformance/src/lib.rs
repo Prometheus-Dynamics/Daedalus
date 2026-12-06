@@ -73,9 +73,12 @@
 //! | `string` | the rest of the line, raw (not quoted) | `string:hi there` |
 //! | `bytes` | lowercase hex, two digits a byte; empty is no digits | `bytes:00ff` |
 //!
-//! In input the value is the last token of `feed`, and in output it is the last of `value`, so
-//! the rest of the line is its text. Floats and compound values (lists, structs and so on) are not
-//! part of the suite: a driver never reads them, and writes `other` for one it is given.
+//! In input the value is the last token of `feed`, and in output it is the last of `value` (or an
+//! `output` event), so the rest of the line is its text. A scalar list is `list<TYPE>:[v1,v2]`
+//! (each element in the scalar's own form, no spaces), and a struct is
+//! `struct:{field1=VAL1;field2=VAL2}` where each `VAL` is a value in this syntax. Floats and other
+//! compound values are not part of the suite: a driver never reads them, and writes `other` for
+//! one it is given.
 //!
 //! ## Commands and their answers
 //!
@@ -98,7 +101,7 @@
 //! | `feed RUN PORT TYPE:VALUE` | `fed woke=N dropped=B` |
 //! | `step RUN COUNT` | `stepped ticks=N tick=N step_calls=N faults=N skipped=N idle=B` |
 //! | `take RUN PORT` | `value none`, or `value TYPE:VALUE` |
-//! | `watch W TARGET [KINDS]` | `watching W`. `TARGET` is `all` or a run number. `KINDS` is `fault`, `telemetry` or `all` (the default). |
+//! | `watch W TARGET [KINDS]` | `watching W`. `TARGET` is `all` or a run number. `KINDS` is `fault`, `telemetry`, `output` or `all` (the default). |
 //! | `next W` | one event line (see "Events"), or `stream W ended` |
 //! | `unwatch W` | `unwatched W` |
 //! | `reload RUN GRAPH` | `reloaded carried=NL fresh=NL added=NL removed=NL removed_ports=NL dropped_values=N`, where `NL` is a list of names, `/`, and the total count |
@@ -114,9 +117,9 @@
 //!
 //! Option words for `start` and `make_plan` (`OPTIONS`): `fifo=N`, `faults=N`,
 //! `telemetry=off|basic|detailed|trace`, `unmerged`, `priority=A,B`, `node_metrics`,
-//! `overhead_window=N`. With none of them the start config is the protocol's default: `fifo`,
-//! `faults` and `overhead_window` are 0 (the host's own), `telemetry` is `basic`, `unmerged` and
-//! `node_metrics` are false, and there is no priority. For `plan`, the words after `FORM` are
+//! `overhead_window=N`, `auto_step`. With none of them the start config is the protocol's default: `fifo`,
+//! `faults` and `overhead_window` are 0 (the host's own), `telemetry` is `basic`, `unmerged`,
+//! `node_metrics` and `auto_step` are false, and there is no priority. For `plan`, the words after `FORM` are
 //! `inspect` (also return the explanation) and `priority=A,B`.
 //!
 //! Words in answers:
@@ -153,6 +156,7 @@
 //! - `event W telemetry run=N tick=N step_calls=N faults=N skipped=N`
 //! - `event W lagged dropped=N`
 //! - `event W ended run=N reason=A`
+//! - `event W output run=N port=P TYPE:VALUE` (or `unread S` when the codec read nothing of it; `tick` is omitted because an `auto_step` run's idle wakeups are timing-dependent)
 //! - `event W unknown kind=N`
 //!
 //! `unknown` is an event of a kind this client does not have. A driver writes it as such and does

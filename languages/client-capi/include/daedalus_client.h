@@ -30,7 +30,7 @@
  * Watches are pulled, not pushed: daedalus_client_watch_next waits up to a timeout for the next
  * event and returns it as JSON text, so a caller never needs a callback and no struct layout
  * of an event is in the surface. The JSON is the event as daedalus-ctl prints it with --json:
- * {"event": "fault" | "telemetry" | "lagged" | "ended" | "unknown", "sub": n, "run": n, ...}.
+ * {"event": "fault" | "telemetry" | "lagged" | "ended" | "output" | "unknown", "sub": n, "run": n, ...}.
  *
  * Growing this surface: a function is never removed, renamed or given another signature. New
  * functions and new statuses are added, with the next free number, and a number never changes
@@ -127,6 +127,8 @@ typedef int32_t daedalus_client_status_t;
 #define DAEDALUS_CLIENT_EVENT_FAULT 1
 #define DAEDALUS_CLIENT_EVENT_TELEMETRY 2
 #define DAEDALUS_CLIENT_EVENT_ALL 3
+#define DAEDALUS_CLIENT_EVENT_OUTPUT 4
+#define DAEDALUS_CLIENT_EVENT_KNOWN 7
 
 /* The run a watch follows when it follows every run. Run numbers start at one. */
 #define DAEDALUS_CLIENT_ALL_RUNS 0
@@ -164,6 +166,8 @@ typedef struct daedalus_client_config_t {
     uint8_t node_metrics;
     /* Ticks of per-step overhead the run keeps, 0 for none. */
     uint32_t overhead_window;
+    /* Non-zero steps the run continuously on a background thread in the host. */
+    uint8_t auto_step;
 } daedalus_client_config_t;
 
 /* How a plan is asked for. */

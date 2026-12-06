@@ -12,10 +12,11 @@ import dev.daedalus.service.Protocol.ServiceError;
 import dev.daedalus.service.Protocol.ServiceHello;
 import dev.daedalus.wire.Bytes;
 import dev.daedalus.wire.Packets;
-import dev.daedalus.wire.Packets;
+import dev.daedalus.wire.Types;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -197,6 +198,30 @@ public final class ServiceTest {
         ServerMsg.Response telResp = new ServerMsg.Response(12, new Reply.Inspected(metricTel));
         ServerMsg decodedTel = Codec.decodeServer(Codec.encodeServer(telResp, Set.of()), Set.of());
         check(decodedTel.equals(telResp), "Telemetry metrics and metricsOmitted round trip");
+
+        // EventKinds.OUTPUT (bit 4) and KNOWN (7) round trip; bit 8 is refused.
+        for (Ops.EventKinds k : List.of(Ops.EventKinds.OUTPUT, Ops.EventKinds.KNOWN)) {
+            ClientMsg.Request watchReq = new ClientMsg.Request(13, "default", new Ops.Watch(new Ops.WatchTarget.OneRun(1), k));
+            check(Codec.decodeClient(Codec.encodeClient(watchReq, Set.of()), Set.of()).equals(watchReq),
+                "watch kinds " + k.bits() + " round trips");
+        }
+        byte[] badWatch = Codec.encodeClient(new ClientMsg.Request(14, "default",
+            new Ops.Watch(new Ops.WatchTarget.Everything(), new Ops.EventKinds(8))), Set.of());
+        check(refused(() -> Codec.decodeClient(badWatch, Set.of())), "watch kinds 8 is refused");
+
+        // Events.Output (kind 4) round trips with both a structured value and an unread error.
+        Types.Ty viewsTy = Types.Ty.struct(List.of("views"), List.of(Types.Ty.wrap("list", Types.Ty.scalar("i64"))));
+        TypedValue viewsVal = new TypedValue(viewsTy, Map.of("views", List.of(1L, 3L)));
+        ServerMsg.EventMsg outMsg = new ServerMsg.EventMsg(new Event(3, new Events.Output(1, 5, "out", viewsVal, null)));
+        ServerMsg decodedOut = Codec.decodeServer(Codec.encodeServer(outMsg, Set.of()), Set.of());
+        check(decodedOut instanceof ServerMsg.EventMsg em && em.event().sub() == 3
+                && em.event().body() instanceof Events.Output o
+                && o.run() == 1 && o.tick() == 5 && "out".equals(o.port()) && o.unread() == null
+                && "struct".equals(o.value().ty().kind) && o.value().value().equals(Map.of("views", List.of(1L, 3L))),
+            "Output event with structured value round trips");
+        ServerMsg.EventMsg unreadMsg = new ServerMsg.EventMsg(new Event(3, new Events.Output(1, 6, "out", null, "not held as string")));
+        check(Codec.decodeServer(Codec.encodeServer(unreadMsg, Set.of()), Set.of()).equals(unreadMsg),
+            "Output event with unread message round trips");
 
         // The session names are refused when they are empty or over the bound.
         check(refused(() -> Codec.encodeClient(new ClientMsg.Request(1, "x".repeat(65), new Ops.Ping()), Set.of())),

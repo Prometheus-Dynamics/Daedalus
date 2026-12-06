@@ -29,7 +29,7 @@ function priority(word) {
 
 const TELEMETRY = { off: "off", basic: "basic", detailed: "detailed", trace: "trace" };
 
-/** Start options: `fifo=N`, `faults=N`, `telemetry=LEVEL`, `unmerged`, `priority=A,B`, `node_metrics`, `overhead_window=N`. */
+/** Start options: `fifo=N`, `faults=N`, `telemetry=LEVEL`, `unmerged`, `priority=A,B`, `node_metrics`, `overhead_window=N`, `auto_step`. */
 function startConfig(words) {
   const config = {
     fifoCapacity: 0,
@@ -39,10 +39,12 @@ function startConfig(words) {
     priority: [],
     nodeMetrics: false,
     overheadWindow: 0,
+    autoStep: false,
   };
   for (const word of words) {
     if (word === "unmerged") config.unmerged = true;
     else if (word === "node_metrics") config.nodeMetrics = true;
+    else if (word === "auto_step") config.autoStep = true;
     else if (word.startsWith("fifo=")) config.fifoCapacity = u32(word.slice(5));
     else if (word.startsWith("faults=")) config.faultReports = u32(word.slice(7));
     else if (word.startsWith("overhead_window=")) config.overheadWindow = u32(word.slice(16));
@@ -68,8 +70,8 @@ function planOptions(form, words) {
 
 function eventKinds(words) {
   if (words.length === 0 || (words.length === 1 && words[0] === "all")) return "all";
-  if (words.length === 1 && (words[0] === "fault" || words[0] === "telemetry")) return words[0];
-  throw new Usage("watch kinds are fault, telemetry or all");
+  if (words.length === 1 && (words[0] === "fault" || words[0] === "telemetry" || words[0] === "output")) return words[0];
+  throw new Usage("watch kinds are fault, telemetry, output or all");
 }
 
 const TYPED_INT = {
@@ -96,6 +98,31 @@ function unhex(text) {
  * suite. A 64-bit integer is a BigInt, and a smaller one a number, as the wire codec takes them.
  */
 export function parseValue(text) {
+  if (text.startsWith("struct:{") && text.endsWith("}")) {
+    const inner = text.slice(8, -1);
+    const fields = [];
+    const value = {};
+    if (inner !== "") {
+      for (const entry of inner.split(";")) {
+        const eq = entry.indexOf("=");
+        if (eq < 0) throw new Usage(text);
+        const fieldName = entry.slice(0, eq);
+        const parsed = parseValue(entry.slice(eq + 1));
+        fields.push([fieldName, parsed.ty]);
+        value[fieldName] = parsed.value;
+      }
+    }
+    return { ty: { struct: fields }, value };
+  }
+  if (text.startsWith("list<") && text.endsWith("]")) {
+    const sep = text.indexOf(">:[");
+    if (sep < 0) throw new Usage(text);
+    const elemName = text.slice(5, sep);
+    const inner = text.slice(sep + 3, -1);
+    const elemTy = parseValue(`${elemName}:${elemName === "unit" ? "" : elemName === "bool" ? "false" : elemName === "string" || elemName === "bytes" ? "" : "0"}`).ty;
+    const items = inner === "" ? [] : inner.split(",").map((part) => parseValue(`${elemName}:${part}`).value);
+    return { ty: { list: elemTy }, value: items };
+  }
   const at = text.indexOf(":");
   const name = at < 0 ? text : text.slice(0, at);
   const rest = at < 0 ? "" : text.slice(at + 1);

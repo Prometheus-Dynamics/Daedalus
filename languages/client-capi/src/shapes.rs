@@ -34,6 +34,8 @@ pub struct Config {
     pub node_metrics: u8,
     /// Ticks of per-step overhead the run keeps, 0 for none.
     pub overhead_window: u32,
+    /// Non-zero steps the run continuously on a background thread in the host.
+    pub auto_step: u8,
 }
 
 /// How a plan is asked for.
@@ -157,7 +159,7 @@ pub(crate) unsafe fn start_config(config: *const Config) -> Result<StartConfig, 
         priority,
         node_metrics: config.node_metrics != 0,
         overhead_window: config.overhead_window,
-        ..StartConfig::default()
+        auto_step: config.auto_step != 0,
     })
 }
 

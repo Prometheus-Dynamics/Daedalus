@@ -2,11 +2,14 @@
 //! `daedalus_client::json` writes, the contract of `daedalus-ctl --json` and of this surface. A
 //! field that is missing or of another kind reads as `None`, which the driver answers `error local`.
 
+use daedalus_types::Scalar;
 use daedalus_wire::service::{
     CacheInfo, CarryReport, Diagnostic, EndReason, ErrorCode, Event, EventBody, FaultEvent,
-    HostInfo, Names, OpKind, PlanForm, PlanSummary, PluginInfo, PortInfo, RunBrief, RunInfo,
-    RunState, Severity, TelemetryEvent, TelemetryInfo, TelemetryLevel, TelemetryRow, TraceEntry,
+    HostInfo, Names, OpKind, OutputEvent, PlanForm, PlanSummary, PluginInfo, PortInfo, RunBrief,
+    RunInfo, RunState, Severity, TelemetryEvent, TelemetryInfo, TelemetryLevel, TelemetryRow,
+    TraceEntry, TypedValue,
 };
+use daedalus_wire::{WireType, WireValue};
 use serde_json::Value;
 
 fn text(found: &Value, key: &str) -> Option<String> {
@@ -305,6 +308,18 @@ pub fn event(found: &Value) -> Option<Event> {
             run: number(found, "run")?,
             reason: named(found, "reason", EndReason::ALL, EndReason::name)?,
         },
+        "output" => {
+            let value = match found.get("unread") {
+                Some(Value::String(words)) => Err(words.clone()),
+                _ => Ok(typed_value(found.get("value")?)?),
+            };
+            EventBody::Output(OutputEvent {
+                run: number(found, "run")?,
+                tick: number(found, "tick")?,
+                port: text(found, "port")?,
+                value,
+            })
+        }
         "unknown" => EventBody::Unknown {
             kind: number(found, "kind")?,
         },
@@ -314,4 +329,49 @@ pub fn event(found: &Value) -> Option<Event> {
         sub: number(found, "sub")?,
         body,
     })
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) || !text.is_ascii() {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).ok())
+        .collect()
+}
+
+fn typed_value(found: &Value) -> Option<TypedValue> {
+    let ty_name = text(found, "type")?;
+    let val = found.get("value")?;
+    let (scalar, wire) = match ty_name.as_str() {
+        "unit" => (Scalar::Unit, WireValue::Unit),
+        "bool" => (Scalar::Bool, WireValue::Bool(val.as_bool()?)),
+        "i8" => (Scalar::I8, WireValue::I8(i8::try_from(val.as_i64()?).ok()?)),
+        "i16" => (
+            Scalar::I16,
+            WireValue::I16(i16::try_from(val.as_i64()?).ok()?),
+        ),
+        "i32" => (
+            Scalar::I32,
+            WireValue::I32(i32::try_from(val.as_i64()?).ok()?),
+        ),
+        "i64" => (Scalar::Int, WireValue::I64(val.as_i64()?)),
+        "isize" => (Scalar::ISize, WireValue::ISize(val.as_i64()?)),
+        "u8" => (Scalar::U8, WireValue::U8(u8::try_from(val.as_u64()?).ok()?)),
+        "u16" => (
+            Scalar::U16,
+            WireValue::U16(u16::try_from(val.as_u64()?).ok()?),
+        ),
+        "u32" => (
+            Scalar::U32,
+            WireValue::U32(u32::try_from(val.as_u64()?).ok()?),
+        ),
+        "u64" => (Scalar::U64, WireValue::U64(val.as_u64()?)),
+        "usize" => (Scalar::USize, WireValue::USize(val.as_u64()?)),
+        "string" => (Scalar::String, WireValue::String(val.as_str()?.to_owned())),
+        "bytes" => (Scalar::Bytes, WireValue::Bytes(unhex(val.as_str()?)?)),
+        _ => return None,
+    };
+    Some(TypedValue::new(WireType::Scalar(scalar), wire))
 }

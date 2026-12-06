@@ -105,8 +105,9 @@ class ConfigTests(unittest.TestCase):
                 config.unmerged,
                 config.node_metrics,
                 config.overhead_window,
+                config.auto_step,
             ),
-            (0, 0, "basic", False, False, 0),
+            (0, 0, "basic", False, False, 0, False),
         )
         self.assertEqual(tuple(config.priority), ())
 

@@ -26,7 +26,9 @@ import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -305,7 +307,7 @@ public final class Drive {
         return List.of(word.substring("priority=".length()).split(",", -1));
     }
 
-    /** The start options, from word {@code from} on: {@code fifo=N}, {@code faults=N}, {@code telemetry=L}, {@code unmerged}, {@code priority=A,B}, {@code node_metrics}, {@code overhead_window=N}. */
+    /** The start options, from word {@code from} on: {@code fifo=N}, {@code faults=N}, {@code telemetry=L}, {@code unmerged}, {@code priority=A,B}, {@code node_metrics}, {@code overhead_window=N}, {@code auto_step}. */
     private static StartConfig startConfig(String[] words, int from) throws Usage {
         long fifo = 0;
         long faults = 0;
@@ -314,12 +316,15 @@ public final class Drive {
         List<String> priority = List.of();
         boolean nodeMetrics = false;
         long overheadWindow = 0;
+        boolean autoStep = false;
         for (int i = from; i < words.length; i++) {
             String word = words[i];
             if ("unmerged".equals(word)) {
                 unmerged = true;
             } else if ("node_metrics".equals(word)) {
                 nodeMetrics = true;
+            } else if ("auto_step".equals(word)) {
+                autoStep = true;
             } else if (word.startsWith("fifo=")) {
                 fifo = u32(word.substring(5));
             } else if (word.startsWith("faults=")) {
@@ -340,19 +345,54 @@ public final class Drive {
                 throw new Usage();
             }
         }
-        return new StartConfig(fifo, faults, telemetry, unmerged, priority, nodeMetrics, overheadWindow);
+        return new StartConfig(fifo, faults, telemetry, unmerged, priority, nodeMetrics, overheadWindow, autoStep);
     }
 
-    /** The watch kinds after the target: none or {@code all}, {@code fault}, or {@code telemetry}. */
+    /** The watch kinds after the target: none or {@code all}, {@code fault}, {@code telemetry}, or {@code output}. */
     private static EventKinds eventKinds(String[] words) throws Usage {
         if (words.length == 3 || (words.length == 4 && "all".equals(words[3]))) return EventKinds.ALL;
         if (words.length == 4 && "fault".equals(words[3])) return EventKinds.FAULT;
         if (words.length == 4 && "telemetry".equals(words[3])) return EventKinds.TELEMETRY;
+        if (words.length == 4 && "output".equals(words[3])) return EventKinds.OUTPUT;
         throw new Usage();
     }
 
-    /** {@code TYPE:VALUE}, the syntax {@code daedalus-ctl} reads. Floats are not part of the suite. */
+    /** {@code TYPE:VALUE}, plus {@code list<TYPE>:[...]} and {@code struct:{f=V;...}}. */
     static TypedValue parseValue(String text) throws Usage {
+        if (text.startsWith("struct:{") && text.endsWith("}")) {
+            String inner = text.substring(8, text.length() - 1);
+            List<String> names = new ArrayList<>();
+            List<Types.Ty> types = new ArrayList<>();
+            Map<String, Object> fields = new LinkedHashMap<>();
+            if (!inner.isEmpty()) {
+                for (String entry : inner.split(";", -1)) {
+                    int eq = entry.indexOf('=');
+                    if (eq < 0) throw new Usage();
+                    String name = entry.substring(0, eq);
+                    TypedValue parsed = parseValue(entry.substring(eq + 1));
+                    names.add(name);
+                    types.add(parsed.ty());
+                    fields.put(name, parsed.value());
+                }
+            }
+            return new TypedValue(Types.Ty.struct(names, types), fields);
+        }
+        if (text.startsWith("list<") && text.endsWith("]")) {
+            int sep = text.indexOf(">:[");
+            if (sep < 0) throw new Usage();
+            String elemName = text.substring(5, sep);
+            if (!List.of(Types.SCALARS).contains(elemName) || "f32".equals(elemName) || "f64".equals(elemName)) {
+                throw new Usage();
+            }
+            String inner = text.substring(sep + 3, text.length() - 1);
+            List<Object> items = new ArrayList<>();
+            if (!inner.isEmpty()) {
+                for (String item : inner.split(",", -1)) {
+                    items.add(parseValue(elemName + ":" + item).value());
+                }
+            }
+            return new TypedValue(Types.Ty.wrap("list", Types.Ty.scalar(elemName)), items);
+        }
         int colon = text.indexOf(':');
         String name = colon < 0 ? text : text.substring(0, colon);
         String rest = colon < 0 ? "" : text.substring(colon + 1);

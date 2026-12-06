@@ -37,28 +37,77 @@ fn bool_text(flag: bool) -> &'static str {
     if flag { "true" } else { "false" }
 }
 
-/// A value as `TYPE:VALUE`. A bool is `true` or `false`, bytes are lowercase hex, a string is its
-/// text. A value of another kind (a float or a compound) is `other`: the suite has none.
+fn scalar_name(scalar: daedalus_types::Scalar) -> Option<&'static str> {
+    use daedalus_types::Scalar;
+    Some(match scalar {
+        Scalar::Unit => "unit",
+        Scalar::Bool => "bool",
+        Scalar::I8 => "i8",
+        Scalar::I16 => "i16",
+        Scalar::I32 => "i32",
+        Scalar::Int => "i64",
+        Scalar::ISize => "isize",
+        Scalar::U8 => "u8",
+        Scalar::U16 => "u16",
+        Scalar::U32 => "u32",
+        Scalar::U64 => "u64",
+        Scalar::USize => "usize",
+        Scalar::String => "string",
+        Scalar::Bytes => "bytes",
+        _ => return None,
+    })
+}
+
+fn scalar_body(value: &WireValue) -> Option<String> {
+    Some(match value {
+        WireValue::Unit => String::new(),
+        WireValue::Bool(v) => bool_text(*v).to_owned(),
+        WireValue::I8(v) => format!("{v}"),
+        WireValue::I16(v) => format!("{v}"),
+        WireValue::I32(v) => format!("{v}"),
+        WireValue::I64(v) => format!("{v}"),
+        WireValue::ISize(v) => format!("{v}"),
+        WireValue::U8(v) => format!("{v}"),
+        WireValue::U16(v) => format!("{v}"),
+        WireValue::U32(v) => format!("{v}"),
+        WireValue::U64(v) => format!("{v}"),
+        WireValue::USize(v) => format!("{v}"),
+        WireValue::String(text) => text.clone(),
+        WireValue::Bytes(bytes) => hex(bytes),
+        _ => return None,
+    })
+}
+
+/// A value as `TYPE:VALUE`, `list<TYPE>:[v1,v2]` or `struct:{f1=v1;f2=v2}`. A bool is `true` or
+/// `false`, bytes are lowercase hex, a string is its text. A value of another kind is `other`.
 pub fn value(typed: &TypedValue) -> String {
-    if !matches!(typed.ty, WireType::Scalar(_)) {
-        return "other".to_owned();
-    }
-    match &typed.value {
-        WireValue::Unit => "unit:".to_owned(),
-        WireValue::Bool(v) => format!("bool:{}", bool_text(*v)),
-        WireValue::I8(v) => format!("i8:{v}"),
-        WireValue::I16(v) => format!("i16:{v}"),
-        WireValue::I32(v) => format!("i32:{v}"),
-        WireValue::I64(v) => format!("i64:{v}"),
-        WireValue::ISize(v) => format!("isize:{v}"),
-        WireValue::U8(v) => format!("u8:{v}"),
-        WireValue::U16(v) => format!("u16:{v}"),
-        WireValue::U32(v) => format!("u32:{v}"),
-        WireValue::U64(v) => format!("u64:{v}"),
-        WireValue::USize(v) => format!("usize:{v}"),
-        WireValue::String(text) => format!("string:{text}"),
-        WireValue::Bytes(bytes) => format!("bytes:{}", hex(bytes)),
-        _ => "other".to_owned(),
+    value_parts(&typed.ty, &typed.value).unwrap_or_else(|| "other".to_owned())
+}
+
+fn value_parts(ty: &WireType, val: &WireValue) -> Option<String> {
+    match (ty, val) {
+        (WireType::Scalar(scalar), val) => {
+            Some(format!("{}:{}", scalar_name(*scalar)?, scalar_body(val)?))
+        }
+        (WireType::List(inner), WireValue::List(items)) => {
+            let WireType::Scalar(scalar) = inner.as_ref() else {
+                return None;
+            };
+            let name = scalar_name(*scalar)?;
+            let mut parts = Vec::with_capacity(items.len());
+            for item in items {
+                parts.push(scalar_body(item)?);
+            }
+            Some(format!("list<{name}>:[{}]", parts.join(",")))
+        }
+        (WireType::Struct(fields), WireValue::Struct(values)) if fields.len() == values.len() => {
+            let mut parts = Vec::with_capacity(fields.len());
+            for ((name, field_ty), field_val) in fields.iter().zip(values.iter()) {
+                parts.push(format!("{name}={}", value_parts(field_ty, field_val)?));
+            }
+            Some(format!("struct:{{{}}}", parts.join(";")))
+        }
+        _ => None,
     }
 }
 
@@ -372,9 +421,10 @@ pub fn event(id: u64, event: &Event) -> String {
                 Ok(typed) => value(typed),
                 Err(words) => format!("unread {}", quote(words)),
             };
+            // An auto_step run's tick count depends on idle wakeups, so tick is omitted.
             format!(
-                "event {id} output run={} tick={} port={} {what}",
-                output.run, output.tick, output.port
+                "event {id} output run={} port={} {what}",
+                output.run, output.port
             )
         }
         EventBody::Unknown { kind } => format!("event {id} unknown kind={kind}"),

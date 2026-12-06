@@ -194,7 +194,7 @@ fn plan_options(form: &str, rest: &[&str]) -> Result<PlanOptions, String> {
 }
 
 /// The start options: `fifo=N`, `faults=N`, `telemetry=LEVEL`, `unmerged`, `priority=A,B`,
-/// `node_metrics`, `overhead_window=N`.
+/// `node_metrics`, `overhead_window=N`, `auto_step`.
 fn start_config(words: &[&str]) -> Result<StartConfig, String> {
     let mut config = StartConfig::default();
     for word in words {
@@ -202,6 +202,8 @@ fn start_config(words: &[&str]) -> Result<StartConfig, String> {
             config.unmerged = true;
         } else if *word == "node_metrics" {
             config.node_metrics = true;
+        } else if *word == "auto_step" {
+            config.auto_step = true;
         } else if let Some(value) = word.strip_prefix("fifo=") {
             config.fifo_capacity = value.parse().map_err(|_| format!("bad `{word}`"))?;
         } else if let Some(value) = word.strip_prefix("faults=") {
@@ -237,12 +239,55 @@ fn event_kinds(words: &[&str]) -> Result<EventKinds, String> {
         [] | ["all"] => Ok(EventKinds::ALL),
         ["fault"] => Ok(EventKinds::FAULT),
         ["telemetry"] => Ok(EventKinds::TELEMETRY),
-        _ => Err("watch kinds are fault, telemetry or all".to_owned()),
+        ["output"] => Ok(EventKinds::OUTPUT),
+        _ => Err("watch kinds are fault, telemetry, output or all".to_owned()),
     }
 }
 
-/// `TYPE:VALUE`, as `daedalus-ctl` reads it. Floats are not part of the suite.
+/// `TYPE:VALUE`, as `daedalus-ctl` reads it, plus `list<TYPE>:[...]` and
+/// `struct:{field=VAL;...}`. Floats are not part of the suite.
 pub fn parse_value(text: &str) -> Result<TypedValue, String> {
+    if let Some(rest) = text.strip_prefix("struct:{") {
+        let inner = rest
+            .strip_suffix('}')
+            .ok_or_else(|| format!("`{text}` is not a struct"))?;
+        let mut field_tys = Vec::new();
+        let mut field_vals = Vec::new();
+        if !inner.is_empty() {
+            for entry in inner.split(';') {
+                let (name, val_text) = entry
+                    .split_once('=')
+                    .ok_or_else(|| format!("`{entry}` is not a struct field"))?;
+                let typed = parse_value(val_text)?;
+                field_tys.push((name.to_owned(), typed.ty));
+                field_vals.push(typed.value);
+            }
+        }
+        return Ok(TypedValue::new(
+            WireType::Struct(field_tys),
+            WireValue::Struct(field_vals),
+        ));
+    }
+    if let Some(rest) = text.strip_prefix("list<") {
+        let (elem_ty_name, body) = rest
+            .split_once(">:[")
+            .ok_or_else(|| format!("`{text}` is not a list"))?;
+        let inner = body
+            .strip_suffix(']')
+            .ok_or_else(|| format!("`{text}` is not a list"))?;
+        let elem_ty = scalar_type(elem_ty_name)
+            .ok_or_else(|| format!("`{elem_ty_name}` is not a suite scalar type"))?;
+        let mut items = Vec::new();
+        if !inner.is_empty() {
+            for item in inner.split(',') {
+                items.push(parse_value(&format!("{elem_ty_name}:{item}"))?.value);
+            }
+        }
+        return Ok(TypedValue::new(
+            WireType::List(Box::new(WireType::Scalar(elem_ty))),
+            WireValue::List(items),
+        ));
+    }
     let (name, rest) = text.split_once(':').unwrap_or((text, ""));
     let bad = || format!("`{rest}` is not a {name}");
     let (scalar, value) = match name {
@@ -293,6 +338,26 @@ pub fn parse_value(text: &str) -> Result<TypedValue, String> {
         other => return Err(format!("`{other}` is not a suite value type")),
     };
     Ok(TypedValue::new(WireType::Scalar(scalar), value))
+}
+
+fn scalar_type(name: &str) -> Option<Scalar> {
+    Some(match name {
+        "unit" => Scalar::Unit,
+        "bool" => Scalar::Bool,
+        "i8" => Scalar::I8,
+        "i16" => Scalar::I16,
+        "i32" => Scalar::I32,
+        "i64" => Scalar::Int,
+        "isize" => Scalar::ISize,
+        "u8" => Scalar::U8,
+        "u16" => Scalar::U16,
+        "u32" => Scalar::U32,
+        "u64" => Scalar::U64,
+        "usize" => Scalar::USize,
+        "string" => Scalar::String,
+        "bytes" => Scalar::Bytes,
+        _ => return None,
+    })
 }
 
 /// Lowercase or uppercase hex pairs. An empty text is no bytes.

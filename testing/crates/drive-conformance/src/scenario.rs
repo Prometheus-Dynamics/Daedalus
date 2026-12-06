@@ -13,6 +13,8 @@ pub struct Scenario {
     pub plugins: bool,
     /// Whether the host carries the built-in metered node (`@host metrics`).
     pub metrics: bool,
+    /// Whether the host carries the built-in structured-key node (`@host structured`).
+    pub structured: bool,
     /// The proxy the driver is put behind, if any. A scenario behind a proxy runs TCP only.
     pub proxy: Proxy,
 }
@@ -67,6 +69,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
         commands: Vec::new(),
         plugins: true,
         metrics: false,
+        structured: false,
         proxy: Proxy::None,
     };
     for (index, line) in text.lines().enumerate() {
@@ -80,14 +83,22 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
                 ["host", "plugins"] => {
                     scenario.plugins = true;
                     scenario.metrics = false;
+                    scenario.structured = false;
                 }
                 ["host", "none"] => {
                     scenario.plugins = false;
                     scenario.metrics = false;
+                    scenario.structured = false;
                 }
                 ["host", "metrics"] => {
                     scenario.plugins = false;
                     scenario.metrics = true;
+                    scenario.structured = false;
+                }
+                ["host", "structured"] => {
+                    scenario.plugins = false;
+                    scenario.metrics = false;
+                    scenario.structured = true;
                 }
                 ["proxy", "newer"] => scenario.proxy = Proxy::Newer,
                 ["proxy", "frames", cap] => {

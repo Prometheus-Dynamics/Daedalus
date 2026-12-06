@@ -23,6 +23,7 @@ from daedalus import wire  # noqa: E402
 from daedalus.client import (  # noqa: E402
     EVENT_ALL,
     EVENT_FAULT,
+    EVENT_OUTPUT,
     EVENT_TELEMETRY,
     Client,
     DaedalusError,
@@ -90,28 +91,103 @@ def unhex(text):
     return bytes.fromhex(text)
 
 
+def _scalar_body(name, value):
+    if name == "unit":
+        return ""
+    if name == "bool":
+        return boolean(value)
+    if name in _SIGNED or name in _UNSIGNED:
+        return "%d" % value
+    if name == "string":
+        return value
+    if name == "bytes":
+        return hexed(value)
+    return None
+
+
+def _value_parts(ty, value):
+    if not isinstance(ty, tuple):
+        return None
+    kind = ty[0]
+    if kind == "scalar":
+        body = _scalar_body(ty[1], value)
+        return None if body is None else "%s:%s" % (ty[1], body)
+    if kind == "list" and isinstance(ty[1], tuple) and ty[1][0] == "scalar" and isinstance(value, list):
+        name = ty[1][1]
+        parts = [_scalar_body(name, item) for item in value]
+        if any(part is None for part in parts):
+            return None
+        return "list<%s>:[%s]" % (name, ",".join(parts))
+    if kind == "struct" and isinstance(value, dict):
+        parts = []
+        for field_name, field_ty in ty[1]:
+            rendered = _value_parts(field_ty, value.get(field_name))
+            if rendered is None:
+                return None
+            parts.append("%s=%s" % (field_name, rendered))
+        return "struct:{%s}" % ";".join(parts)
+    return None
+
+
 def value_text(typed):
-    """A taken value as `TYPE:VALUE`. Floats and compound values are `other`."""
-    ty = typed.ty
-    if not (isinstance(ty, tuple) and ty[0] == "scalar"):
+    """A taken value as `TYPE:VALUE`, `list<TYPE>:[...]` or `struct:{...}`. Anything else is `other`."""
+    rendered = _value_parts(typed.ty, typed.value)
+    return "other" if rendered is None else rendered
+
+
+def _json_value_text(entry):
+    """An output event's JSON value `{type, value}` in the suite's text form."""
+    if not isinstance(entry, dict):
         return "other"
-    name = ty[1]
-    value = typed.value
+    name = entry.get("type")
+    value = entry.get("value")
     if name == "unit":
         return "unit:"
     if name == "bool":
-        return "bool:" + boolean(value)
+        return "bool:" + boolean(bool(value))
     if name in _SIGNED or name in _UNSIGNED:
         return "%s:%d" % (name, value)
     if name == "string":
-        return "string:" + value
+        return "string:" + str(value)
     if name == "bytes":
-        return "bytes:" + hexed(value)
+        return "bytes:" + str(value)
     return "other"
 
 
 def parse_value(text):
-    """`TYPE:VALUE`, as the suite writes a value. Floats are not part of the suite."""
+    """`TYPE:VALUE`, plus `list<TYPE>:[...]` and `struct:{field=VAL;...}`."""
+    if text.startswith("struct:{") and text.endswith("}"):
+        inner = text[len("struct:{") : -1]
+        fields = []
+        values = {}
+        if inner:
+            for entry in inner.split(";"):
+                if "=" not in entry:
+                    raise Usage(text)
+                field_name, rest = entry.split("=", 1)
+                field_ty, field_val = parse_value(rest)
+                fields.append((field_name, field_ty))
+                values[field_name] = field_val
+        return ("struct", tuple(fields)), values
+    if text.startswith("list<") and text.endswith("]"):
+        sep = text.find(">:[")
+        if sep < 0:
+            raise Usage(text)
+        elem_name = text[len("list<") : sep]
+        if elem_name not in _SIGNED and elem_name not in _UNSIGNED and elem_name not in (
+            "unit",
+            "bool",
+            "string",
+            "bytes",
+        ):
+            raise Usage(text)
+        inner = text[sep + 3 : -1]
+        items_list = []
+        if inner:
+            for item in inner.split(","):
+                _, parsed = parse_value("%s:%s" % (elem_name, item))
+                items_list.append(parsed)
+        return ("list", ("scalar", elem_name)), items_list
     name, _, rest = text.partition(":")
     if name == "unit":
         return ("scalar", "unit"), None
@@ -196,6 +272,10 @@ def event_line(watch_id, event):
         return "event %d lagged dropped=%d" % (watch_id, event["dropped"])
     if kind == "ended":
         return "event %d ended run=%d reason=%s" % (watch_id, event["run"], event["reason"])
+    if kind == "output":
+        unread = event.get("unread")
+        what = ("unread %s" % quote(unread)) if unread is not None else _json_value_text(event.get("value"))
+        return "event %d output run=%d port=%s %s" % (watch_id, event["run"], event["port"], what)
     return "event %d unknown kind=%d" % (watch_id, event["kind"])
 
 
@@ -372,6 +452,8 @@ class Driver:
             bits = EVENT_FAULT
         elif kinds == ["telemetry"]:
             bits = EVENT_TELEMETRY
+        elif kinds == ["output"]:
+            bits = EVENT_OUTPUT
         else:
             raise Usage(" ".join(args))
         self.watches[watch_id] = self.current.watch(run, bits)
@@ -506,6 +588,8 @@ def start_config(words):
             fields["unmerged"] = True
         elif word == "node_metrics":
             fields["node_metrics"] = True
+        elif word == "auto_step":
+            fields["auto_step"] = True
         elif word.startswith("fifo="):
             fields["fifo"] = number(word[len("fifo="):])
         elif word.startswith("faults="):

@@ -28,18 +28,44 @@ const SCALAR_NAMES = new Set([
   "bool", "i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize", "string", "bytes", "unit",
 ]);
 
-/** A value as `TYPE:VALUE`. A float or a compound value is `other`: the suite has none. */
-export function value(typed) {
-  const name = typed.ty.scalar;
-  if (!SCALAR_NAMES.has(name)) return "other";
-  const v = typed.value;
+function scalarBody(name, v) {
+  if (!SCALAR_NAMES.has(name)) return null;
   switch (name) {
-    case "unit": return "unit:";
-    case "bool": return `bool:${bool(v)}`;
-    case "string": return `string:${v}`;
-    case "bytes": return `bytes:${Buffer.from(v).toString("hex")}`;
-    default: return `${name}:${v}`;
+    case "unit": return "";
+    case "bool": return bool(v);
+    case "string": return String(v);
+    case "bytes": return Buffer.from(v).toString("hex");
+    default: return String(v);
   }
+}
+
+function valueParts(ty, v) {
+  if (ty.scalar !== undefined) {
+    const body = scalarBody(ty.scalar, v);
+    return body === null ? null : `${ty.scalar}:${body}`;
+  }
+  if (ty.list !== undefined && ty.list.scalar !== undefined && Array.isArray(v)) {
+    const name = ty.list.scalar;
+    if (!SCALAR_NAMES.has(name)) return null;
+    const parts = v.map((item) => scalarBody(name, item));
+    if (parts.some((p) => p === null)) return null;
+    return `list<${name}>:[${parts.join(",")}]`;
+  }
+  if (ty.struct !== undefined && v && typeof v === "object") {
+    const parts = [];
+    for (const [name, fieldTy] of ty.struct) {
+      const rendered = valueParts(fieldTy, v[name]);
+      if (rendered === null) return null;
+      parts.push(`${name}=${rendered}`);
+    }
+    return `struct:{${parts.join(";")}}`;
+  }
+  return null;
+}
+
+/** A value as `TYPE:VALUE`, `list<TYPE>:[...]` or `struct:{...}`. Anything else is `other`. */
+export function value(typed) {
+  return valueParts(typed.ty, typed.value) ?? "other";
 }
 
 const SEVERITY = { error: "error", warning: "warning" };
@@ -161,6 +187,10 @@ export function event(id, body) {
       );
     case "lagged": return `event ${id} lagged dropped=${body.dropped}`;
     case "ended": return `event ${id} ended run=${body.run} reason=${body.reason}`;
+    case "output": {
+      const what = body.unread != null ? `unread ${quote(body.unread)}` : value(body.value);
+      return `event ${id} output run=${body.run} port=${body.port} ${what}`;
+    }
     default: return `event ${id} unknown kind=${body.eventKind}`;
   }
 }

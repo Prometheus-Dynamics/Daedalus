@@ -172,7 +172,12 @@ pub fn transcript(
     }
     let mut input = lines.join("\n");
     input.push('\n');
-    let serving = Serving::start(transport, scenario.plugins, scenario.metrics)?;
+    let serving = Serving::start(
+        transport,
+        scenario.plugins,
+        scenario.metrics,
+        scenario.structured,
+    )?;
     let mode = match scenario.proxy {
         Proxy::None => None,
         Proxy::Newer => Some(proxy::Mode::Newer),

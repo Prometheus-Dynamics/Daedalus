@@ -1,0 +1,11 @@
+plugin name="dylib-fixture" generation=1 nodes=["fixture.pass","fixture.boom","fixture.abort","fixture.handover","fixture.pass_bytes","fixture.copy_cell","fixture.gated","fixture.chatty","fixture.ticket_handover","fixture.ticket_pass","fixture.number_pass"] backends=["fixture.cpu"]
+graph name="pass" diagnostics=[]
+started run=1
+watching 1
+fed woke=1 dropped=false
+event 1 output run=1 port=out u32:41
+fed woke=1 dropped=false
+event 1 output run=1 port=out u32:99
+ack
+event 1 ended run=1 reason=cancelled
+stream 1 ended

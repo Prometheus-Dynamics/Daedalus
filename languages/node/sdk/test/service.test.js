@@ -163,3 +163,29 @@ test("start config nodeMetrics/overheadWindow and telemetry metrics/metricsOmitt
   };
   assert.deepEqual(svc.decodeServer(svc.encodeServer(reply)), reply);
 });
+
+test("watch OUTPUT bit and output events (value and unread) round trip", () => {
+  for (const kinds of [4, 7]) {
+    const watch = { kind: "request", request: { id: 12n, session: "default", op: { op: "watch", target: { run: 1n }, kinds } } };
+    assert.deepEqual(svc.decodeClient(svc.encodeClient(watch)), watch);
+  }
+  const structured = {
+    kind: "event",
+    sub: 3n,
+    body: {
+      type: "output",
+      run: 1n,
+      tick: 5n,
+      port: "out",
+      value: { ty: wire.T.struct(["views", wire.T.list(wire.T.i64)]), value: { views: [1n, 3n] } },
+      unread: null,
+    },
+  };
+  assert.deepEqual(svc.decodeServer(svc.encodeServer(structured)), structured);
+  const unread = {
+    kind: "event",
+    sub: 3n,
+    body: { type: "output", run: 1n, tick: 6n, port: "out", value: null, unread: "not held as string" },
+  };
+  assert.deepEqual(svc.decodeServer(svc.encodeServer(unread)), unread);
+});

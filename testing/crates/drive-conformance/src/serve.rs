@@ -17,7 +17,7 @@ use daedalus_loader::{Loader, PluginBackend};
 use daedalus_registry::{
     MetricUnit, OwnedBody, OwnedDecl, OwnedMetric, OwnedPort, RegError, Registry, TypeRef,
 };
-use daedalus_types::{PortIndex, TypeKey};
+use daedalus_types::{Field, PortIndex, Scalar, TypeExpr, TypeKey};
 use daedalus_wire::service::PluginInfo;
 
 /// Which transport a scenario runs over.
@@ -211,18 +211,130 @@ fn metered_registry() -> Result<Registry, String> {
     Ok(registry)
 }
 
+const VIEWS_KEY: &str = "drive:view_ids";
+
+const VIEWS_STRUCTURE: TypeExpr = TypeExpr::Struct(&[Field {
+    name: "views",
+    ty: TypeExpr::List(&TypeExpr::Scalar(Scalar::Int)),
+}]);
+
+struct ForwardStep;
+
+impl OwnedStep for ForwardStep {
+    fn run(&mut self, slots: &mut Slots, _cx: &mut StepCx) -> StepEnd {
+        if slots.cell(0).is_none() {
+            return StepEnd::Skipped;
+        }
+        match slots.cell(1) {
+            Some(out) => {
+                daedalus_abi::forward(out, 0);
+                StepEnd::Done
+            }
+            None => StepEnd::Fault,
+        }
+    }
+}
+
+struct StructuredBackend;
+
+impl Backend for StructuredBackend {
+    fn id(&self) -> &str {
+        "drive.structured"
+    }
+
+    fn memory(&self) -> Vec<MemorySpace> {
+        vec![MemorySpace {
+            id: "drive.host".into(),
+            kind: SpaceKind::Host,
+            readable: true,
+        }]
+    }
+
+    fn transfers(&self) -> Vec<Transfer> {
+        Vec::new()
+    }
+
+    fn can_take(&self, offer: &Offer<'_>) -> Vec<NodeRef> {
+        offer
+            .nodes
+            .iter()
+            .map(|node| NodeRef {
+                node: node.node,
+                body: node.body,
+            })
+            .collect()
+    }
+
+    fn compile(&self, region: &Region<'_>, _cx: &CompileCx<'_>) -> Result<Compiled, Refusal> {
+        let units = region
+            .nodes
+            .iter()
+            .map(|&node| StepUnit {
+                step: Step::boxed(ForwardStep),
+                info: UnitInfo {
+                    covers: vec![node],
+                    reads: vec![PortRef {
+                        node,
+                        port: PortIndex(0),
+                    }],
+                    writes: vec![PortRef {
+                        node,
+                        port: PortIndex(0),
+                    }],
+                    absorbed: Vec::new(),
+                    may_pend: false,
+                    decodes: Vec::new(),
+                    ..Default::default()
+                },
+                patch: None,
+            })
+            .collect();
+        Ok(Compiled::Steps(units))
+    }
+}
+
+fn structured_registry() -> Result<Registry, String> {
+    let mut registry = Registry::new();
+    let port = |name: &str| {
+        let mut port = OwnedPort::new(name, TypeRef::Key(TypeKey::new(VIEWS_KEY)));
+        port.expr = Some(VIEWS_STRUCTURE);
+        port
+    };
+    registry
+        .register_owned(OwnedDecl::new(
+            "drive.views",
+            "drive-conformance",
+            vec![port("in")],
+            vec![port("out")],
+            OwnedBody::text("drive.structured", "views"),
+        ))
+        .map_err(|error| format!("register drive.views: {error}"))?;
+    Ok(registry)
+}
+
 impl Serving {
-    /// A host with the plugin loader when `plugins` is set, or the built-in metered node when
-    /// `metrics` is set, listening on `transport`.
-    pub fn start(transport: Transport, plugins: bool, metrics: bool) -> Result<Serving, String> {
+    /// A host with the plugin loader when `plugins` is set, the built-in metered node when
+    /// `metrics` is set, or the built-in structured-key node when `structured` is set, listening
+    /// on `transport`.
+    pub fn start(
+        transport: Transport,
+        plugins: bool,
+        metrics: bool,
+        structured: bool,
+    ) -> Result<Serving, String> {
         let registry = if metrics {
             metered_registry()?
+        } else if structured {
+            structured_registry()?
         } else {
             Registry::new()
         };
         let mut builder = ServiceHost::builder(registry).codecs(WireCodecs::byte_form());
         if metrics {
             builder = builder.backend(Arc::new(MeteredBackend));
+        }
+        if structured {
+            builder = builder.backend(Arc::new(StructuredBackend));
         }
         if plugins {
             builder = builder.plugins(Box::new(Plugins {

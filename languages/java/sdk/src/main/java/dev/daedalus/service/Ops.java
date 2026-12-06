@@ -49,6 +49,8 @@ public final class Ops {
         public static final EventKinds FAULT = new EventKinds(1);
         public static final EventKinds TELEMETRY = new EventKinds(2);
         public static final EventKinds ALL = new EventKinds(3);
+        public static final EventKinds OUTPUT = new EventKinds(4);
+        public static final EventKinds KNOWN = new EventKinds(7);
     }
 
     /** What a watch follows. */

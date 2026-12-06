@@ -27,6 +27,8 @@ pub const INSPECT_HOST: u32 = 4;
 pub const EVENT_FAULT: u32 = 1;
 pub const EVENT_TELEMETRY: u32 = 2;
 pub const EVENT_ALL: u32 = 3;
+pub const EVENT_OUTPUT: u32 = 4;
+pub const EVENT_KNOWN: u32 = 7;
 
 /// The run a watch follows when it follows every run. Run numbers start at one.
 pub const ALL_RUNS: u64 = 0;
@@ -61,6 +63,8 @@ pub const CONSTANTS: &[(&str, u64)] = &[
     ("DAEDALUS_CLIENT_EVENT_FAULT", EVENT_FAULT as u64),
     ("DAEDALUS_CLIENT_EVENT_TELEMETRY", EVENT_TELEMETRY as u64),
     ("DAEDALUS_CLIENT_EVENT_ALL", EVENT_ALL as u64),
+    ("DAEDALUS_CLIENT_EVENT_OUTPUT", EVENT_OUTPUT as u64),
+    ("DAEDALUS_CLIENT_EVENT_KNOWN", EVENT_KNOWN as u64),
     ("DAEDALUS_CLIENT_ALL_RUNS", ALL_RUNS),
     ("DAEDALUS_CLIENT_WATCH_IDLE", WATCH_IDLE as u64),
     ("DAEDALUS_CLIENT_WATCH_EVENT", WATCH_EVENT as u64),

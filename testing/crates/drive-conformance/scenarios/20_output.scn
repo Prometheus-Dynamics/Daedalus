@@ -1,0 +1,13 @@
+# A self-stepping run delivers every output value, in order, to a watch that asks for outputs,
+# and ends the watch when the run is cancelled.
+load_plugin {plugin}
+put_graph pass {graphs}/pass.json
+start pass auto_step
+watch 1 1 output
+feed 1 in u32:41
+next 1
+feed 1 in u32:99
+next 1
+cancel 1
+next 1
+next 1

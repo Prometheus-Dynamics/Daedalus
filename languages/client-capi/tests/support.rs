@@ -260,6 +260,7 @@ pub fn config() -> Config {
         priority_len: 0,
         node_metrics: 0,
         overhead_window: 0,
+        auto_step: 0,
     }
 }
 

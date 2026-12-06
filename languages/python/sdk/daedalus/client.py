@@ -57,6 +57,8 @@ __all__ = [
     "DaedalusError",
     "EVENT_ALL",
     "EVENT_FAULT",
+    "EVENT_KNOWN",
+    "EVENT_OUTPUT",
     "EVENT_TELEMETRY",
     "LibraryError",
     "Run",
@@ -101,7 +103,14 @@ _STOP_MODES = {"drain": 0, "immediate": 1}
 EVENT_FAULT = 1
 EVENT_TELEMETRY = 2
 EVENT_ALL = 3
-_EVENT_KINDS = {"fault": EVENT_FAULT, "telemetry": EVENT_TELEMETRY, "all": EVENT_ALL}
+EVENT_OUTPUT = 4
+EVENT_KNOWN = 7
+_EVENT_KINDS = {
+    "fault": EVENT_FAULT,
+    "telemetry": EVENT_TELEMETRY,
+    "all": EVENT_ALL,
+    "output": EVENT_OUTPUT,
+}
 _ALL_RUNS = 0
 _WATCH_EVENT = 1
 _WATCH_ENDED = 2
@@ -135,6 +144,7 @@ class StartConfig:
     priority: Sequence[str] = ()
     node_metrics: bool = False
     overhead_window: int = 0
+    auto_step: bool = False
 
     def __post_init__(self) -> None:
         u32_range(self.fifo, "fifo")
@@ -169,6 +179,7 @@ class _Config(ctypes.Structure):
         ("priority_len", c_size_t),
         ("node_metrics", c_uint8),
         ("overhead_window", c_uint32),
+        ("auto_step", c_uint8),
     ]
 
 
@@ -365,6 +376,7 @@ def _start_config(config: Optional[StartConfig]) -> tuple[_Config, list]:
         priority_len=len(keep),
         node_metrics=1 if config.node_metrics else 0,
         overhead_window=config.overhead_window,
+        auto_step=1 if config.auto_step else 0,
     )
     return struct, [array, keep]
 

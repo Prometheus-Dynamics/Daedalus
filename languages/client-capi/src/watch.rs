@@ -7,7 +7,7 @@ use std::time::Duration;
 use daedalus_client::{Watch, WatchPoll};
 use daedalus_wire::service::{Event, EventKinds, WatchTarget};
 
-use crate::codes::{ALL_RUNS, EVENT_ALL, WATCH_ENDED, WATCH_EVENT, WATCH_IDLE};
+use crate::codes::{ALL_RUNS, EVENT_KNOWN, WATCH_ENDED, WATCH_EVENT, WATCH_IDLE};
 use crate::guard::{copy_or_note, fail, guard, json_bytes, non_null, write_out};
 use crate::handles::{Handle, Table, lock};
 use crate::link::{link, refuse};
@@ -37,7 +37,7 @@ pub unsafe extern "C" fn daedalus_client_watch_open(
 ) -> Status {
     guard(|| {
         non_null(out, "the output handle")?;
-        if kinds > EVENT_ALL {
+        if (kinds & !EVENT_KNOWN) != 0 {
             return Err(fail(
                 Status::BAD_ARGUMENT,
                 format!("{kinds} is not a set of event kinds"),

@@ -12,7 +12,7 @@ public final class Events {
 
     /** The events a watch can deliver. */
     public sealed interface EventBody permits Events.Fault, Events.Telemetry, Events.Lagged, Events.Ended,
-        Events.Unknown {}
+        Events.Output, Events.Unknown {}
 
     /**
      * A step that failed. {@code node} is null when the step gave none. {@code code} is the node's own
@@ -30,6 +30,12 @@ public final class Events {
 
     /** A run this watch follows ended, or the watch itself did. {@code run} is zero for a watch with none. */
     public record Ended(long run, EndReason reason) implements EventBody {}
+
+    /**
+     * A value an output port of a self-stepping run produced. Either {@code value} is non-null or
+     * {@code unread} names why its codec read nothing of it.
+     */
+    public record Output(long run, long tick, String port, TypedValue value, String unread) implements EventBody {}
 
     /** An event of a kind this side doesn't have. Nothing is taken to be something else. */
     public record Unknown(int kind) implements EventBody {}

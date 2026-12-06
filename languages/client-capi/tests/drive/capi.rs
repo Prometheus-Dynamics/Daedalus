@@ -107,6 +107,7 @@ fn config(config: &StartConfig, priority: &[c::Text]) -> c::Config {
         priority_len: priority.len(),
         node_metrics: u8::from(config.node_metrics),
         overhead_window: config.overhead_window,
+        auto_step: u8::from(config.auto_step),
     }
 }
 
