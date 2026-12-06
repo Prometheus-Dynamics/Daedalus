@@ -1,16 +1,16 @@
 //! A run: one loaded graph the host holds. It is stepped by whoever asks, one tick at a time, so
 //! a cancel from another client lands between two ticks, or inside one through the cancel word.
 
-use std::collections::BTreeMap;
 use std::string::String;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Condvar, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use std::vec::Vec;
 
 use daedalus_runner::owned_run::CancelHandle;
 use daedalus_runner::{RunError, TickReport};
+use daedalus_value::Value;
 use daedalus_wire::service::{
     ErrorCode, FaultEvent, MetricRow, OutputEvent, PortInfo, RunBrief, RunId, RunInfo, RunState,
     ServiceError, StartConfig, TelemetryInfo, TelemetryLevel, TelemetryRow, TypedValue,
@@ -18,11 +18,41 @@ use daedalus_wire::service::{
 };
 
 use super::lock;
-use super::values::{WireCodecs, unread};
+use super::values::{WireCodec, WireCodecs, unread};
 use crate::{Dir, HostError, Level, LoadedHost, Telemetry};
 
 /// An output's latest value as it crosses the wire, or the words of why its codec could not read it.
 pub(crate) type Captured = Result<TypedValue, String>;
+
+/// Cached metadata and codec for one host output port of a run, resolved at start and reload.
+pub(crate) struct OutputSlot {
+    pub(crate) name: String,
+    pub(crate) type_key: String,
+    pub(crate) codec: Option<Arc<WireCodec>>,
+}
+
+/// Latest output held for `peek`: stored raw on the hot tick path and encoded lazily on `peek`,
+/// or stored already-encoded when an `OUTPUT` watch already serialized it.
+pub(crate) enum LatestSlot {
+    Raw(Value),
+    Encoded(Captured),
+}
+
+/// Output ports and their latest snapshots, kept together under one lock so `peek` validates and
+/// reads without contending on `Run`.
+pub(crate) struct LatestState {
+    pub(crate) generation: u64,
+    pub(crate) ports: Vec<OutputSlot>,
+    pub(crate) values: Vec<Option<LatestSlot>>,
+}
+
+/// Scratch buffers owned by one auto-step driver thread and reused across ticks to avoid per-tick
+/// heap allocations.
+#[derive(Default)]
+pub(crate) struct DriverScratch {
+    raw_latest: Vec<(usize, Value)>,
+    raw_events: Vec<(usize, Value)>,
+}
 
 /// The most ticks of overhead a run may keep, `StartConfig::overhead_window`. A window keeps one
 /// sample a tick, of `TickSample` (24 bytes), and is sized once when the plan loads, so this
@@ -44,6 +74,10 @@ pub(crate) struct Run {
     pub(crate) step_calls: u64,
     pub(crate) faults: u64,
     pub(crate) skipped: u64,
+    /// Output port names in the exact index order of `LatestState::ports`.
+    pub(crate) output_names: Vec<String>,
+    /// Bumped on every reload so captured indices never cross a reload boundary.
+    pub(crate) output_generation: u64,
 }
 
 /// A run and what can be asked of it without waiting for a tick to end.
@@ -56,12 +90,8 @@ pub(crate) struct RunEntry {
     pub(crate) uses: Mutex<Vec<String>>,
     /// The active run's served plan explanation JSON, captured at start and reload.
     pub(crate) plan_explain: Mutex<Option<String>>,
-    /// Output ports (name -> type_key) cached at start and reload so `peek` on an auto-stepping
-    /// run validates the port without contending on `self.run`.
-    pub(crate) output_ports: Mutex<BTreeMap<String, String>>,
-    /// Latest wire-encoded value observed on each output port, for non-destructive `peek`, or
-    /// why the latest value could not be read.
-    pub(crate) latest: Mutex<BTreeMap<String, Captured>>,
+    /// Cached output port codecs and latest snapshots for non-destructive `peek`.
+    pub(crate) latest: Mutex<LatestState>,
     /// True when this run is driven continuously by its background driver thread.
     pub(crate) auto_step: bool,
     cancel: CancelHandle,
@@ -70,7 +100,9 @@ pub(crate) struct RunEntry {
     /// Set by `StopMode::Drain` to ask the background driver thread to exit cleanly before drain
     /// ticks run, without raising the run's cancel word.
     driver_paused: AtomicBool,
-    wake_lock: Mutex<u64>,
+    wake_gen: AtomicU64,
+    driver_sleeping: AtomicBool,
+    wake_lock: Mutex<()>,
     wake_cv: Condvar,
     pub(crate) driver: Mutex<Option<JoinHandle<()>>>,
     /// The run. A request takes it with [`RunEntry::lock_run`], and the driver with
@@ -79,17 +111,44 @@ pub(crate) struct RunEntry {
     /// Requests waiting for `run`. `Mutex` hands no lock over in order: a driver that ticks back
     /// to back takes `run` again before a waiting request wakes, and a feed could wait for ever.
     waiting: AtomicUsize,
+    /// True while the driver is parked on `gate_cv` waiting for `waiting` to hit zero.
+    driver_waiting: AtomicBool,
     /// Where the driver waits for `waiting` to fall to zero.
     gate: Mutex<()>,
     gate_cv: Condvar,
 }
 
-fn collect_output_ports(host: &mut LoadedHost) -> BTreeMap<String, String> {
-    host.host()
+fn collect_output_slots(
+    host: &mut LoadedHost,
+    codecs: &WireCodecs,
+) -> (Vec<String>, Vec<OutputSlot>) {
+    let mut names = Vec::new();
+    let mut slots = Vec::new();
+    for info in host
+        .host()
         .port_infos()
         .filter(|info| info.dir == Dir::Output)
-        .map(|info| (String::from(info.name), String::from(info.type_key)))
-        .collect()
+    {
+        let name = String::from(info.name);
+        let type_key = String::from(info.type_key);
+        let codec = codecs.get(&type_key);
+        names.push(name.clone());
+        slots.push(OutputSlot {
+            name,
+            type_key,
+            codec,
+        });
+    }
+    (names, slots)
+}
+
+fn read_slot(slot: &OutputSlot, value: &Value) -> Option<Captured> {
+    let codec = slot.codec.as_ref()?;
+    Some(
+        (codec.read)(value)
+            .map(|wire| TypedValue::new(codec.ty.clone(), wire))
+            .ok_or_else(|| unread(&slot.name, &slot.type_key)),
+    )
 }
 
 fn level(level: TelemetryLevel) -> Level {
@@ -103,6 +162,7 @@ fn level(level: TelemetryLevel) -> Level {
 
 /// What one tick did, for the caller's totals and for watchers.
 pub(crate) struct Ticked {
+    pub(crate) tick: u64,
     pub(crate) report: TickReport,
     pub(crate) faults: Vec<FaultEvent>,
     /// Every value the run's output ports produced this tick, in order, when a watch asks for
@@ -110,17 +170,31 @@ pub(crate) struct Ticked {
     pub(crate) outputs: Vec<OutputEvent>,
 }
 
+pub(crate) struct RunInit<'a> {
+    pub(crate) id: RunId,
+    pub(crate) session: &'a str,
+    pub(crate) graph: &'a str,
+    pub(crate) host: LoadedHost,
+    pub(crate) config: StartConfig,
+    pub(crate) uses: Vec<String>,
+    pub(crate) plan_explain: Option<String>,
+    pub(crate) codecs: &'a WireCodecs,
+}
+
 impl RunEntry {
-    pub(crate) fn new(
-        id: RunId,
-        session: &str,
-        graph: &str,
-        mut host: LoadedHost,
-        config: StartConfig,
-        uses: Vec<String>,
-        plan_explain: Option<String>,
-    ) -> RunEntry {
-        let output_ports = collect_output_ports(&mut host);
+    pub(crate) fn new(init: RunInit<'_>) -> RunEntry {
+        let RunInit {
+            id,
+            session,
+            graph,
+            mut host,
+            config,
+            uses,
+            plan_explain,
+            codecs,
+        } = init;
+        let (output_names, output_slots) = collect_output_slots(&mut host, codecs);
+        let values = (0..output_slots.len()).map(|_| None).collect();
         let auto_step = config.auto_step;
         let cancel = host.cancel_handle();
         RunEntry {
@@ -129,17 +203,23 @@ impl RunEntry {
             graph: Mutex::new(String::from(graph)),
             uses: Mutex::new(uses),
             plan_explain: Mutex::new(plan_explain),
-            output_ports: Mutex::new(output_ports),
-            latest: Mutex::new(BTreeMap::new()),
+            latest: Mutex::new(LatestState {
+                generation: 0,
+                ports: output_slots,
+                values,
+            }),
             auto_step,
             cancel,
             cancelled: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
             driver_paused: AtomicBool::new(false),
-            wake_lock: Mutex::new(0),
+            wake_gen: AtomicU64::new(0),
+            driver_sleeping: AtomicBool::new(false),
+            wake_lock: Mutex::new(()),
             wake_cv: Condvar::new(),
             driver: Mutex::new(None),
             waiting: AtomicUsize::new(0),
+            driver_waiting: AtomicBool::new(false),
             gate: Mutex::new(()),
             gate_cv: Condvar::new(),
             run: Mutex::new(Run {
@@ -150,35 +230,62 @@ impl RunEntry {
                 step_calls: 0,
                 faults: 0,
                 skipped: 0,
+                output_names,
+                output_generation: 0,
             }),
         }
     }
 
-    pub(crate) fn refresh_output_ports(&self, host: &mut LoadedHost) {
-        *lock(&self.output_ports) = collect_output_ports(host);
-        lock(&self.latest).clear();
+    pub(crate) fn refresh_output_ports(&self, run: &mut Run, codecs: &WireCodecs) {
+        let (names, slots) = collect_output_slots(&mut run.host, codecs);
+        run.output_names = names;
+        run.output_generation = run.output_generation.wrapping_add(1);
+        let mut latest = lock(&self.latest);
+        latest.generation = run.output_generation;
+        latest.values = (0..slots.len()).map(|_| None).collect();
+        latest.ports = slots;
+    }
+
+    /// Drops every cached output snapshot (including any un-peeked raw `Value`s) so plugin
+    /// libraries can close cleanly on stop.
+    pub(crate) fn clear_latest(&self) {
+        let mut latest = lock(&self.latest);
+        for slot in &mut latest.values {
+            *slot = None;
+        }
     }
 
     /// Wakes a waiting background driver thread immediately (e.g. after a feed, reload, cancel or
-    /// stop).
+    /// stop). Skips the wake mutex and condvar syscall when the driver is already running.
     pub(crate) fn wake(&self) {
-        let mut generation = lock(&self.wake_lock);
-        *generation = generation.wrapping_add(1);
-        self.wake_cv.notify_all();
+        self.wake_gen.fetch_add(1, Ordering::SeqCst);
+        if self.driver_sleeping.load(Ordering::SeqCst) {
+            let _guard = lock(&self.wake_lock);
+            self.wake_cv.notify_all();
+        }
     }
 
     /// Waits until [`wake`](Self::wake) advances the generation past `*seen`, or `timeout` elapses.
     pub(crate) fn wait_wake(&self, seen: &mut u64, timeout: Duration) {
-        let guard = lock(&self.wake_lock);
-        if *guard != *seen {
-            *seen = *guard;
+        let current = self.wake_gen.load(Ordering::SeqCst);
+        if current != *seen {
+            *seen = current;
             return;
         }
-        let (guard, _) = self
+        let guard = lock(&self.wake_lock);
+        self.driver_sleeping.store(true, Ordering::SeqCst);
+        let current = self.wake_gen.load(Ordering::SeqCst);
+        if current != *seen {
+            self.driver_sleeping.store(false, Ordering::SeqCst);
+            *seen = current;
+            return;
+        }
+        let (_guard, _) = self
             .wake_cv
             .wait_timeout(guard, timeout)
             .unwrap_or_else(|poison| poison.into_inner());
-        *seen = *guard;
+        self.driver_sleeping.store(false, Ordering::SeqCst);
+        *seen = self.wake_gen.load(Ordering::SeqCst);
     }
 
     /// Asks the background driver thread to exit without cancelling the run.
@@ -250,11 +357,17 @@ impl RunEntry {
     }
 
     /// The run, for a request. A request waits for the tick in progress at most: the driver
-    /// starts no tick while a request is waiting.
+    /// starts no tick while a request is waiting. Runs without `auto_step` take `self.run`
+    /// directly with zero gate overhead.
     pub(crate) fn lock_run(&self) -> MutexGuard<'_, Run> {
+        if !self.auto_step {
+            return lock(&self.run);
+        }
         self.waiting.fetch_add(1, Ordering::SeqCst);
         let run = lock(&self.run);
-        if self.waiting.fetch_sub(1, Ordering::SeqCst) == 1 {
+        if self.waiting.fetch_sub(1, Ordering::SeqCst) == 1
+            && self.driver_waiting.load(Ordering::SeqCst)
+        {
             // Under the gate's lock, so a driver between its check and its wait can't miss it.
             let _gate = lock(&self.gate);
             self.gate_cv.notify_all();
@@ -264,14 +377,17 @@ impl RunEntry {
 
     /// The run, for the driver's next tick, once no request is waiting for it.
     fn lock_for_tick(&self) -> MutexGuard<'_, Run> {
-        let mut gate = lock(&self.gate);
-        while self.waiting.load(Ordering::SeqCst) > 0 {
-            gate = self
-                .gate_cv
-                .wait(gate)
-                .unwrap_or_else(|poison| poison.into_inner());
+        if self.waiting.load(Ordering::SeqCst) > 0 {
+            let mut gate = lock(&self.gate);
+            self.driver_waiting.store(true, Ordering::SeqCst);
+            while self.waiting.load(Ordering::SeqCst) > 0 {
+                gate = self
+                    .gate_cv
+                    .wait(gate)
+                    .unwrap_or_else(|poison| poison.into_inner());
+            }
+            self.driver_waiting.store(false, Ordering::SeqCst);
         }
-        drop(gate);
         lock(&self.run)
     }
 
@@ -291,71 +407,144 @@ impl RunEntry {
     /// Runs one tick for an auto-stepping run and snapshots the newest value of any host output
     /// port that produced output on this tick so concurrent `peek` callers read it without
     /// starving each other or contending with the tick loop. When `watched` says a watch asks for
-    /// outputs, every value the tick produced comes back in [`Ticked::outputs`] too, in order.
-    /// It is asked after the tick, under the run's lock: a watch made before a feed sees the
-    /// value that feed makes.
+    /// outputs, every value the tick produced comes back in [`Ticked::outputs`] too, in order,
+    /// encoded outside `self.run` once per value. When no watch asks for outputs, raw values are
+    /// moved into `latest` with zero codec work on the tick path and encoded lazily on `peek`.
     pub(crate) fn tick_and_capture(
         &self,
         now_ns: u64,
-        codecs: &WireCodecs,
+        scratch: &mut DriverScratch,
         watched: impl FnOnce() -> bool,
     ) -> Result<Ticked, ServiceError> {
         self.live()?;
         let mut run = self.lock_for_tick();
         run.host.host().wake_queued_inputs();
         let mut ticked = self.tick_locked(&mut run, now_ns)?;
-        let tick = run.tick;
-        let host = run.host.host();
-        let has_output = host
+        if run.output_names.is_empty() {
+            return Ok(ticked);
+        }
+        let has_output = run
+            .host
+            .host()
             .port_infos()
             .any(|info| info.dir == Dir::Output && info.queued > 0);
         if !has_output {
             return Ok(ticked);
         }
+        // Asked under `self.run` right after the tick so a watch made before a feed sees the
+        // value that feed makes.
         let watched = watched();
-        let ready: Vec<(String, String)> = host
-            .port_infos()
-            .filter(|info| info.dir == Dir::Output && info.queued > 0)
-            .map(|info| (String::from(info.name), String::from(info.type_key)))
-            .collect();
-        let mut updates = Vec::with_capacity(ready.len());
-        for (port, type_key) in ready {
-            // A value its own key's codec reads nothing of is a fault: a peek answers it, naming
-            // the port and the key, until a value that reads replaces it.
-            let read = |value: &daedalus_value::Value| -> Option<Captured> {
-                let codec = codecs.get(&type_key)?;
-                Some(
-                    (codec.read)(value)
-                        .map(|wire| TypedValue::new(codec.ty.clone(), wire))
-                        .ok_or_else(|| unread(&port, &type_key)),
-                )
-            };
+        let tick = run.tick;
+        let generation = run.output_generation;
+        scratch.raw_latest.clear();
+        scratch.raw_events.clear();
+        let Run {
+            host, output_names, ..
+        } = &mut *run;
+        let host = host.host();
+        for (idx, port) in output_names.iter().enumerate() {
             let mut last = None;
-            while let Ok(Some(value)) = host.take_value(&port) {
-                if watched && let Some(value) = read(&value) {
-                    ticked.outputs.push(OutputEvent {
-                        run: self.id,
-                        tick,
-                        port: port.clone(),
-                        value,
-                    });
+            while let Ok(Some(value)) = host.take_value(port) {
+                if watched {
+                    scratch.raw_events.push((idx, value));
+                } else {
+                    last = Some(value);
                 }
-                last = Some(value);
             }
-            if let Some(value) = last
-                && let Some(captured) = read(&value)
-            {
-                updates.push((port, captured));
+            if let Some(value) = last {
+                scratch.raw_latest.push((idx, value));
             }
         }
+        // Release `self.run` before any codec encoding so waiting requests never stall behind
+        // output serialization.
         drop(run);
-        if !updates.is_empty() {
+
+        if watched {
+            if !scratch.raw_events.is_empty() {
+                let mut latest = lock(&self.latest);
+                if latest.generation == generation {
+                    for (idx, value) in scratch.raw_events.drain(..) {
+                        let Some(slot) = latest.ports.get(idx) else {
+                            continue;
+                        };
+                        if let Some(captured) = read_slot(slot, &value) {
+                            let port = slot.name.clone();
+                            latest.values[idx] = Some(LatestSlot::Encoded(captured.clone()));
+                            ticked.outputs.push(OutputEvent {
+                                run: self.id,
+                                tick,
+                                port,
+                                value: captured,
+                            });
+                        }
+                    }
+                }
+            }
+        } else if !scratch.raw_latest.is_empty() {
             let mut latest = lock(&self.latest);
-            for (port, typed) in updates {
-                latest.insert(port, typed);
+            if latest.generation == generation {
+                for (idx, value) in scratch.raw_latest.drain(..) {
+                    if let Some(slot) = latest.values.get_mut(idx) {
+                        *slot = Some(LatestSlot::Raw(value));
+                    }
+                }
             }
         }
         Ok(ticked)
+    }
+
+    /// Reads the latest value for `port` on an auto-stepping run without touching `self.run`,
+    /// lazily encoding a raw snapshot once and caching the result for concurrent readers.
+    pub(crate) fn peek_auto(&self, port: &str) -> Result<Option<TypedValue>, ServiceError> {
+        let mut latest = lock(&self.latest);
+        let Some(idx) = latest.ports.iter().position(|slot| slot.name == port) else {
+            return Err(ServiceError::new(
+                ErrorCode::UnknownPort,
+                std::format!("run {} has no output port `{port}`", self.id),
+            ));
+        };
+        if latest.ports[idx].codec.is_none() {
+            return Err(ServiceError::new(
+                ErrorCode::Unsupported,
+                std::format!(
+                    "port `{port}` carries `{}`, which has no wire codec",
+                    latest.ports[idx].type_key
+                ),
+            ));
+        }
+        let encoded = match latest.values[idx].take() {
+            None => return Ok(None),
+            Some(LatestSlot::Encoded(captured)) => captured,
+            Some(LatestSlot::Raw(raw)) => {
+                // `codec` was checked `Some` above.
+                read_slot(&latest.ports[idx], &raw).expect("codec checked above")
+            }
+        };
+        let reply = match &encoded {
+            Ok(typed) => Ok(Some(typed.clone())),
+            Err(words) => Err(ServiceError::new(ErrorCode::ValueType, words.clone())),
+        };
+        latest.values[idx] = Some(LatestSlot::Encoded(encoded));
+        reply
+    }
+
+    /// Updates or reads the cached latest value for `port` on a manually-stepped run.
+    pub(crate) fn manual_latest(
+        &self,
+        port: &str,
+        updated: Option<TypedValue>,
+    ) -> Option<TypedValue> {
+        let mut latest = lock(&self.latest);
+        let idx = latest.ports.iter().position(|slot| slot.name == port)?;
+        if let Some(typed) = updated {
+            latest.values[idx] = Some(LatestSlot::Encoded(Ok(typed.clone())));
+            Some(typed)
+        } else {
+            match latest.values[idx].as_ref() {
+                Some(LatestSlot::Encoded(Ok(typed))) => Some(typed.clone()),
+                _ => None,
+            }
+        }
     }
 
     fn tick_locked(&self, run: &mut Run, now_ns: u64) -> Result<Ticked, ServiceError> {
@@ -425,6 +614,7 @@ impl RunEntry {
                 .collect()
         };
         Ok(Ticked {
+            tick: run.tick,
             report,
             faults,
             outputs: Vec::new(),

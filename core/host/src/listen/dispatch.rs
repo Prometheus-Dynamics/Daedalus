@@ -13,7 +13,7 @@ use daedalus_wire::service::{
     StartConfig, StepSummary, StopMode, TelemetryEvent, TypedValue,
 };
 
-use super::runs::{OVERHEAD_WINDOW_CAP, RunEntry};
+use super::runs::{DriverScratch, OVERHEAD_WINDOW_CAP, RunEntry};
 use super::session::Session;
 use super::values::{FeedRefusal, unread};
 use super::{Engine, ServiceHost, lock};
@@ -259,15 +259,16 @@ impl ServiceHost {
         }
         self.codecs.learn(&engine.registry, host.host());
         let run = self.next_run();
-        let entry = Arc::new(RunEntry::new(
-            run,
+        let entry = Arc::new(RunEntry::new(super::runs::RunInit {
+            id: run,
             session,
-            name,
+            graph: name,
             host,
-            config.clone(),
+            config: config.clone(),
             uses,
             plan_explain,
-        ));
+            codecs: &self.codecs,
+        }));
         if config.auto_step {
             self.spawn_auto_step(&entry);
         }
@@ -278,6 +279,7 @@ impl ServiceHost {
                 drop(engine);
                 entry.cancel();
                 entry.join_driver();
+                entry.clear_latest();
                 return Err(refuse(ErrorCode::Stopped, "the host is shutting down"));
             }
             runs.insert(run, entry);
@@ -294,6 +296,7 @@ impl ServiceHost {
         let run = Arc::clone(entry);
         let name = std::format!("daedalus-run-{}", entry.id);
         if let Ok(handle) = std::thread::Builder::new().name(name).spawn(move || {
+            let mut scratch = DriverScratch::default();
             let mut wake_seen = 0u64;
             let mut pending_calls = 0u64;
             let mut pending_faults = 0u64;
@@ -301,14 +304,17 @@ impl ServiceHost {
             let mut pending_ticks = 0u64;
             let mut last_emit = Instant::now();
             while !host.is_stopping() && !run.driver_should_stop() {
-                let watched = || lock(&host.watchers).wants(run.id, EventKinds::OUTPUT);
-                match run.tick_and_capture(host.now_ns(), &host.codecs, watched) {
+                let watched = || {
+                    host.has_output_watchers()
+                        && lock(&host.watchers).wants(run.id, EventKinds::OUTPUT)
+                };
+                match run.tick_and_capture(host.now_ns(), &mut scratch, watched) {
                     Ok(ticked) => {
                         pending_ticks += 1;
                         pending_calls += u64::from(ticked.report.step_calls);
                         pending_faults += u64::from(ticked.report.faults);
                         pending_skipped += u64::from(ticked.report.skipped);
-                        if !ticked.faults.is_empty() {
+                        if !ticked.faults.is_empty() && host.has_watchers() {
                             let mut watchers = lock(&host.watchers);
                             for fault in ticked.faults {
                                 watchers.emit(run.id, EventKinds::FAULT, &EventBody::Fault(fault));
@@ -322,15 +328,16 @@ impl ServiceHost {
                             }
                         }
                         if pending_ticks > 0 && last_emit.elapsed() >= AUTO_STEP_TELEMETRY_PERIOD {
-                            let tick = run.lock_run().tick;
-                            let event = EventBody::Telemetry(TelemetryEvent {
-                                run: run.id,
-                                tick,
-                                step_calls: pending_calls,
-                                faults: pending_faults,
-                                skipped: pending_skipped,
-                            });
-                            lock(&host.watchers).emit(run.id, EventKinds::TELEMETRY, &event);
+                            if host.has_watchers() {
+                                let event = EventBody::Telemetry(TelemetryEvent {
+                                    run: run.id,
+                                    tick: ticked.tick,
+                                    step_calls: pending_calls,
+                                    faults: pending_faults,
+                                    skipped: pending_skipped,
+                                });
+                                lock(&host.watchers).emit(run.id, EventKinds::TELEMETRY, &event);
+                            }
                             pending_ticks = 0;
                             pending_calls = 0;
                             pending_faults = 0;
@@ -437,20 +444,23 @@ impl ServiceHost {
         let mut summary = StepSummary::default();
         for _ in 0..count {
             let ticked = entry.tick(self.now_ns())?;
+            summary.tick = ticked.tick;
             summary.ticks += 1;
             summary.step_calls += u64::from(ticked.report.step_calls);
             summary.faults += u64::from(ticked.report.faults);
             summary.skipped += u64::from(ticked.report.skipped);
             summary.idle = ticked.report.idle;
-            if !ticked.faults.is_empty() {
+            if !ticked.faults.is_empty() && self.has_watchers() {
                 let mut watchers = lock(&self.watchers);
                 for fault in ticked.faults {
                     watchers.emit(entry.id, EventKinds::FAULT, &EventBody::Fault(fault));
                 }
             }
         }
-        summary.tick = entry.lock_run().tick;
-        if summary.ticks > 0 {
+        if count == 0 {
+            summary.tick = entry.lock_run().tick;
+        }
+        if summary.ticks > 0 && self.has_watchers() {
             let event = EventBody::Telemetry(TelemetryEvent {
                 run: entry.id,
                 tick: summary.tick,
@@ -480,26 +490,7 @@ impl ServiceHost {
 
     fn peek(&self, entry: &Arc<RunEntry>, port: &str) -> Answer {
         if entry.auto_step {
-            let type_key = lock(&entry.output_ports)
-                .get(port)
-                .cloned()
-                .ok_or_else(|| {
-                    refuse(
-                        ErrorCode::UnknownPort,
-                        std::format!("run {} has no output port `{port}`", entry.id),
-                    )
-                })?;
-            if self.codecs.get(&type_key).is_none() {
-                return Err(refuse(
-                    ErrorCode::Unsupported,
-                    std::format!("port `{port}` carries `{type_key}`, which has no wire codec"),
-                ));
-            }
-            return match lock(&entry.latest).get(port) {
-                None => Ok(Reply::Value(None)),
-                Some(Ok(typed)) => Ok(Reply::Value(Some(typed.clone()))),
-                Some(Err(words)) => Err(refuse(ErrorCode::ValueType, words.clone())),
-            };
+            return entry.peek_auto(port).map(Reply::Value);
         }
         let mut run = entry.lock_run();
         let host = run.host.host();
@@ -519,13 +510,7 @@ impl ServiceHost {
             }
         };
         drop(run);
-        let mut latest = lock(&entry.latest);
-        if let Some(typed) = updated {
-            latest.insert(String::from(port), Ok(typed.clone()));
-            Ok(Reply::Value(Some(typed)))
-        } else {
-            Ok(Reply::Value(latest.get(port).cloned().and_then(Result::ok)))
-        }
+        Ok(Reply::Value(entry.manual_latest(port, updated)))
     }
 
     fn reload(&self, session: &str, entry: &Arc<RunEntry>, name: &str) -> Answer {
@@ -546,7 +531,7 @@ impl ServiceHost {
         })?;
         run.started = Instant::now();
         self.codecs.learn(&engine.registry, run.host.host());
-        entry.refresh_output_ports(&mut run.host);
+        entry.refresh_output_ports(&mut run, &self.codecs);
         drop(run);
         *lock(&entry.graph) = String::from(name);
         *lock(&entry.uses) = uses;
@@ -576,6 +561,7 @@ impl ServiceHost {
         entry.mark_stopped();
         entry.cancel();
         entry.join_driver();
+        entry.clear_latest();
         let removed = lock(&self.runs).remove(&entry.id).is_some();
         if !removed {
             return Err(refuse(

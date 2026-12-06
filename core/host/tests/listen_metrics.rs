@@ -5,12 +5,16 @@ mod listen_support;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use daedalus_client::{Client, ClientError, Endpoint, Options, WatchPoll};
-use daedalus_host::listen::{ListenOptions, OVERHEAD_WINDOW_CAP, ServiceHost};
+use daedalus_host::listen::{
+    ListenOptions, OVERHEAD_WINDOW_CAP, ServiceHost, WireCodec, WireCodecs,
+};
 use daedalus_runner::TickSample;
 use daedalus_types::Scalar;
+use daedalus_value::InlineBytes;
 use daedalus_wire::service::{
     ErrorCode, Event, EventBody, EventKinds, InspectTarget, Inspection, MetricRow, OutputEvent,
     StartConfig, StopMode, TelemetryInfo, TelemetryLevel, TypedValue, WatchTarget,
@@ -584,5 +588,80 @@ fn an_output_its_codec_reads_nothing_of_wakes_the_taker_with_the_words_of_why() 
             "the value in `out` is not held as a `string`: its codec read nothing of it".to_owned()
         )
     );
+    client.stop(run, StopMode::Immediate).unwrap();
+}
+
+#[test]
+fn auto_step_encodes_outputs_lazily_and_once_when_watched() {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&reads);
+    let mut codecs = WireCodecs::scalars();
+    codecs.insert(
+        &Scalar::U32.key(),
+        WireCodec::inline(
+            WireType::Scalar(Scalar::U32),
+            move |bytes| {
+                count.fetch_add(1, Ordering::SeqCst);
+                let arr: [u8; 4] = bytes.try_into().ok()?;
+                Some(WireValue::U32(u32::from_le_bytes(arr)))
+            },
+            |value| match value {
+                WireValue::U32(n) => InlineBytes::from_slice(&n.to_le_bytes()),
+                _ => None,
+            },
+        ),
+    );
+    let host = ServiceHost::builder(registry())
+        .backend(Arc::new(TestBackend))
+        .plugins(Box::new(FakeLoader))
+        .codecs(codecs)
+        .options(ListenOptions::default())
+        .build();
+    let (_listener, addr) = host
+        .listen_tcp("127.0.0.1:0".parse().unwrap())
+        .expect("listen");
+    let client = connect(addr);
+    client.put_graph("double", &graph("t.double")).unwrap();
+    let run = client
+        .start(
+            "double",
+            StartConfig {
+                fifo_capacity: 32,
+                telemetry: TelemetryLevel::Detailed,
+                auto_step: true,
+                ..StartConfig::default()
+            },
+        )
+        .unwrap();
+
+    // Unwatched ticks hold only the latest raw value and invoke no wire codec.
+    for n in 1..=10u32 {
+        client.feed(run, "in", u32_value(n)).unwrap();
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while telemetry(&client, run).step_calls < 10 {
+        assert!(
+            Instant::now() < deadline,
+            "auto_step never finished 10 ticks"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+
+    // The first peek encodes once; a second peek of the same output reuses the cached encoding.
+    assert_eq!(client.peek(run, "out").unwrap(), Some(u32_value(20)));
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+    assert_eq!(client.peek(run, "out").unwrap(), Some(u32_value(20)));
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+
+    // An OUTPUT watch encodes each produced output once and shares that encoding with peek.
+    let watch = client
+        .watch(WatchTarget::Run(run), EventKinds::OUTPUT)
+        .unwrap();
+    client.feed(run, "in", u32_value(50)).unwrap();
+    let woken = output(watch.next_event_timeout(Duration::from_secs(10)));
+    assert_eq!(woken.value, Ok(u32_value(100)));
+    assert_eq!(client.peek(run, "out").unwrap(), Some(u32_value(100)));
+    assert_eq!(reads.load(Ordering::SeqCst), 2);
     client.stop(run, StopMode::Immediate).unwrap();
 }

@@ -31,7 +31,7 @@ use std::net::SocketAddr;
 #[cfg(unix)]
 use std::path::Path;
 use std::string::String;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -250,6 +250,8 @@ pub struct ServiceHost {
     pub(crate) engine: Mutex<Engine>,
     pub(crate) runs: Mutex<BTreeMap<RunId, Arc<RunEntry>>>,
     pub(crate) watchers: Mutex<Watchers>,
+    watcher_total: Arc<AtomicUsize>,
+    watcher_outputs: Arc<AtomicUsize>,
     pub(crate) trace: Mutex<TraceRing>,
     sessions: Mutex<BTreeMap<u64, Arc<Session>>>,
     wakers: Mutex<Vec<Box<dyn Fn() + Send + Sync>>>,
@@ -319,6 +321,8 @@ impl ServiceHostBuilder {
     }
 
     pub fn build(self) -> Arc<ServiceHost> {
+        let watcher_total = Arc::new(AtomicUsize::new(0));
+        let watcher_outputs = Arc::new(AtomicUsize::new(0));
         Arc::new(ServiceHost {
             serves_plugins: self.plugins.is_some(),
             engine: Mutex::new(Engine {
@@ -334,7 +338,12 @@ impl ServiceHostBuilder {
                 cache: PlanCache::new(self.options.plan_cache.max(1)),
             }),
             runs: Mutex::new(BTreeMap::new()),
-            watchers: Mutex::new(Watchers::default()),
+            watchers: Mutex::new(Watchers::with_counters(
+                Arc::clone(&watcher_total),
+                Arc::clone(&watcher_outputs),
+            )),
+            watcher_total,
+            watcher_outputs,
             trace: Mutex::new(TraceRing::new()),
             sessions: Mutex::new(BTreeMap::new()),
             wakers: Mutex::new(Vec::new()),
@@ -501,6 +510,16 @@ impl ServiceHost {
         lock(&self.watchers).len()
     }
 
+    /// Lock-free check for whether any watch exists at all.
+    pub(crate) fn has_watchers(&self) -> bool {
+        self.watcher_total.load(Ordering::Acquire) != 0
+    }
+
+    /// Lock-free check for whether any watch asks for `EventKinds::OUTPUT`.
+    pub(crate) fn has_output_watchers(&self) -> bool {
+        self.watcher_outputs.load(Ordering::Acquire) != 0
+    }
+
     /// True once [`shutdown`](ServiceHost::shutdown) has been called.
     pub fn is_stopping(&self) -> bool {
         self.stopping.load(Ordering::SeqCst)
@@ -629,6 +648,7 @@ impl ServiceHost {
         }
         for entry in runs.values() {
             entry.join_driver();
+            entry.clear_latest();
         }
         lock(&self.watchers).end_all(EndReason::Shutdown);
         let sessions = std::mem::take(&mut *lock(&self.sessions));

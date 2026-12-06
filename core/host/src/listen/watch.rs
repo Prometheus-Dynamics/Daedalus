@@ -2,6 +2,7 @@
 //! a queue that is full drops its oldest event and counts it.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 
 use daedalus_wire::service::{EndReason, EventBody, EventKinds, RunId, SubId, WatchTarget};
@@ -20,9 +21,36 @@ struct Watcher {
 pub(crate) struct Watchers {
     next: SubId,
     subs: BTreeMap<SubId, Watcher>,
+    /// Mirror of `subs.len()` for a lock-free fast path when no client is watching.
+    total_count: Arc<AtomicUsize>,
+    /// Mirror of how many entries ask for `EventKinds::OUTPUT`, for a lock-free fast path in the
+    /// auto-step driver.
+    output_count: Arc<AtomicUsize>,
 }
 
 impl Watchers {
+    pub(crate) fn with_counters(
+        total_count: Arc<AtomicUsize>,
+        output_count: Arc<AtomicUsize>,
+    ) -> Watchers {
+        Watchers {
+            next: 0,
+            subs: BTreeMap::new(),
+            total_count,
+            output_count,
+        }
+    }
+
+    fn sync_counts(&self) {
+        self.total_count.store(self.subs.len(), Ordering::Release);
+        let outputs = self
+            .subs
+            .values()
+            .filter(|w| w.kinds.has(EventKinds::OUTPUT))
+            .count();
+        self.output_count.store(outputs, Ordering::Release);
+    }
+
     /// Subscribes `session`. Its queue exists before this returns, so no event is lost between
     /// the answer and the first event.
     pub(crate) fn add(
@@ -43,6 +71,7 @@ impl Watchers {
                 kinds,
             },
         );
+        self.sync_counts();
         sub
     }
 
@@ -53,6 +82,7 @@ impl Watchers {
             _ => return false,
         }
         self.subs.remove(&sub);
+        self.sync_counts();
         let reason = EndReason::Unwatched;
         session.end_watch(sub, EventBody::Ended { run: 0, reason });
         true
@@ -60,8 +90,12 @@ impl Watchers {
 
     /// Forgets the watches of a session that is gone.
     pub(crate) fn drop_session(&mut self, session_id: u64) {
+        let before = self.subs.len();
         self.subs
             .retain(|_, watcher| watcher.session_id != session_id);
+        if self.subs.len() != before {
+            self.sync_counts();
+        }
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -82,6 +116,7 @@ impl Watchers {
 
     /// Queues `body` for every watch on `run` that asked for `kind`.
     pub(crate) fn emit(&mut self, run: RunId, kind: EventKinds, body: &EventBody) {
+        let before = self.subs.len();
         self.subs.retain(|sub, watcher| {
             let follows = match watcher.target {
                 WatchTarget::All => true,
@@ -98,10 +133,14 @@ impl Watchers {
                 None => false,
             }
         });
+        if self.subs.len() != before {
+            self.sync_counts();
+        }
     }
 
     /// Tells every watch on `run` that it ended. A watch on that one run is over.
     pub(crate) fn end_run(&mut self, run: RunId, reason: EndReason) {
+        let before = self.subs.len();
         let body = EventBody::Ended { run, reason };
         self.subs.retain(|sub, watcher| {
             let Some(session) = watcher.session.upgrade() else {
@@ -119,6 +158,9 @@ impl Watchers {
                 WatchTarget::Run(_) => true,
             }
         });
+        if self.subs.len() != before {
+            self.sync_counts();
+        }
     }
 
     /// Ends every watch: the host is shutting down.
@@ -128,5 +170,6 @@ impl Watchers {
                 session.end_watch(sub, EventBody::Ended { run: 0, reason });
             }
         }
+        self.sync_counts();
     }
 }
