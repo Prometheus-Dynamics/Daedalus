@@ -66,6 +66,13 @@ impl<'a> Runner<'a> {
             return Err(LoadError::Length);
         }
         self.fans = fans;
+        let mut mask = 0u64;
+        for fan in fans {
+            if fan.step < 64 {
+                mask |= 1u64 << fan.step;
+            }
+        }
+        self.fan_mask = mask;
         Ok(())
     }
 }

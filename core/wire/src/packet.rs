@@ -1,22 +1,48 @@
 //! Framing: a u32 little-endian length, then the body. The reader checks the length against the
 //! cap before it allocates anything for the body.
 
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, IoSlice, Read, Write};
 
 use crate::PacketError;
 
 /// The default cap: 16 MiB.
 pub const DEFAULT_CAP: u32 = 16 * 1024 * 1024;
 
-/// Writes one packet. A body over the cap is refused before anything is written.
+/// Maximum body size coalesced with its 4-byte length header onto the stack in one `write_all`.
+const STACK_COALESCE: usize = 4096;
+
+/// Writes one packet in a single syscall where the underlying writer supports it. A body over the
+/// cap is refused before anything is written.
 pub fn write_packet(out: &mut impl Write, body: &[u8], cap: u32) -> Result<(), PacketError> {
     let len =
         u32::try_from(body.len()).map_err(|_| PacketError::TooLarge { len: u32::MAX, cap })?;
     if len > cap {
         return Err(PacketError::TooLarge { len, cap });
     }
-    out.write_all(&len.to_le_bytes()).map_err(PacketError::Io)?;
-    out.write_all(body).map_err(PacketError::Io)?;
+    let header = len.to_le_bytes();
+    if body.len() <= STACK_COALESCE {
+        let mut buf = [0u8; 4 + STACK_COALESCE];
+        buf[..4].copy_from_slice(&header);
+        buf[4..4 + body.len()].copy_from_slice(body);
+        out.write_all(&buf[..4 + body.len()])
+            .map_err(PacketError::Io)?;
+    } else {
+        let mut slices = [IoSlice::new(&header), IoSlice::new(body)];
+        let mut active = &mut slices[..];
+        while !active.is_empty() {
+            match out.write_vectored(active) {
+                Ok(0) => {
+                    return Err(PacketError::Io(std::io::Error::new(
+                        ErrorKind::WriteZero,
+                        "failed to write whole packet",
+                    )));
+                }
+                Ok(n) => IoSlice::advance_slices(&mut active, n),
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(error) => return Err(PacketError::Io(error)),
+            }
+        }
+    }
     out.flush().map_err(PacketError::Io)
 }
 

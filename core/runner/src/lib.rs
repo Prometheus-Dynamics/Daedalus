@@ -182,6 +182,9 @@ pub struct Runner<'a> {
     widest: usize,
     stamps: &'a [SlotStamp],
     fans: &'a [FanOut],
+    /// Bit `i` is set when step `i` (`i < 64`) has at least one fan-out entry, avoiding binary
+    /// searches on steps without fan-out.
+    fan_mask: u64,
     /// Each step's metric cells: step `i` has `metric_at[i]..metric_at[i + 1]` of `metrics`.
     /// Both empty when nobody reads metrics.
     metrics: &'a [daedalus_abi::MetricCell],
@@ -322,6 +325,7 @@ impl<'a> Runner<'a> {
             widest,
             stamps: &[],
             fans: &[],
+            fan_mask: 0,
             metrics: &[],
             metric_at: &[],
             cells,

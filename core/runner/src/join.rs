@@ -32,7 +32,10 @@ fn present(queue: &Queue) -> bool {
 pub(crate) fn join_ready<'t, E: Env<'t>>(env: &mut E, meta: StepMeta) -> bool {
     let mut ready = true;
     for &slot in spanned(env.table(), meta.required) {
-        ready &= env.with_queue(slot as usize, |queue, _| present(queue));
+        if !env.with_queue(slot as usize, |queue, _| present(queue)) {
+            ready = false;
+            break;
+        }
     }
     if !ready && meta.fire == Fire::Any {
         for &slot in spanned(env.table(), meta.inputs) {

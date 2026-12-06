@@ -463,6 +463,7 @@ fn publish<'t, E: Env<'t>>(
     let mut overflow = None;
     let mut kept = 0u32;
     let probe = env.probe();
+    let now = env.parts().1.now_ns;
     for (at, &slot) in spanned(env.table(), meta.outputs).iter().enumerate() {
         let mut cell = core::mem::replace(&mut env.parts().0[output_at(meta, at)], Slot::EMPTY);
         if cell.state != SlotState::Full as u32 {
@@ -482,7 +483,6 @@ fn publish<'t, E: Env<'t>>(
             cell.type_index = stamp.ty.0;
             cell.space = u32::from(stamp.space.0);
         }
-        let now = env.parts().1.now_ns;
         let stored = match overflow {
             // SAFETY: `with_queue` holds what protects this queue, and this step is its producer.
             None => env.with_queue(slot, |queue, parts| unsafe {
@@ -600,6 +600,9 @@ impl<'a> Env<'a> for Runner<'a> {
     }
     #[inline]
     fn fans(&self, index: usize) -> &'a [crate::FanOut] {
+        if index < 64 && (self.fan_mask & (1u64 << index)) == 0 {
+            return &[];
+        }
         crate::fan::of_step(self.fans, index)
     }
     #[inline]

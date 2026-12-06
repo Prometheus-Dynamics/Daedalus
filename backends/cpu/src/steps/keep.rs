@@ -147,7 +147,6 @@ pub use with_alloc::{Spare, take_carried};
 mod with_alloc {
     use alloc::sync::Arc;
     use alloc::vec::Vec;
-    use core::mem::replace;
 
     use daedalus_abi::Slot;
     use daedalus_runner::{UNSTAMPED, put_typed, take_typed};
@@ -212,48 +211,62 @@ mod with_alloc {
                     put_typed(slot, UNSTAMPED.0, UNSTAMPED.1, Arc::new(value));
                 }
                 Keep::Readers => {
-                    let mut pool = match replace(self, Spare::Empty) {
+                    let pool = match self {
                         Spare::Readers(pool) => pool,
-                        _ => Vec::new(),
+                        other => {
+                            *other = Spare::Readers(Vec::new());
+                            let Spare::Readers(pool) = other else {
+                                unreachable!()
+                            };
+                            pool
+                        }
                     };
-                    // A value is refilled only when nobody else holds it: the pool's is the only
-                    // reference left.
-                    let held = match pool.iter().position(|held| Arc::strong_count(held) == 1) {
-                        Some(at) => {
-                            let mut held = pool.swap_remove(at);
-                            if let Some(current) = Arc::get_mut(&mut held) {
+                    // A value is refilled in place when nobody else holds it: the pool's is the
+                    // only reference left.
+                    let held = match pool.iter_mut().find(|held| Arc::strong_count(held) == 1) {
+                        Some(held) => {
+                            if let Some(current) = Arc::get_mut(held) {
                                 *current = value;
                             }
+                            Arc::clone(held)
+                        }
+                        None => {
+                            let held = Arc::new(value);
+                            if pool.len() == POOL_LIMIT {
+                                pool.swap_remove(0);
+                            }
+                            pool.push(Arc::clone(&held));
                             held
                         }
-                        None => Arc::new(value),
                     };
-                    pool.push(held.clone());
-                    if pool.len() > POOL_LIMIT {
-                        pool.swap_remove(0);
-                    }
-                    *self = Spare::Readers(pool);
                     put_typed(slot, UNSTAMPED.0, UNSTAMPED.1, held);
                 }
                 Keep::Taker => {
-                    let mut pool = match replace(self, Spare::Empty) {
+                    let pool = match self {
                         Spare::Taker(pool) => pool,
-                        _ => Vec::new(),
+                        other => {
+                            *other = Spare::Taker(Vec::new());
+                            let Spare::Taker(pool) = other else {
+                                unreachable!()
+                            };
+                            pool
+                        }
                     };
-                    // A cell is refilled only when the consumer has let go of it.
-                    let cell = match pool.iter().position(|cell| Arc::strong_count(cell) == 1) {
-                        Some(at) => {
-                            let cell = pool.swap_remove(at);
+                    // A cell is refilled in place once the consumer has let go of it.
+                    let cell = match pool.iter_mut().find(|cell| Arc::strong_count(cell) == 1) {
+                        Some(cell) => {
                             cell.put(value);
+                            Arc::clone(cell)
+                        }
+                        None => {
+                            let cell = Arc::new(Carried::holding(value));
+                            if pool.len() == POOL_LIMIT {
+                                pool.swap_remove(0);
+                            }
+                            pool.push(Arc::clone(&cell));
                             cell
                         }
-                        None => Arc::new(Carried::holding(value)),
                     };
-                    pool.push(cell.clone());
-                    if pool.len() > POOL_LIMIT {
-                        pool.swap_remove(0);
-                    }
-                    *self = Spare::Taker(pool);
                     put_typed(slot, UNSTAMPED.0, UNSTAMPED.1, cell);
                 }
             }
