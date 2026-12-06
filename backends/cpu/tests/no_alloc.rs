@@ -131,6 +131,82 @@ mod multi_topology {
         (Payload(depth), Payload(meta))
     }
 
+    /// Blocking-rate primary source: produces one non-inline payload every tick (`seq = 1, 2, ...`).
+    #[node(id = "na.primary_src", outputs(out), state(u64))]
+    fn primary_src(seq: &mut u64) -> Payload {
+        *seq += 1;
+        Payload([*seq, 10, 0, 0, 0, 0, 0, 0])
+    }
+
+    /// Non-blocking IMU source: produces `Some` every 3rd tick and `None` otherwise.
+    #[node(id = "na.imu_src", outputs(out), state(u64))]
+    fn imu_src(tick: &mut u64) -> Option<Payload> {
+        *tick += 1;
+        (*tick)
+            .is_multiple_of(3)
+            .then(|| Payload([*tick, 1_000 + *tick, 0, 0, 0, 0, 0, 0]))
+    }
+
+    /// Non-blocking orientation source: produces `Some` every 5th tick and `None` otherwise.
+    #[node(id = "na.orient_src", outputs(out), state(u64))]
+    fn orient_src(tick: &mut u64) -> Option<Payload> {
+        *tick += 1;
+        (*tick)
+            .is_multiple_of(5)
+            .then(|| Payload([*tick, 2_000 + *tick, 0, 0, 0, 0, 0, 0]))
+    }
+
+    #[derive(Default)]
+    struct FuseState {
+        last_imu: u64,
+        last_orient: u64,
+        imu_updates: u64,
+        orient_updates: u64,
+    }
+
+    /// Joint fusion node mixing a required high-rate primary payload with optional multi-rate
+    /// sensor payloads delivered over `LatestOnly` edges. Fresh sensor arrivals update state
+    /// without double-integrating stale samples on ticks where a non-blocking sensor emits `None`.
+    #[node(
+        id = "na.imu_fuse",
+        inputs(primary, imu, orient),
+        outputs(fused),
+        state(FuseState)
+    )]
+    fn imu_fuse(
+        primary: &Payload,
+        imu: Option<&Payload>,
+        orient: Option<&Payload>,
+        state: &mut FuseState,
+    ) -> Payload {
+        let imu_fresh = match imu {
+            Some(s) => {
+                state.last_imu = s.0[0];
+                state.imu_updates += 1;
+                s.0[0]
+            }
+            None => 0,
+        };
+        let orient_fresh = match orient {
+            Some(s) => {
+                state.last_orient = s.0[0];
+                state.orient_updates += 1;
+                s.0[0]
+            }
+            None => 0,
+        };
+        Payload([
+            primary.0[0],
+            imu_fresh,
+            orient_fresh,
+            state.last_imu,
+            state.last_orient,
+            state.imu_updates,
+            state.orient_updates,
+            0,
+        ])
+    }
+
     fn registry() -> Registry {
         let mut reg = Registry::new();
         reg.register_all(&[
@@ -139,12 +215,20 @@ mod multi_topology {
             &STAGE3_NODE,
             &EXPORT_NODE,
             &PAIR_NODE,
+            &PRIMARY_SRC_NODE,
+            &IMU_SRC_NODE,
+            &ORIENT_SRC_NODE,
+            &IMU_FUSE_NODE,
         ])
         .unwrap();
         reg
     }
 
     fn edge(from: (u32, &str), to: (u32, &str)) -> EdgeDoc {
+        edge_with(from, to, EdgePolicyDoc::default())
+    }
+
+    fn edge_with(from: (u32, &str), to: (u32, &str), policy: EdgePolicyDoc) -> EdgeDoc {
         EdgeDoc {
             from: PortRefDoc {
                 node: from.0,
@@ -154,7 +238,7 @@ mod multi_topology {
                 node: to.0,
                 port: to.1.into(),
             },
-            policy: EdgePolicyDoc::default(),
+            policy,
         }
     }
 
@@ -301,6 +385,190 @@ mod multi_topology {
         assert_eq!(
             stereo_allocs, 0,
             "2-input stereo join 2-output allocated {stereo_allocs} times over 1,000 steady ticks"
+        );
+    }
+
+    /// Multi-rate self-stepping sensor fusion graph:
+    /// primary_src (every tick) -----> imu_fuse -> host.fused
+    /// imu_src (every 3rd, LatestOnly) --^
+    /// orient_src (every 5th, LatestOnly)-^
+    fn multi_rate_sources_host() -> LoadedHost {
+        let body = GraphBody {
+            nodes: vec![
+                bridge(&[("fused", "no_alloc:payload")]),
+                NodeDoc::new("na.primary_src"),
+                NodeDoc::new("na.imu_src"),
+                NodeDoc::new("na.orient_src"),
+                NodeDoc::new("na.imu_fuse"),
+            ],
+            edges: vec![
+                edge((1, "out"), (4, "primary")),
+                edge_with((2, "out"), (4, "imu"), EdgePolicyDoc::LatestOnly),
+                edge_with((3, "out"), (4, "orient"), EdgePolicyDoc::LatestOnly),
+                edge((4, "fused"), (0, "fused")),
+            ],
+            groups: Vec::new(),
+        };
+        load(body)
+    }
+
+    /// Host-fed burst/slow sensor fusion graph exercising `LatestOnly` backpressure safety:
+    /// host.primary -> stage1 ------------> imu_fuse -> host.fused
+    /// host.imu (LatestOnly, 5x bursts) ---^
+    /// host.orient (LatestOnly, 1/4 rate) -^
+    fn burst_sensor_fusion_host() -> LoadedHost {
+        let body = GraphBody {
+            nodes: vec![
+                bridge(&[
+                    ("primary", "i64"),
+                    ("imu", "no_alloc:payload"),
+                    ("orient", "no_alloc:payload"),
+                    ("fused", "no_alloc:payload"),
+                ]),
+                NodeDoc::new("na.stage1"),
+                NodeDoc::new("na.imu_fuse"),
+            ],
+            edges: vec![
+                edge((0, "primary"), (1, "x")),
+                edge((1, "out"), (2, "primary")),
+                edge_with((0, "imu"), (2, "imu"), EdgePolicyDoc::LatestOnly),
+                edge_with((0, "orient"), (2, "orient"), EdgePolicyDoc::LatestOnly),
+                edge((2, "fused"), (0, "fused")),
+            ],
+            groups: Vec::new(),
+        };
+        load(body)
+    }
+
+    #[test]
+    fn multi_rate_non_blocking_sensors_and_primary_source_fuse_with_zero_allocs() {
+        let mut loaded = multi_rate_sources_host();
+        // Verify startup before any IMU/orientation sample arrives (ticks 1..2), first arrivals
+        // (ticks 3 and 5), no double-delivery on ticks where non-blocking sensors return None,
+        // and zero starvation of the primary stream.
+        for tick in 1..=20u64 {
+            let report = loaded.step().unwrap();
+            assert_eq!(report.faults, 0);
+            assert_eq!(report.skipped, 0);
+            let fused = loaded.host().take::<Payload>("fused").unwrap().unwrap();
+            let want_imu_fresh = if tick.is_multiple_of(3) { tick } else { 0 };
+            let want_orient_fresh = if tick.is_multiple_of(5) { tick } else { 0 };
+            let want_last_imu = (tick / 3) * 3;
+            let want_last_orient = (tick / 5) * 5;
+            assert_eq!(fused.0[0], tick, "primary sequence mismatch at tick {tick}");
+            assert_eq!(
+                fused.0[1], want_imu_fresh,
+                "fresh IMU arrival mismatch at tick {tick}"
+            );
+            assert_eq!(
+                fused.0[2], want_orient_fresh,
+                "fresh orientation arrival mismatch at tick {tick}"
+            );
+            assert_eq!(fused.0[3], want_last_imu);
+            assert_eq!(fused.0[4], want_last_orient);
+            assert_eq!(fused.0[5], tick / 3);
+            assert_eq!(fused.0[6], tick / 5);
+        }
+        // Steady-state 1,000 ticks: zero starvation, zero stalls, zero heap allocations.
+        let ((), allocs) = counted(|| {
+            for tick in 21..=1020u64 {
+                let report = loaded.step().unwrap();
+                assert_eq!(report.faults, 0);
+                assert_eq!(report.skipped, 0);
+                let fused = loaded.host().take::<Payload>("fused").unwrap().unwrap();
+                assert_eq!(fused.0[0], tick);
+                assert_eq!(fused.0[1], if tick.is_multiple_of(3) { tick } else { 0 });
+                assert_eq!(fused.0[2], if tick.is_multiple_of(5) { tick } else { 0 });
+                assert_eq!(fused.0[3], (tick / 3) * 3);
+                assert_eq!(fused.0[4], (tick / 5) * 5);
+            }
+        });
+        assert_eq!(
+            allocs, 0,
+            "multi-rate 3-source sensor fusion allocated {allocs} times over 1,000 steady ticks"
+        );
+
+        // Over-speed burst IMU (5x per tick) + slow orientation (every 4th tick) over LatestOnly:
+        // zero backpressure stalls (`EdgeFull`), newest burst value wins, zero dropped primary ticks.
+        let mut burst = burst_sensor_fusion_host();
+        let imu_samples: Vec<std::sync::Arc<Payload>> = (0..10u64)
+            .map(|n| std::sync::Arc::new(Payload([n + 1, 100 + n, 0, 0, 0, 0, 0, 0])))
+            .collect();
+        let orient_samples: Vec<std::sync::Arc<Payload>> = (0..4u64)
+            .map(|n| std::sync::Arc::new(Payload([n + 1, 200 + n, 0, 0, 0, 0, 0, 0])))
+            .collect();
+
+        let mut last_orient = 0u64;
+        for tick in 1..=16u64 {
+            // Burst 5 IMU samples before one primary tick: LatestOnly evicts older samples cleanly.
+            let mut last_imu = 0u64;
+            for b in 0..5usize {
+                let idx = ((tick as usize) + b) % imu_samples.len();
+                last_imu = imu_samples[idx].0[0];
+                burst
+                    .host()
+                    .feed_typed("imu", std::sync::Arc::clone(&imu_samples[idx]))
+                    .unwrap();
+            }
+            let mut orient_fresh = 0u64;
+            if tick.is_multiple_of(4) {
+                let idx = ((tick / 4) as usize) % orient_samples.len();
+                orient_fresh = orient_samples[idx].0[0];
+                last_orient = orient_fresh;
+                burst
+                    .host()
+                    .feed_typed("orient", std::sync::Arc::clone(&orient_samples[idx]))
+                    .unwrap();
+            }
+            burst
+                .host()
+                .feed_inline("primary", &(tick as i64).to_le_bytes())
+                .unwrap();
+            let report = burst.step().unwrap();
+            assert_eq!(report.faults, 0);
+            let fused = burst.host().take::<Payload>("fused").unwrap().unwrap();
+            assert_eq!(fused.0[0], tick);
+            assert_eq!(fused.0[1], last_imu);
+            assert_eq!(fused.0[2], orient_fresh);
+            assert_eq!(fused.0[4], last_orient);
+        }
+        let ((), burst_allocs) = counted(|| {
+            for tick in 17..=1016u64 {
+                let mut last_imu = 0u64;
+                for b in 0..5usize {
+                    let idx = ((tick as usize) + b) % imu_samples.len();
+                    last_imu = imu_samples[idx].0[0];
+                    burst
+                        .host()
+                        .feed_typed("imu", std::sync::Arc::clone(&imu_samples[idx]))
+                        .unwrap();
+                }
+                let mut orient_fresh = 0u64;
+                if tick.is_multiple_of(4) {
+                    let idx = ((tick / 4) as usize) % orient_samples.len();
+                    orient_fresh = orient_samples[idx].0[0];
+                    last_orient = orient_fresh;
+                    burst
+                        .host()
+                        .feed_typed("orient", std::sync::Arc::clone(&orient_samples[idx]))
+                        .unwrap();
+                }
+                burst
+                    .host()
+                    .feed_inline("primary", &(tick as i64).to_le_bytes())
+                    .unwrap();
+                let report = burst.step().unwrap();
+                assert_eq!(report.faults, 0);
+                let fused = burst.host().take::<Payload>("fused").unwrap().unwrap();
+                assert_eq!(fused.0[0], tick);
+                assert_eq!(fused.0[1], last_imu);
+                assert_eq!(fused.0[2], orient_fresh);
+                assert_eq!(fused.0[4], last_orient);
+            }
+        });
+        assert_eq!(
+            burst_allocs, 0,
+            "burst/slow multi-rate fusion allocated {burst_allocs} times over 1,000 steady ticks"
         );
     }
 
