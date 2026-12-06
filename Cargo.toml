@@ -91,12 +91,23 @@ opt-level = 3
 [profile.dev.package.daedalus-integrity]
 opt-level = 3
 
-# What is built to run: one unit, optimised across crates. It is about a fifth smaller than the
-# compiler's default for the daemon and a host, and no slower. It costs build time, which a
-# debug build doesn't pay.
+# What is built to run: one unit, optimised across crates, with symbol tables stripped. Cold
+# startup/parse crates (`toml`, `toml_parser`, `serde_path_to_error`) optimize for size while
+# every execution crate keeps full speed (`opt-level = 3`). It costs build time, which a debug
+# build doesn't pay.
 [profile.release]
 lto = "fat"
 codegen-units = 1
+strip = "symbols"
+
+[profile.release.package.toml]
+opt-level = "s"
+
+[profile.release.package.toml_parser]
+opt-level = "s"
+
+[profile.release.package.serde_path_to_error]
+opt-level = "s"
 
 # Firmware size profile.
 [profile.chip]
