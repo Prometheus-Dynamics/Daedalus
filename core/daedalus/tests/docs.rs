@@ -165,6 +165,8 @@ const POINTERS_ALLOWED: &[&str] = &[
     "scripts/lane-reuse.py",
     // The rule that a product name may appear in the planning files names them.
     "scripts/boundaries.py",
+    // Workflows trigger on the promoted dev branch and cache against it.
+    ".github/workflows/",
     // This file names what it looks for.
     "core/daedalus/tests/docs.rs",
 ];
