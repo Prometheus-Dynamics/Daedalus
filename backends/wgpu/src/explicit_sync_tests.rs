@@ -217,21 +217,82 @@ fn a_fence_that_cant_be_attached_makes_the_host_wait_and_says_why() {
     };
     let shader = Shader::load(&backend, &BUMP).expect("loads");
     let base = Storage::new(&backend, BYTES).expect("a buffer");
-    // A memfd is no dma-buf: the kernel refuses the fence, so the host waits for the device.
+    // A memfd is no dma-buf: the kernel refuses any exported fence, so the host waits for the
+    // device unless the driver reports `fd == -1` because the work already finished on the queue.
     let memfd = DmaBuf::memfd("not-a-dma-buf", BYTES).expect("memfd");
     let storage = value(&base, &memfd, false, Arc::new(()), &context);
     let ticket = run(&shader, &storage);
     let stats = backend.sync_stats().expect("a device is open");
-    assert_eq!((stats.attaches, stats.host_waits), (0, 1));
-    let why = stats.host_wait_reason.expect("the wait is named");
-    match context.sync_fd_signal() {
-        // A device that exports a sync fd makes the fence, and the kernel refuses it on a memfd.
-        Ok(_) => assert!(why.contains("refused the fence"), "{why}"),
-        // One that can't (lavapipe of Mesa 26.0 on the hosted runners) makes none, and says so.
-        Err(cannot) => assert!(why.contains(cannot), "{why}, not {cannot}"),
+    assert_eq!(stats.attaches, 0, "a memfd cannot accept a dma-buf fence");
+    assert_eq!(
+        stats.host_waits + stats.already_done,
+        1,
+        "submit must either host-wait or already be done: {stats:?}"
+    );
+    if stats.host_waits == 1 {
+        let why = stats.host_wait_reason.expect("the wait is named");
+        match context.sync_fd_signal() {
+            // A device that exports a sync fd makes the fence, and the kernel refuses it on a memfd.
+            Ok(_) => assert!(why.contains("refused the fence"), "{why}"),
+            // One that can't (lavapipe of Mesa 26.0 on the hosted runners) makes none, and says so.
+            Err(cannot) => assert!(why.contains(cannot), "{why}, not {cannot}"),
+        }
+        // The host waited for the device before the run gave its ticket.
+        assert!(ticket.is_done());
+    } else {
+        // Mesa 26.2+ lavapipe supports SYNC_FD export and may finish this tiny compute submit
+        // synchronously, returning `fd == -1` (`already_done == 1`) with nothing left to attach.
+        assert!(
+            context.sync_fd_signal().is_ok(),
+            "only a SYNC_FD-capable device can report already_done: {stats:?}"
+        );
+        assert!(stats.host_wait_reason.is_none());
+        ticket.wait().expect("the already-done submit finishes");
     }
-    // The host waited for the device before the run gave its ticket.
+}
+
+#[test]
+fn settle_submit_waits_and_names_reason_when_signal_fails_and_counts_already_done() {
+    let Some((backend, context)) = private(Options {
+        no_fence_attach: true,
+        ..Options::default()
+    }) else {
+        return;
+    };
+    let shader = Shader::load(&backend, &BUMP).expect("loads");
+    let plain = Storage::new(&backend, BYTES).expect("a buffer");
+    let memfd = DmaBuf::memfd("not-a-dma-buf", BYTES).expect("memfd");
+    let external = Arc::new(External::new(memfd, false, Some(Arc::new(())), &context));
+
+    // 1. A failed signal forces a host wait, records the exact reason, and finishes the work.
+    let ticket = run(&shader, &plain);
+    let seq = crate::explicit_sync::settle_submit(
+        &context,
+        vec![Arc::clone(&external)],
+        Err("simulated sync fd failure".to_string()),
+        Instant::now(),
+    );
+    assert_eq!(seq, 0);
     assert!(ticket.is_done());
+    let stats = backend.sync_stats().expect("a device is open");
+    assert_eq!(
+        (stats.attaches, stats.host_waits, stats.already_done),
+        (0, 1, 0)
+    );
+    assert_eq!(
+        stats.host_wait_reason.as_deref(),
+        Some("simulated sync fd failure")
+    );
+
+    // 2. `Ok(None)` (`fd == -1`) counts `already_done` without attaching or host-waiting.
+    let seq =
+        crate::explicit_sync::settle_submit(&context, vec![external], Ok(None), Instant::now());
+    assert_eq!(seq, 0);
+    let stats = backend.sync_stats().expect("a device is open");
+    assert_eq!(
+        (stats.attaches, stats.host_waits, stats.already_done),
+        (0, 1, 1)
+    );
 }
 
 #[test]

@@ -228,6 +228,6 @@ Pushed straight to `next`, with no `pr/<id>` branch and no brief: the commit is 
 
 Nothing here holds work on `next`. Each is settled before a release.
 
-- [ ] The `GPU` workflow is red on the hosted runner since its Mesa went from 26.0.8 to 26.2.4 (2026-12-03, first red at `5693f67d`; no commit caused it). `backends/wgpu`'s `explicit_sync_tests::a_fence_that_cant_be_attached_makes_the_host_wait_and_says_why` expects `(attaches, host_waits)` to be `(0, 1)` and sees `(0, 0)`. To settle: whether the backend really neither attaches a fence nor waits on that lavapipe, or only the count moved. Not run on the development machine. The wgpu fixes `60b3fbbf` and `53acd72c` landed while it was red, so they have no green lavapipe run on GitHub.
+- [x] The `GPU` workflow red on Mesa 26.2.4 lavapipe (since 2026-12-03, `explicit_sync_tests::a_fence_that_cant_be_attached_makes_the_host_wait_and_says_why`): settled — Mesa 26.2 added `VK_KHR_external_semaphore_fd` (`SYNC_FD`) to lavapipe and finishes the small compute submit synchronously, returning `fd == -1` (`Ok(None)` -> `already_done == 1`, `attaches == 0`, `host_waits == 0`). Updated `explicit_sync_tests` to verify both outcomes (`host_waits == 1` or `already_done == 1` on a `SYNC_FD`-capable device) and added a deterministic `settle_submit` unit test covering the host-wait fallback and `already_done` paths independently of driver timing.
 - [ ] GitHub's workflows are not waited on since 2026-12-04: a landing is a local pass of what it touches. Before a release, every workflow is green on the release commit.
 

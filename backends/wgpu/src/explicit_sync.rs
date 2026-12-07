@@ -19,6 +19,7 @@
 
 use std::any::Any;
 use std::cell::RefCell;
+use std::os::fd::OwnedFd;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -110,6 +111,20 @@ pub(crate) fn after_submit(context: &Context) -> u64 {
             .map_err(|error| error.to_string()),
         Err(why) => Err(why.to_string()),
     };
+    settle_submit(context, taken, signalled, started)
+}
+
+/// Attaches the exported sync fd (if any) to every buffer in `taken`, or falls back to waiting
+/// on the host when no sync fd could be had or the kernel refused it. When `signalled` is
+/// `Ok(None)` (`fd == -1`), the submit had already completed on the queue so nothing remains to
+/// attach or wait on.
+pub(crate) fn settle_submit(
+    context: &Context,
+    taken: Vec<Arc<External>>,
+    signalled: Result<Option<OwnedFd>, String>,
+    started: Instant,
+) -> u64 {
+    let counts = &context.sync;
     let fence = match signalled {
         Ok(Some(fd)) => SyncFence::from_fd(fd).map_err(|error| error.to_string()),
         // The work had already finished: nothing is left for anyone to wait on, and the owners
