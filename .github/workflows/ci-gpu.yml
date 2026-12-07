@@ -3,14 +3,14 @@ name: GPU
 on:
   push:
     branches:
-      - next
+      - dev
     paths-ignore:
       - "**.md"
       - "docs/**"
       - "LICENSE*"
   pull_request:
     branches:
-      - next
+      - dev
   workflow_dispatch:
 
 concurrency:
@@ -28,9 +28,9 @@ jobs:
       - uses: ./.github/actions/rust-pin
       - uses: Swatinem/rust-cache@v2
         with:
-          # Pull requests restore next's caches and save none: their own would only push next's
+          # Pull requests restore dev's caches and save none: their own would only push dev's
           # out of the repository's cache space.
-          save-if: ${{ github.ref == 'refs/heads/next' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
       # lavapipe: Vulkan on the CPU. And the validation layer, which the lane runs under.
       - run: ./scripts/apt-install.sh mesa-vulkan-drivers libvulkan1 vulkan-validationlayers
       - run: ./scripts/gpu-lavapipe.sh --self-test

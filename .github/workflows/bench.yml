@@ -7,14 +7,14 @@ name: Budgets
 on:
   push:
     branches:
-      - next
+      - dev
     paths-ignore:
       - "**.md"
       - "docs/**"
       - "LICENSE*"
   pull_request:
     branches:
-      - next
+      - dev
   workflow_dispatch:
 
 concurrency:
@@ -41,9 +41,9 @@ jobs:
       - uses: ./.github/actions/rust-pin
       - uses: Swatinem/rust-cache@v2
         with:
-          # Pull requests restore next's caches and save none: their own would only push next's
+          # Pull requests restore dev's caches and save none: their own would only push dev's
           # out of the repository's cache space.
-          save-if: ${{ github.ref == 'refs/heads/next' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
           # scripts/ci.sh builds with scripts/home-remap.sh's flags, set as it runs, where
           # rust-cache can't see them: a change to them moves the key, so no cache of builds made
           # with other flags is restored and rebuilt on every run.
@@ -72,9 +72,9 @@ jobs:
       - uses: ./.github/actions/rust-pin
       - uses: Swatinem/rust-cache@v2
         with:
-          # Pull requests restore next's caches and save none: their own would only push next's
+          # Pull requests restore dev's caches and save none: their own would only push dev's
           # out of the repository's cache space.
-          save-if: ${{ github.ref == 'refs/heads/next' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
       # Start from an empty criterion directory so only this run's estimates are uploaded.
       - run: rm -rf target/criterion && cargo bench -p daedalus-budget-harness --bench ticks
       - uses: actions/upload-artifact@v4

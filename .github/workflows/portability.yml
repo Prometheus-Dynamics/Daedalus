@@ -3,14 +3,14 @@ name: Portability
 on:
   push:
     branches:
-      - next
+      - dev
     paths-ignore:
       - "**.md"
       - "docs/**"
       - "LICENSE*"
   pull_request:
     branches:
-      - next
+      - dev
   workflow_dispatch:
 
 concurrency:
@@ -28,9 +28,9 @@ jobs:
       - uses: ./.github/actions/rust-pin
       - uses: Swatinem/rust-cache@v2
         with:
-          # Pull requests restore next's caches and save none: their own would only push next's
+          # Pull requests restore dev's caches and save none: their own would only push dev's
           # out of the repository's cache space.
-          save-if: ${{ github.ref == 'refs/heads/next' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
       - run: rustup target add aarch64-unknown-linux-gnu armv7-unknown-linux-musleabihf riscv64gc-unknown-linux-gnu riscv64gc-unknown-linux-musl
       - uses: mlugg/setup-zig@v2
         with:
@@ -54,9 +54,9 @@ jobs:
       - uses: ./.github/actions/rust-pin
       - uses: Swatinem/rust-cache@v2
         with:
-          # Pull requests restore next's caches and save none: their own would only push next's
+          # Pull requests restore dev's caches and save none: their own would only push dev's
           # out of the repository's cache space.
-          save-if: ${{ github.ref == 'refs/heads/next' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
       # The Java SDK builds with `javac --release 21`. The runner image carries JDK 21; point at it.
       - name: JDK 21
         shell: bash
