@@ -215,6 +215,7 @@ impl Texture {
             format: desc.format.to_wgpu(),
             usage,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         Ok(Texture {
             view: texture.create_view(&wgpu::TextureViewDescriptor::default()),

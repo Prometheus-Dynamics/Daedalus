@@ -167,6 +167,7 @@ mod tests {
                 format: key.format,
                 usage: key.usage,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
         };
         pool.put_texture(key, texture(key));
