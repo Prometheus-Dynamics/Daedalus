@@ -157,12 +157,11 @@ impl Lent {
         #[cfg(target_os = "linux")]
         {
             let mut guard = self.lock();
-            if let Some(borrower) = guard.as_mut() {
-                let mut note = Writer::new();
-                if borrower.put(body, &mut note) {
-                    drop(guard);
-                    return write_packet(out, &note.buf, daedalus_wire::DEFAULT_CAP);
-                }
+            if let Some(borrower) = guard.as_mut()
+                && let Some(note) = borrower.put_note(body)
+            {
+                drop(guard);
+                return write_packet(out, &note, daedalus_wire::DEFAULT_CAP);
             }
         }
         write_packet(out, body, daedalus_wire::DEFAULT_CAP)

@@ -124,6 +124,7 @@ impl ServiceHost {
             OpRef::Feed { run, port, value } => return self.feed(&self.run(*run)?, port, value),
             OpRef::Step { run, count } => return self.step(&self.run(*run)?, *count),
             OpRef::Take { run, port } => return self.take(&self.run(*run)?, port),
+            OpRef::Peek { run, port } => return self.peek(&self.run(*run)?, port),
             OpRef::Owned(op) => op,
         };
         // Every op the wire knows is handled above the wildcard arm. A new op fails this until

@@ -59,7 +59,14 @@ fn scalar_name(scalar: Scalar) -> &'static str {
 }
 
 pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    const LUT: &[u8; 16] = b"0123456789abcdef";
+    let mut out = vec![0u8; bytes.len().saturating_mul(2)];
+    for (pair, &byte) in out.chunks_exact_mut(2).zip(bytes) {
+        pair[0] = LUT[(byte >> 4) as usize];
+        pair[1] = LUT[(byte & 0x0f) as usize];
+    }
+    // Every byte written from `LUT` is ASCII.
+    String::from_utf8(out).unwrap_or_default()
 }
 
 /// A wire value as JSON. Bytes are hex text, a struct is an object by field name, an enum is

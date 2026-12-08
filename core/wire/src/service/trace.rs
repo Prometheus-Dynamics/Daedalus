@@ -54,9 +54,9 @@ enum Target {
 impl Target {
     fn of(op: &OpRef<'_>) -> Target {
         match op {
-            OpRef::Feed { run, port, .. } | OpRef::Take { run, port } => {
-                Target::RunPort(*run, Name::new(port))
-            }
+            OpRef::Feed { run, port, .. }
+            | OpRef::Take { run, port }
+            | OpRef::Peek { run, port } => Target::RunPort(*run, Name::new(port)),
             OpRef::Step { run, .. } => Target::Run(*run),
             OpRef::Owned(op) => Target::of_owned(op),
         }
@@ -64,7 +64,7 @@ impl Target {
 
     fn of_owned(op: &Op) -> Target {
         match op {
-            Op::Feed { run, port, .. } | Op::Take { run, port } => {
+            Op::Feed { run, port, .. } | Op::Take { run, port } | Op::Peek { run, port } => {
                 Target::RunPort(*run, Name::new(port))
             }
             Op::Step { run, .. } => Target::Run(*run),

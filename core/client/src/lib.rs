@@ -11,10 +11,12 @@
 #![forbid(unsafe_code)]
 
 mod connect;
+mod error;
 mod heatmap;
 mod nodes;
 mod reconnect;
 mod session;
+mod waiter;
 mod watch;
 
 pub use connect::{Client, ClientError, Endpoint, Options, Pending};

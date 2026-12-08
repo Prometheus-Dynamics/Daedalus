@@ -301,19 +301,25 @@ impl Lender {
         run: &[u8],
     ) -> Result<usize, ShmError> {
         self.note.buf.clear();
-        Shared::RunNote {
+        Shared::encode_run_note(
             packet,
             out,
-            attach: self.fds.attach.clone(),
-            forget: self.fds.forget.clone(),
-        }
-        .encode(true, &mut self.note)
+            &self.fds.attach,
+            &self.fds.forget,
+            &mut self.note,
+        )
         .map_err(|e| fail("the run note", e))?;
-        let fds: Vec<BorrowedFd<'_>> = self.fds.attached().collect();
         let body: &[u8] = if packet.is_some() { &[] } else { run };
-        shm_fdpass::send(socket, &[&self.note.buf, body], &fds, false)
-            .map_err(|e| fail("sending the run", e))?;
-        Ok(fds.len())
+        if self.fds.attach.is_empty() {
+            shm_fdpass::send(socket, &[&self.note.buf, body], &[], false)
+                .map_err(|e| fail("sending the run", e))?;
+            Ok(0)
+        } else {
+            let fds: Vec<BorrowedFd<'_>> = self.fds.attached().collect();
+            shm_fdpass::send(socket, &[&self.note.buf, body], &fds, false)
+                .map_err(|e| fail("sending the run", e))?;
+            Ok(fds.len())
+        }
     }
 
     /// The size of each buffer.
@@ -572,25 +578,30 @@ impl Borrower {
             .and_then(|bytes| bytes.get(..len))
     }
 
+    /// Writes `body` into the host's buffer and returns the 10-byte note for it on the stack when
+    /// `body` is at least the threshold and fits. Returns `None` when it goes on the socket instead.
+    pub fn put_note(&mut self, body: &[u8]) -> Option<[u8; 10]> {
+        if body.len() < self.threshold {
+            return None;
+        }
+        let buffer = self.outs.write_bytes(BufferIndex(self.to_host)).ok()?;
+        let room = buffer.get_mut(..body.len())?;
+        room.copy_from_slice(body);
+        Some(Shared::encode_in_buffer(
+            false,
+            body[0],
+            self.to_host,
+            body.len() as u32,
+        ))
+    }
+
     /// Writes `body` into the host's buffer and the note for it into `note`, when `body` is at
     /// least the threshold and fits. Returns false when it goes on the socket instead.
     pub fn put(&mut self, body: &[u8], note: &mut Writer) -> bool {
-        if body.len() < self.threshold {
-            return false;
-        }
-        let Ok(buffer) = self.outs.write_bytes(BufferIndex(self.to_host)) else {
+        let Some(encoded) = self.put_note(body) else {
             return false;
         };
-        let Some(room) = buffer.get_mut(..body.len()) else {
-            return false;
-        };
-        room.copy_from_slice(body);
-        let _ = Shared::InBuffer {
-            kind: body[0],
-            buffer: self.to_host,
-            len: body.len() as u32,
-        }
-        .encode(false, note);
+        note.buf.extend_from_slice(&encoded);
         true
     }
 }

@@ -23,7 +23,7 @@ pub use worker::kind;
 pub use error::{PacketError, WireError};
 pub use hello::{Declaration, Hello, PortSpec};
 pub use layout::Layout;
-pub use packet::{DEFAULT_CAP, read_packet, write_packet};
+pub use packet::{DEFAULT_CAP, read_packet, write_framed_packet, write_packet};
 pub use schema::{Dir, Schema};
 pub use value::{
     MAX_DEPTH, WireType, WireValue, decode_bare, decode_placed, decode_value, encode_bare,

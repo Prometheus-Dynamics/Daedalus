@@ -240,14 +240,8 @@ impl Shared {
                 buffer,
                 len,
             } => {
-                out.u8(if from_host {
-                    kind::HOST_IN_BUFFER
-                } else {
-                    kind::WORKER_IN_BUFFER
-                });
-                out.u8(*inner);
-                out.u32(*buffer);
-                out.u32(*len);
+                out.buf
+                    .extend_from_slice(&Shared::encode_in_buffer(from_host, *inner, *buffer, *len));
             }
             Shared::Want { features } => {
                 out.u8(kind::WANT);
@@ -267,25 +261,53 @@ impl Shared {
                 attach,
                 forget,
             } => {
-                out.u8(kind::RUN_NOTE);
-                match packet {
-                    Some((offset, len)) => {
-                        out.u8(1);
-                        out.u64(*offset);
-                        out.u32(*len);
-                    }
-                    None => out.u8(0),
-                }
-                out.u32(buffer.unwrap_or(u32::MAX));
-                out.len(attach.len())?;
-                for slot in attach {
-                    out.u32(*slot);
-                }
-                out.len(forget.len())?;
-                for slot in forget {
-                    out.u32(*slot);
-                }
+                Shared::encode_run_note(*packet, *buffer, attach, forget, out)?;
             }
+        }
+        Ok(())
+    }
+
+    /// Encodes [`Shared::InBuffer`] into a fixed 10-byte array on the stack with no allocation.
+    #[inline]
+    pub fn encode_in_buffer(from_host: bool, inner: u8, buffer: u32, len: u32) -> [u8; 10] {
+        let mut out = [0u8; 10];
+        out[0] = if from_host {
+            kind::HOST_IN_BUFFER
+        } else {
+            kind::WORKER_IN_BUFFER
+        };
+        out[1] = inner;
+        out[2..6].copy_from_slice(&buffer.to_le_bytes());
+        out[6..10].copy_from_slice(&len.to_le_bytes());
+        out
+    }
+
+    /// Encodes [`Shared::RunNote`] directly from borrowed `attach` and `forget` slices without
+    /// cloning them.
+    pub fn encode_run_note(
+        packet: Option<(u64, u32)>,
+        buffer: Option<u32>,
+        attach: &[u32],
+        forget: &[u32],
+        out: &mut Writer,
+    ) -> Result<(), WireError> {
+        out.u8(kind::RUN_NOTE);
+        match packet {
+            Some((offset, len)) => {
+                out.u8(1);
+                out.u64(offset);
+                out.u32(len);
+            }
+            None => out.u8(0),
+        }
+        out.u32(buffer.unwrap_or(u32::MAX));
+        out.len(attach.len())?;
+        for slot in attach {
+            out.u32(*slot);
+        }
+        out.len(forget.len())?;
+        for slot in forget {
+            out.u32(*slot);
         }
         Ok(())
     }

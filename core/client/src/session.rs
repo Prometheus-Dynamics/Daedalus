@@ -2,7 +2,7 @@
 
 use daedalus_wire::service::{
     CacheAction, CacheInfo, CarryReport, Diagnostic, EventKinds, InspectTarget, Inspection, Op,
-    PlanOptions, PlanSummary, PluginInfo, PluginOut, Reply, RunId, SESSION_CAP, StartConfig,
+    OpRef, PlanOptions, PlanSummary, PluginInfo, PluginOut, Reply, RunId, SESSION_CAP, StartConfig,
     StepSummary, StopMode, TraceEntry, TypedValue, WatchTarget,
 };
 
@@ -165,8 +165,7 @@ impl Client {
     }
 
     pub fn feed(&self, run: RunId, port: &str, value: TypedValue) -> Result<Fed, ClientError> {
-        let port = port.to_owned();
-        match self.call(Op::Feed { run, port, value })? {
+        match self.call_ref(OpRef::Feed { run, port, value })? {
             Reply::Fed { woke, dropped } => Ok(Fed { woke, dropped }),
             other => unexpected("feed", other),
         }
@@ -174,7 +173,7 @@ impl Client {
 
     /// Runs `count` ticks.
     pub fn step(&self, run: RunId, count: u32) -> Result<StepSummary, ClientError> {
-        match self.call(Op::Step { run, count })? {
+        match self.call_ref(OpRef::Step { run, count })? {
             Reply::Stepped(summary) => Ok(summary),
             other => unexpected("step", other),
         }
@@ -182,8 +181,7 @@ impl Client {
 
     /// Takes the oldest value out of an output port. `None` when the port is empty.
     pub fn take(&self, run: RunId, port: &str) -> Result<Option<TypedValue>, ClientError> {
-        let port = port.to_owned();
-        match self.call(Op::Take { run, port })? {
+        match self.call_ref(OpRef::Take { run, port })? {
             Reply::Value(value) => Ok(value),
             other => unexpected("take", other),
         }
@@ -191,8 +189,7 @@ impl Client {
 
     /// Reads the latest value emitted on an output port without stealing it from other readers.
     pub fn peek(&self, run: RunId, port: &str) -> Result<Option<TypedValue>, ClientError> {
-        let port = port.to_owned();
-        match self.call(Op::Peek { run, port })? {
+        match self.call_ref(OpRef::Peek { run, port })? {
             Reply::Value(value) => Ok(value),
             other => unexpected("peek", other),
         }

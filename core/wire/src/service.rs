@@ -293,16 +293,51 @@ impl ClientMsg {
                 hello.encode(&mut out)?;
             }
             ClientMsg::Request(request) => {
-                if request.session.len() > SESSION_CAP {
-                    return Err(WireError::TooLong(request.session.len()));
-                }
-                out.u8(kind::REQUEST);
-                out.u64(request.id);
-                out.str(&request.session)?;
-                request.op.encode(&mut out, codecs)?;
+                ClientMsg::encode_request_into(
+                    request.id,
+                    &request.session,
+                    &request.op,
+                    &mut out,
+                    codecs,
+                )?;
             }
         }
         Ok(out.buf)
+    }
+
+    /// Encodes a request into `out` directly from borrowed fields, avoiding per-request
+    /// allocations for the session name and packet buffer.
+    pub fn encode_request_into(
+        id: u64,
+        session: &str,
+        op: &Op,
+        out: &mut Writer,
+        codecs: &Schema,
+    ) -> Result<(), WireError> {
+        if session.len() > SESSION_CAP {
+            return Err(WireError::TooLong(session.len()));
+        }
+        out.u8(kind::REQUEST);
+        out.u64(id);
+        out.str(session)?;
+        op.encode(out, codecs)
+    }
+
+    /// Encodes a borrowed request op into `out` without allocating port or session strings.
+    pub fn encode_request_ref_into(
+        id: u64,
+        session: &str,
+        op: &OpRef<'_>,
+        out: &mut Writer,
+        codecs: &Schema,
+    ) -> Result<(), WireError> {
+        if session.len() > SESSION_CAP {
+            return Err(WireError::TooLong(session.len()));
+        }
+        out.u8(kind::REQUEST);
+        out.u64(id);
+        out.str(session)?;
+        op.encode(out, codecs)
     }
 
     pub fn decode(body: &[u8], codecs: &Schema) -> Result<ClientMsg, WireError> {

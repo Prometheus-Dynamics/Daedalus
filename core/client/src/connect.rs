@@ -10,17 +10,22 @@ use std::os::unix::net::UnixStream;
 #[cfg(unix)]
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use daedalus_wire::codec::Writer;
 use daedalus_wire::service::{
-    ClientMsg, DEFAULT_SESSION, EndReason, ErrorCode, Event, EventBody, EventKinds, Op, Reply,
-    Request, Response, ServerMsg, ServiceError, ServiceHello, WatchTarget,
+    ClientMsg, DEFAULT_SESSION, EndReason, ErrorCode, Event, EventBody, EventKinds, Op, OpRef,
+    Reply, Response, ServerMsg, ServiceError, ServiceHello, WatchTarget,
 };
-use daedalus_wire::{DEFAULT_CAP, PacketError, Schema, WireError, read_packet, write_packet};
+use daedalus_wire::{
+    DEFAULT_CAP, PacketError, Schema, read_packet, write_framed_packet, write_packet,
+};
 
+pub use crate::error::ClientError;
 use crate::reconnect::{Backoff, Clock, SystemClock};
+use crate::waiter::{InlinePort, ReplyTarget, Resend, ResendOp, Waiter, return_slot, take_slot};
 use crate::watch::{Feed, Watch};
 
 /// Where the server listens.
@@ -123,68 +128,12 @@ impl Options {
     }
 }
 
-/// Why a call failed.
-#[derive(Debug)]
-pub enum ClientError {
-    /// There is no connection. Nothing was sent.
-    Disconnected,
-    /// The connection dropped after the request was written and before its answer arrived. The
-    /// server may or may not have acted on it, and the client did not send it again.
-    UnknownDelivery,
-    /// The server refused the request.
-    Service(ServiceError),
-    /// The server speaks another protocol version or layout.
-    Refused(WireError),
-    /// A message could not be encoded or decoded.
-    Wire(WireError),
-    /// A request larger than the server reads.
-    TooLarge {
-        len: usize,
-        cap: u32,
-    },
-    Io(io::Error),
-    /// A TCP address that is not on the loopback interface.
-    NotLoopback(SocketAddr),
-    /// A session name that is empty or over the bound.
-    BadSession(usize),
-    /// The server answered with a reply that does not belong to the op.
-    Unexpected {
-        op: &'static str,
-        reply: String,
-    },
-}
+pub(crate) type Answer = Result<Reply, ClientError>;
 
-impl fmt::Display for ClientError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ClientError::Disconnected => f.write_str("disconnected"),
-            ClientError::UnknownDelivery => {
-                f.write_str("unknown_delivery: the connection dropped before the answer")
-            }
-            ClientError::Service(error) => error.fmt(f),
-            ClientError::Refused(error) => write!(f, "the server was refused: {error}"),
-            ClientError::Wire(error) => error.fmt(f),
-            ClientError::TooLarge { len, cap } => {
-                write!(
-                    f,
-                    "a request of {len} bytes is over the server's cap of {cap}"
-                )
-            }
-            ClientError::Io(error) => error.fmt(f),
-            ClientError::NotLoopback(addr) => write!(f, "{addr} is not a loopback address"),
-            ClientError::BadSession(len) => {
-                write!(f, "a session name of {len} bytes is empty or too long")
-            }
-            ClientError::Unexpected { op, reply } => {
-                write!(f, "{op} was answered with {reply}")
-            }
-        }
-    }
-}
-
-impl std::error::Error for ClientError {}
-
-type Answer = Result<Reply, ClientError>;
+/// Largest reusable outgoing write buffer kept on the connection between requests.
+const KEPT_WRITE_BUF: usize = 64 * 1024;
+/// Initial capacity for the connection's reusable outgoing write buffer.
+const FIRST_WRITE_BUF: usize = 512;
 
 /// A watch the client holds, so it can subscribe it again.
 struct WatchEntry {
@@ -196,19 +145,16 @@ struct WatchEntry {
     sub: Option<u64>,
 }
 
-/// A request waiting for its answer.
-struct Waiter {
-    answer: Option<Sender<Answer>>,
-    /// Kept for a request that may be sent again.
-    resend: Option<Request>,
-    /// The client watch this request subscribes.
-    watch: Option<u64>,
-}
-
-struct State {
+/// Outgoing socket state kept under its own lock so socket writes never block the reader thread
+/// from settling pending answers or delivering watch events.
+struct WriterState {
     link: Option<Link>,
     codecs: Schema,
     cap: u32,
+    buf: Vec<u8>,
+}
+
+struct State {
     hello: Option<ServiceHello>,
     pending: HashMap<u64, Waiter>,
     watches: HashMap<u64, WatchEntry>,
@@ -225,15 +171,24 @@ struct Link {
 struct Inner {
     endpoint: Endpoint,
     options: Options,
+    /// Lock ordering: always acquire `writer` before `state` whenever both are needed.
+    writer: Mutex<WriterState>,
     state: Mutex<State>,
     next_id: AtomicU64,
     closing: AtomicBool,
     reconnect: AtomicBool,
+    connected: AtomicBool,
 }
 
 impl Inner {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn lock_writer(&self) -> MutexGuard<'_, WriterState> {
+        self.writer
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -255,7 +210,9 @@ struct Handle {
 impl Drop for Handle {
     fn drop(&mut self) {
         self.inner.closing.store(true, Ordering::Relaxed);
-        if let Some(link) = self.inner.lock().link.take() {
+        self.inner.connected.store(false, Ordering::Release);
+        let link = self.inner.lock_writer().link.take();
+        if let Some(link) = link {
             (link.close)();
         }
     }
@@ -314,10 +271,13 @@ impl Client {
             endpoint,
             reconnect: AtomicBool::new(options.reconnect),
             options,
-            state: Mutex::new(State {
+            writer: Mutex::new(WriterState {
                 link: None,
                 codecs: Schema::new(),
                 cap: DEFAULT_CAP,
+                buf: Vec::with_capacity(FIRST_WRITE_BUF),
+            }),
+            state: Mutex::new(State {
                 hello: None,
                 pending: HashMap::new(),
                 watches: HashMap::new(),
@@ -326,14 +286,15 @@ impl Client {
             }),
             next_id: AtomicU64::new(1),
             closing: AtomicBool::new(false),
+            connected: AtomicBool::new(false),
         });
-        let reader = adopt(&inner, channel, server);
+        let (reader, codecs) = adopt(&inner, channel, server);
         let thread = Arc::clone(&inner);
         std::thread::Builder::new()
             .name("daedalus-client".to_owned())
             // It reads and decodes the host's answers; Rust's default of 2 MiB is far more.
             .stack_size(128 * 1024)
-            .spawn(move || read_loop(&thread, reader))
+            .spawn(move || read_loop(&thread, reader, codecs))
             .map_err(ClientError::Io)?;
         Ok(Client {
             _handle: Arc::new(Handle {
@@ -362,7 +323,7 @@ impl Client {
     }
 
     pub fn is_connected(&self) -> bool {
-        self.inner.lock().link.is_some()
+        self.inner.connected.load(Ordering::Acquire)
     }
 
     /// How many times the client has connected: one, plus one per reconnect.
@@ -384,7 +345,9 @@ impl Client {
     /// every watch stream ends, and the client does not reconnect.
     pub fn close(&self) {
         self.inner.closing.store(true, Ordering::Relaxed);
-        if let Some(link) = self.inner.lock().link.take() {
+        self.inner.connected.store(false, Ordering::Release);
+        let link = self.inner.lock_writer().link.take();
+        if let Some(link) = link {
             (link.close)();
         }
     }
@@ -393,50 +356,102 @@ impl Client {
     pub fn send(&self, op: Op) -> Result<Pending, ClientError> {
         let (answer, wait) = channel();
         let waiter = Waiter {
-            answer: Some(answer),
+            answer: Some(ReplyTarget::Channel(answer)),
             resend: None,
             watch: None,
         };
-        self.send_with(op, waiter)?;
+        self.send_ref_with(OpRef::Owned(op), waiter)?;
         Ok(Pending { answer: wait })
     }
 
     /// Sends a request and waits for its answer.
     pub fn call(&self, op: Op) -> Result<Reply, ClientError> {
-        self.send(op)?.wait()
+        self.call_ref(OpRef::Owned(op))
     }
 
-    fn send_with(&self, op: Op, mut waiter: Waiter) -> Result<u64, ClientError> {
-        let request = Request {
-            id: self.inner.id(),
-            session: self.session.to_string(),
-            op,
+    /// Sends a borrowed hot-path request and waits for its answer using a pooled oneshot slot.
+    pub(crate) fn call_ref(&self, op: OpRef<'_>) -> Result<Reply, ClientError> {
+        let slot = take_slot();
+        let waiter = Waiter {
+            answer: Some(ReplyTarget::Slot(Arc::clone(&slot))),
+            resend: None,
+            watch: None,
         };
-        let idempotent = request.op.kind().idempotent();
-        let mut state = self.inner.lock();
-        if state.link.is_none() {
+        if let Err(error) = self.send_ref_with(op, waiter) {
+            return_slot(slot);
+            return Err(error);
+        }
+        let result = slot.wait();
+        return_slot(slot);
+        result
+    }
+
+    fn send_ref_with(&self, op: OpRef<'_>, mut waiter: Waiter) -> Result<u64, ClientError> {
+        let id = self.inner.id();
+        let idempotent = op.kind().idempotent();
+        let mut w = self.inner.lock_writer();
+        if w.link.is_none() {
             return Err(ClientError::Disconnected);
         }
-        let id = request.id;
-        let message = ClientMsg::Request(request);
-        let body = message.encode(&state.codecs).map_err(ClientError::Wire)?;
-        if body.len() > state.cap as usize {
-            return Err(ClientError::TooLarge {
-                len: body.len(),
-                cap: state.cap,
+        let mut out = Writer::reusing_framed(std::mem::take(&mut w.buf));
+        let encoded =
+            ClientMsg::encode_request_ref_into(id, &self.session, &op, &mut out, &w.codecs);
+        if let Err(error) = encoded {
+            if out.buf.capacity() <= KEPT_WRITE_BUF {
+                w.buf = out.buf;
+            }
+            return Err(ClientError::Wire(error));
+        }
+        let body_len = out.buf.len().saturating_sub(4);
+        if body_len > w.cap as usize {
+            let cap = w.cap;
+            if out.buf.capacity() <= KEPT_WRITE_BUF {
+                w.buf = out.buf;
+            }
+            return Err(ClientError::TooLarge { len: body_len, cap });
+        }
+        if idempotent {
+            let resend_op = match op {
+                OpRef::Peek { run, port } => ResendOp::Peek {
+                    run,
+                    port: InlinePort::new(port),
+                },
+                OpRef::Owned(owned) => ResendOp::Owned(owned),
+                // Feed, Step, Take are non-idempotent.
+                OpRef::Feed { .. } | OpRef::Step { .. } | OpRef::Take { .. } => unreachable!(),
+            };
+            waiter.resend = Some(Resend {
+                id,
+                session: Arc::clone(&self.session),
+                op: resend_op,
             });
         }
-        if idempotent && let ClientMsg::Request(request) = message {
-            waiter.resend = Some(request);
+        {
+            self.inner.lock().pending.insert(id, waiter);
         }
-        state.pending.insert(id, waiter);
-        let cap = state.cap;
-        let link = state.link.as_mut().ok_or(ClientError::Disconnected)?;
-        if write_packet(&mut link.writer, &body, cap).is_err() {
+        let cap = w.cap;
+        let write_result = match w.link.as_mut() {
+            Some(link) => write_framed_packet(&mut link.writer, &mut out.buf, cap),
+            None => {
+                if out.buf.capacity() <= KEPT_WRITE_BUF {
+                    w.buf = out.buf;
+                }
+                drop(w);
+                self.inner.lock().pending.remove(&id);
+                return Err(ClientError::Disconnected);
+            }
+        };
+        if out.buf.capacity() <= KEPT_WRITE_BUF {
+            w.buf = out.buf;
+        }
+        if write_result.is_err() {
             // The reader sees the closed connection and settles whatever else is pending. This
             // request is settled here: part of it may have reached the server.
-            (link.close)();
-            state.pending.remove(&id);
+            if let Some(link) = w.link.as_ref() {
+                (link.close)();
+            }
+            drop(w);
+            self.inner.lock().pending.remove(&id);
             return Err(match idempotent {
                 true => ClientError::Disconnected,
                 false => ClientError::UnknownDelivery,
@@ -464,12 +479,12 @@ impl Client {
             },
         );
         let waiter = Waiter {
-            answer: Some(answer),
+            answer: Some(ReplyTarget::Channel(answer)),
             resend: None,
             watch: Some(watch),
         };
         let sent = self
-            .send_with(Op::Watch { target, kinds }, waiter)
+            .send_ref_with(OpRef::Owned(Op::Watch { target, kinds }), waiter)
             .and_then(|_| Pending { answer: wait }.wait());
         match sent {
             Ok(Reply::Watching { .. }) => Ok(Watch {
@@ -510,7 +525,7 @@ impl Client {
                 resend: None,
                 watch: None,
             };
-            let _ = self.send_with(Op::Unwatch { sub }, waiter);
+            let _ = self.send_ref_with(OpRef::Owned(Op::Unwatch { sub }), waiter);
         }
     }
 }
@@ -537,76 +552,85 @@ impl Pending {
 }
 
 /// Makes `channel` the client's connection: subscribes its watches again and resends what may be
-/// resent. Returns the half the reader thread reads.
-fn adopt(inner: &Inner, channel: Channel, server: ServiceHello) -> Box<dyn Read + Send> {
-    let mut state = inner.lock();
-    state.codecs = server.codecs();
-    state.cap = server.packet_cap.min(DEFAULT_CAP);
-    state.hello = Some(server);
-    state.connects += 1;
-    state.subs.clear();
+/// resent. Returns the half the reader thread reads and its codec schema.
+fn adopt(inner: &Inner, channel: Channel, server: ServiceHello) -> (Box<dyn Read + Send>, Schema) {
+    let codecs = server.codecs();
+    let cap = server.packet_cap.min(DEFAULT_CAP);
+    let mut w = inner.lock_writer();
+    w.codecs = codecs.clone();
+    w.cap = cap;
     let mut link = Link {
         writer: channel.writer,
         close: channel.close,
     };
     let mut outgoing = Vec::new();
-    // Every watch the client still holds is subscribed again, under a new request id.
-    let watches: Vec<u64> = state.watches.keys().copied().collect();
-    for watch in watches {
-        let Some(entry) = state.watches.get_mut(&watch) else {
-            continue;
-        };
-        entry.sub = None;
-        let request = Request {
-            id: inner.id(),
-            session: entry.session.to_string(),
-            op: Op::Watch {
-                target: entry.target,
-                kinds: entry.kinds,
-            },
-        };
-        state.pending.insert(
-            request.id,
-            Waiter {
-                answer: None,
-                resend: None,
-                watch: Some(watch),
-            },
+    {
+        let mut state = inner.lock();
+        state.hello = Some(server);
+        state.connects += 1;
+        state.subs.clear();
+        // Every watch the client still holds is subscribed again, under a new request id.
+        let watches: Vec<u64> = state.watches.keys().copied().collect();
+        for watch in watches {
+            let Some(entry) = state.watches.get_mut(&watch) else {
+                continue;
+            };
+            entry.sub = None;
+            let id = inner.id();
+            let resend = Resend {
+                id,
+                session: Arc::clone(&entry.session),
+                op: ResendOp::Owned(Op::Watch {
+                    target: entry.target,
+                    kinds: entry.kinds,
+                }),
+            };
+            state.pending.insert(
+                id,
+                Waiter {
+                    answer: None,
+                    resend: None,
+                    watch: Some(watch),
+                },
+            );
+            outgoing.push(resend);
+        }
+        // What was in flight and may be sent twice goes out again, under its old id.
+        outgoing.extend(
+            state
+                .pending
+                .values()
+                .filter_map(|waiter| waiter.resend.clone()),
         );
-        outgoing.push(request);
     }
-    // What was in flight and may be sent twice goes out again, under its old id.
-    outgoing.extend(
-        state
-            .pending
-            .values()
-            .filter_map(|waiter| waiter.resend.clone()),
-    );
-    let (codecs, cap) = (state.codecs.clone(), state.cap);
+    let mut out = Writer::reusing_framed(std::mem::take(&mut w.buf));
     for request in outgoing {
-        let sent = ClientMsg::Request(request)
-            .encode(&codecs)
-            .ok()
-            .is_some_and(|body| write_packet(&mut link.writer, &body, cap).is_ok());
+        out.buf.clear();
+        out.buf.extend_from_slice(&[0u8; 4]);
+        let sent = request.encode_into(&mut out, &w.codecs).is_ok()
+            && write_framed_packet(&mut link.writer, &mut out.buf, cap).is_ok();
         if !sent {
             // The reader finds the connection closed and starts over.
             (link.close)();
             break;
         }
     }
-    state.link = Some(link);
-    channel.reader
+    if out.buf.capacity() <= KEPT_WRITE_BUF {
+        w.buf = out.buf;
+    }
+    w.link = Some(link);
+    inner.connected.store(true, Ordering::Release);
+    (channel.reader, codecs)
 }
 
 /// The reader thread: delivers answers and events, and reconnects for as long as it is asked to.
-fn read_loop(inner: &Arc<Inner>, mut reader: Box<dyn Read + Send>) {
+fn read_loop(inner: &Arc<Inner>, mut reader: Box<dyn Read + Send>, mut codecs: Schema) {
     let mut buf = Vec::new();
     let mut backoff = Backoff::new();
     loop {
         // Set when the server refuses the connection itself: see `CONNECTION`.
         let mut refusal = None;
         while read_packet(&mut reader, DEFAULT_CAP, &mut buf).is_ok() {
-            let codecs = inner.lock().codecs.clone();
             match ServerMsg::decode(&buf, &codecs) {
                 Ok(ServerMsg::Response(Response {
                     id: CONNECTION,
@@ -642,7 +666,7 @@ fn read_loop(inner: &Arc<Inner>, mut reader: Box<dyn Read + Send>) {
                 continue;
             };
             backoff.succeeded();
-            reader = adopt(inner, channel, server);
+            (reader, codecs) = adopt(inner, channel, server);
             break;
         }
     }
@@ -653,36 +677,50 @@ fn read_loop(inner: &Arc<Inner>, mut reader: Box<dyn Read + Send>) {
 /// the server would refuse it again.
 fn drop_link(inner: &Inner, refusal: Option<ServiceError>) {
     let keep = inner.keeps_trying() && refusal.is_none();
-    let mut state = inner.lock();
-    if let Some(link) = state.link.take() {
+    inner.connected.store(false, Ordering::Release);
+    let link = inner.lock_writer().link.take();
+    if let Some(link) = link {
         (link.close)();
     }
-    state.subs.clear();
-    state.pending.retain(|_, waiter| {
-        if keep && waiter.resend.is_some() {
-            return true;
-        }
-        if let Some(answer) = waiter.answer.take() {
-            let error = match (&refusal, &waiter.resend) {
-                (Some(refused), _) => ClientError::Service(refused.clone()),
-                (None, Some(_)) => ClientError::Disconnected,
-                (None, None) => ClientError::UnknownDelivery,
-            };
-            let _ = answer.send(Err(error));
-        }
-        false
-    });
+    let mut settled = Vec::new();
+    {
+        let mut state = inner.lock();
+        state.subs.clear();
+        state.pending.retain(|_, waiter| {
+            if keep && waiter.resend.is_some() {
+                return true;
+            }
+            if let Some(answer) = waiter.answer.take() {
+                let error = match (&refusal, &waiter.resend) {
+                    (Some(refused), _) => ClientError::Service(refused.clone()),
+                    (None, Some(_)) => ClientError::Disconnected,
+                    (None, None) => ClientError::UnknownDelivery,
+                };
+                settled.push((answer, error));
+            }
+            false
+        });
+    }
+    for (target, error) in settled {
+        target.deliver(Err(error));
+    }
 }
 
 /// The client stops for good: every watch stream ends and nothing stays pending.
 fn end(inner: &Inner) {
-    let mut state = inner.lock();
-    state.watches.clear();
-    state.subs.clear();
-    for (_, mut waiter) in state.pending.drain() {
-        if let Some(answer) = waiter.answer.take() {
-            let _ = answer.send(Err(ClientError::Disconnected));
+    let mut settled = Vec::new();
+    {
+        let mut state = inner.lock();
+        state.watches.clear();
+        state.subs.clear();
+        for (_, mut waiter) in state.pending.drain() {
+            if let Some(answer) = waiter.answer.take() {
+                settled.push(answer);
+            }
         }
+    }
+    for target in settled {
+        target.deliver(Err(ClientError::Disconnected));
     }
 }
 
@@ -691,28 +729,31 @@ fn end(inner: &Inner) {
 const CONNECTION: u64 = 0;
 
 fn answer(inner: &Inner, response: Response) {
-    let mut state = inner.lock();
-    let Some(mut waiter) = state.pending.remove(&response.id) else {
-        return;
-    };
-    if let Some(watch) = waiter.watch {
-        match &response.result {
-            Ok(Reply::Watching { sub }) => {
-                // Recorded before the caller hears of it, and before the next packet is read, so
-                // no event of this subscription can arrive unknown.
-                if let Some(entry) = state.watches.get_mut(&watch) {
-                    entry.sub = Some(*sub);
-                    state.subs.insert(*sub, watch);
+    let target = {
+        let mut state = inner.lock();
+        let Some(mut waiter) = state.pending.remove(&response.id) else {
+            return;
+        };
+        if let Some(watch) = waiter.watch {
+            match &response.result {
+                Ok(Reply::Watching { sub }) => {
+                    // Recorded before the caller hears of it, and before the next packet is read, so
+                    // no event of this subscription can arrive unknown.
+                    if let Some(entry) = state.watches.get_mut(&watch) {
+                        entry.sub = Some(*sub);
+                        state.subs.insert(*sub, watch);
+                    }
+                }
+                // The server no longer has what the watch followed. Its stream ends.
+                _ => {
+                    state.watches.remove(&watch);
                 }
             }
-            // The server no longer has what the watch followed. Its stream ends.
-            _ => {
-                state.watches.remove(&watch);
-            }
         }
-    }
-    if let Some(answer) = waiter.answer.take() {
-        let _ = answer.send(response.result.map_err(ClientError::Service));
+        waiter.answer.take()
+    };
+    if let Some(target) = target {
+        target.deliver(response.result.map_err(ClientError::Service));
     }
 }
 

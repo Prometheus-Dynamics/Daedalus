@@ -4,7 +4,7 @@
 
 use crate::Schema;
 use crate::WireError;
-use crate::codec::Reader;
+use crate::codec::{Reader, Writer};
 
 use super::{ClientMsg, Op, OpKind, Request, RunId, SESSION_CAP, ServiceHello, TypedValue, kind};
 
@@ -32,6 +32,10 @@ pub enum OpRef<'a> {
         run: RunId,
         port: &'a str,
     },
+    Peek {
+        run: RunId,
+        port: &'a str,
+    },
     Owned(Op),
 }
 
@@ -41,8 +45,37 @@ impl OpRef<'_> {
             OpRef::Feed { .. } => OpKind::Feed,
             OpRef::Step { .. } => OpKind::Step,
             OpRef::Take { .. } => OpKind::Take,
+            OpRef::Peek { .. } => OpKind::Peek,
             OpRef::Owned(op) => op.kind(),
         }
+    }
+
+    pub(crate) fn encode(&self, out: &mut Writer, codecs: &Schema) -> Result<(), WireError> {
+        match self {
+            OpRef::Feed { run, port, value } => {
+                out.u8(OpKind::Feed as u8);
+                out.u64(*run);
+                out.str(port)?;
+                value.encode(out, codecs)?;
+            }
+            OpRef::Step { run, count } => {
+                out.u8(OpKind::Step as u8);
+                out.u64(*run);
+                out.u32(*count);
+            }
+            OpRef::Take { run, port } => {
+                out.u8(OpKind::Take as u8);
+                out.u64(*run);
+                out.str(port)?;
+            }
+            OpRef::Peek { run, port } => {
+                out.u8(OpKind::Peek as u8);
+                out.u64(*run);
+                out.str(port)?;
+            }
+            OpRef::Owned(op) => op.encode(out, codecs)?,
+        }
+        Ok(())
     }
 }
 
@@ -60,6 +93,10 @@ impl RequestRef<'_> {
                 count: *count,
             },
             OpRef::Take { run, port } => Op::Take {
+                run: *run,
+                port: (*port).to_owned(),
+            },
+            OpRef::Peek { run, port } => Op::Peek {
                 run: *run,
                 port: (*port).to_owned(),
             },
@@ -81,8 +118,8 @@ pub enum ClientMsgRef<'a> {
 }
 
 impl ClientMsg {
-    /// Reads a message as [`ClientMsg::decode`] does, keeping a feed's, step's or take's names
-    /// in `body`. Nothing is served until the whole request has been read, so a request that
+    /// Reads a message as [`ClientMsg::decode`] does, keeping a feed's, step's, take's or peek's
+    /// names in `body`. Nothing is served until the whole request has been read, so a request that
     /// fails to decode changes nothing.
     pub fn decode_ref<'a>(body: &'a [u8], codecs: &Schema) -> Result<ClientMsgRef<'a>, WireError> {
         let mut input = Reader::new(body);
@@ -113,6 +150,13 @@ impl ClientMsg {
                     OpKind::Take => {
                         input.u8()?;
                         OpRef::Take {
+                            run: input.u64()?,
+                            port: input.str_ref()?,
+                        }
+                    }
+                    OpKind::Peek => {
+                        input.u8()?;
+                        OpRef::Peek {
                             run: input.u64()?,
                             port: input.str_ref()?,
                         }

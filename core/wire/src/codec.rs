@@ -24,6 +24,14 @@ impl Writer {
         Writer { buf, pad: 0 }
     }
 
+    /// A writer into `buf` with four leading header bytes reserved for
+    /// [`crate::write_framed_packet`], avoiding a stack copy when writing the packet.
+    pub fn reusing_framed(mut buf: Vec<u8>) -> Writer {
+        buf.clear();
+        buf.extend_from_slice(&[0u8; 4]);
+        Writer { buf, pad: 0 }
+    }
+
     /// A writer that ends every record with `pad` bytes a reader of this version doesn't know:
     /// what a message from a later version looks like to it.
     #[doc(hidden)]

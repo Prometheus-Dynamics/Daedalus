@@ -444,20 +444,41 @@ impl OpKind {
 
     /// The op a request names. One this side doesn't have is refused as that, so a server
     /// answers "unsupported" and names it.
+    #[inline]
     pub fn from_byte(byte: u8) -> Result<OpKind, WireError> {
-        OpKind::ALL
-            .into_iter()
-            .find(|kind| *kind as u8 == byte)
-            .ok_or(WireError::UnknownOp(byte))
+        match byte {
+            1 => Ok(OpKind::LoadPlugin),
+            2 => Ok(OpKind::PutGraph),
+            3 => Ok(OpKind::PatchGraph),
+            4 => Ok(OpKind::Plan),
+            5 => Ok(OpKind::Start),
+            6 => Ok(OpKind::Feed),
+            7 => Ok(OpKind::Step),
+            8 => Ok(OpKind::Take),
+            9 => Ok(OpKind::Watch),
+            10 => Ok(OpKind::Unwatch),
+            11 => Ok(OpKind::Reload),
+            12 => Ok(OpKind::Cancel),
+            13 => Ok(OpKind::Stop),
+            14 => Ok(OpKind::Inspect),
+            15 => Ok(OpKind::Cache),
+            16 => Ok(OpKind::Trace),
+            17 => Ok(OpKind::Ping),
+            18 => Ok(OpKind::MakePlan),
+            19 => Ok(OpKind::PutPlan),
+            20 => Ok(OpKind::TakeOutPlugin),
+            21 => Ok(OpKind::DeleteGraph),
+            22 => Ok(OpKind::RenameGraph),
+            23 => Ok(OpKind::Peek),
+            _ => Err(WireError::UnknownOp(byte)),
+        }
     }
 
     /// The op a list names, where one this side doesn't have is still an entry:
     /// [`OpKind::Other`].
+    #[inline]
     pub fn named(byte: u8) -> OpKind {
-        OpKind::ALL
-            .into_iter()
-            .find(|kind| *kind as u8 == byte)
-            .unwrap_or(OpKind::Other)
+        OpKind::from_byte(byte).unwrap_or(OpKind::Other)
     }
 
     /// True when sending the op twice does what sending it once does, so a client may resend it
