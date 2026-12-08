@@ -5,4 +5,4 @@ edition = "2024"
 
 # From the allowed repository and revision, but not one of the three crates.
 [dependencies]
-lemnos-client = { git = "https://github.com/Prometheus-Dynamics/Lemnos", rev = "daa163ae4a8546c7e686d8f2eee62a2807c239b4" }
+lemnos-client = { git = "https://github.com/Prometheus-Dynamics/Lemnos", rev = "1a2d0373bb64b4e3acdcb91f28f89a82308d043e" }

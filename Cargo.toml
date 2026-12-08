@@ -15,7 +15,7 @@ resolver = "3"
 edition = "2024"
 version = "3.0.1-dev"
 license = "GPL-2.0-or-later"
-rust-version = "1.100.1"
+rust-version = "1.100"
 repository = "https://github.com/Prometheus-Dynamics/Daedalus"
 
 [workspace.dependencies]
@@ -31,8 +31,8 @@ embedded-hal = "1.0.0"
 libc = "0.2"
 # Shared memory for process workers, at the revision the rest of the stack pins. These crates
 # depend on nothing but libc; scripts/boundaries.py allows them from that repository.
-shm-fdpass = { git = "https://github.com/Prometheus-Dynamics/Lemnos", rev = "daa163ae4a8546c7e686d8f2eee62a2807c239b4" }
-shm-ring-buffers = { git = "https://github.com/Prometheus-Dynamics/Lemnos", rev = "daa163ae4a8546c7e686d8f2eee62a2807c239b4" }
+shm-fdpass = { git = "https://github.com/Prometheus-Dynamics/Lemnos", rev = "1a2d0373bb64b4e3acdcb91f28f89a82308d043e" }
+shm-ring-buffers = { git = "https://github.com/Prometheus-Dynamics/Lemnos", rev = "1a2d0373bb64b4e3acdcb91f28f89a82308d043e" }
 libloading = "0.9.1"
 listenfd = "1.0.2"
 panic-halt = "1.0.0"
