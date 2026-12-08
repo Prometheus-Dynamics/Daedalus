@@ -12,19 +12,29 @@ daedalus = { path = "../../../core/daedalus", features = ["std"] }
 daedalus-abi = { path = "../../../core/abi", features = ["count-alloc", "test-run"] }
 daedalus-backend = { path = "../../../core/backend" }
 daedalus-backend-process = { path = "../../../backends/process" }
+daedalus-client = { path = "../../../core/client", features = ["json"] }
 daedalus-cpu = { path = "../../../backends/cpu" }
 daedalus-cpu-author = { path = "../../../backends/cpu-author" }
+daedalus-graph = { path = "../../../core/graph" }
+daedalus-host = { path = "../../../core/host", features = ["std", "planner", "listen"] }
 daedalus-lang-rust = { path = "../../../languages/rust" }
 daedalus-macros = { path = "../../../core/macros" }
+daedalus-planner = { path = "../../../core/planner" }
+daedalus-process-shm = { path = "../../../backends/process-shm" }
 daedalus-registry = { path = "../../../core/registry" }
 daedalus-runner = { path = "../../../core/runner" }
 daedalus-types = { path = "../../../core/types" }
+daedalus-value = { path = "../../../core/value" }
 daedalus-wire = { path = "../../../core/wire" }
 daedalus-worker-conformance = { path = "../worker-conformance" }
 
 [[bin]]
 name = "daedalus-sweep-worker"
 path = "src/bin/sweep-worker.rs"
+
+[[bin]]
+name = "daedalus-perf-campaign"
+path = "src/bin/perf_campaign.rs"
 
 [lints]
 workspace = true
