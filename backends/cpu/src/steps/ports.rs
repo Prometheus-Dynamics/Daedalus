@@ -338,6 +338,7 @@ pub fn take<T: Send + 'static>(
 }
 
 #[cfg(feature = "alloc")]
+#[inline]
 fn take_shared<T: 'static>(cell: &mut Slot, kind: Kind<T>) -> Option<T> {
     match Arc::try_unwrap(take_typed::<T>(cell)?) {
         Ok(value) => Some(value),

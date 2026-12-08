@@ -104,7 +104,7 @@ impl Runner<'_> {
     ) -> Result<Fed, RunError> {
         let index = self.queue_index(slot)?;
         // Checked before any room is made, as `erased_raw` checks it again.
-        if (ops.type_id)() != core::any::Any::type_id(&*value) {
+        if ops.type_id != core::any::Any::type_id(&*value) {
             return Err(RunError::Untyped { slot });
         }
         let fed = self.room(slot)?;
@@ -199,6 +199,7 @@ pub const LENT: u32 = 1 << 1;
 /// Writes an owned payload into an output cell, releasing what the cell owned before. The cell
 /// must be one the step is writing: the view of an input owns nothing and must not be overwritten
 /// this way.
+#[inline]
 pub fn put(cell: &mut Slot, raw: Slot) {
     if cell.state == SlotState::Full as u32 {
         // SAFETY: a `Full` output cell owns its reference (a body writes one only through these
@@ -317,6 +318,7 @@ pub fn hand_on(cell: &mut Slot, out: &mut Slot) -> bool {
 /// Settles every output a step marked [`daedalus_abi::FORWARD_PENDING`]: each takes the value of
 /// the input its `len` names, by [`hand_on`]. A mark naming no full input leaves the output
 /// empty. `cells` are the step's inputs and then its outputs.
+#[inline]
 pub fn settle_forwards(cells: &mut [Slot], inputs: usize) {
     let (ins, outs) = cells.split_at_mut(inputs.min(cells.len()));
     for out in outs {

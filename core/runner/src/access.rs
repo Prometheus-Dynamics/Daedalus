@@ -19,13 +19,14 @@ use crate::values::LENT;
 /// A step may take any input. The cell of a slot with one reader holds the slot's reference, and
 /// that one moves. The cell of a slot that keeps its value for several is [`LENT`]: the step gets
 /// another reference, and the cell stays as it is.
+#[inline]
 pub fn take_typed<T: 'static>(slot: &mut Slot) -> Option<Arc<T>> {
     if slot.state != SlotState::Full as u32 || slot.owner != OwnerKind::Typed as u32 {
         return None;
     }
     // SAFETY: a full typed cell's `cap` was written by `typed_raw`, so it names this table.
     let ops = unsafe { typed_ops(slot.cap) };
-    if (ops.type_id)() != TypeId::of::<T>() {
+    if ops.type_id != TypeId::of::<T>() {
         return None;
     }
     let data = slot.data.cast::<T>().cast_const();

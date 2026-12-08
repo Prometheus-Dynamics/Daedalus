@@ -93,6 +93,7 @@ pub fn encode(value: Value, buf: &mut InlineCell) -> Result<Slot, Untyped> {
 
 /// Copies an inline value's bytes into `buf` and points the slot at them. Other kinds pass through.
 /// Used when a body's output moves into a queue, so the bytes outlive the step's own buffer.
+#[inline]
 pub fn place(mut slot: Slot, buf: &mut InlineCell) -> Slot {
     if slot.owner == kind_word(OwnerKind::Inline) {
         let len = slot.len.min(INLINE_BYTES);
@@ -257,7 +258,7 @@ mod typed {
     /// `cap` holds the address of one of these.
     pub struct TypedOps {
         /// Which `T` this table is for.
-        pub(crate) type_id: fn() -> core::any::TypeId,
+        pub(crate) type_id: core::any::TypeId,
         /// Drops the reference, and nothing else.
         pub(super) release: unsafe fn(*mut u8),
         /// Takes another reference, and nothing else.
@@ -270,7 +271,7 @@ mod typed {
 
     impl<T: Send + Sync + 'static> Ops<T> {
         const OPS: TypedOps = TypedOps {
-            type_id: core::any::TypeId::of::<T>,
+            type_id: core::any::TypeId::of::<T>(),
             release: release_typed::<T>,
             retain: retain_typed::<T>,
             rebuild: rebuild_typed::<T>,
@@ -310,6 +311,7 @@ mod typed {
     ///
     /// `cap` must have been written by [`typed_raw`] for a payload whose table this is.
     // SAFETY: the caller upholds the `# Safety` contract documented above.
+    #[inline]
     pub unsafe fn typed_ops(cap: usize) -> &'static TypedOps {
         // SAFETY: `typed_raw` wrote the address of a `'static` table, exposed with `as usize`.
         unsafe { &*ptr::with_exposed_provenance::<TypedOps>(cap) }
@@ -317,6 +319,7 @@ mod typed {
 
     /// The raw form of `value` for a slot of type `ty` in `space`. The reference moves into the
     /// slot, and the slot releases it.
+    #[inline]
     pub fn typed_raw<T: Send + Sync + 'static>(
         ty: TypeIndex,
         space: SpaceIndex,
@@ -350,7 +353,7 @@ mod typed {
         value: Arc<dyn Any + Send + Sync>,
         ops: &'static TypedOps,
     ) -> Result<Slot, Arc<dyn Any + Send + Sync>> {
-        if (ops.type_id)() != Any::type_id(&*value) {
+        if ops.type_id != Any::type_id(&*value) {
             return Err(value);
         }
         Ok(Slot {

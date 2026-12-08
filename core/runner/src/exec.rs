@@ -299,7 +299,9 @@ pub(crate) fn step_once<'t, E: Env<'t>>(
     };
     // An output the body marked to take an input's value as it is gets it now, before the
     // inputs are committed: the runner alone knows whether that reference is the step's to move.
-    crate::values::settle_forwards(&mut env.parts().0[..own_ports], meta.inputs.len as usize);
+    if meta.outputs.len != 0 {
+        crate::values::settle_forwards(&mut env.parts().0[..own_ports], meta.inputs.len as usize);
+    }
     if !fans.is_empty() && matches!(end, StepEnd::Done | StepEnd::Pending(_)) {
         let outputs = &mut env.parts().0[meta.inputs.len as usize..port_count(meta)];
         crate::fan::fill(fans, outputs);
@@ -417,9 +419,9 @@ pub(crate) fn load_cells<'t, E: Env<'t>>(env: &mut E, meta: StepMeta, retry: boo
         });
         env.parts().0[at] = head;
     }
-    for at in 0..meta.outputs.len as usize {
-        env.parts().0[output_at(meta, at)] = Slot::EMPTY;
-    }
+    let out_start = meta.inputs.len as usize;
+    let out_end = out_start + meta.outputs.len as usize;
+    env.parts().0[out_start..out_end].fill(Slot::EMPTY);
 }
 
 /// Drops every value queued on a disabled step's inputs, releasing each once.
@@ -483,22 +485,23 @@ fn publish<'t, E: Env<'t>>(
             cell.type_index = stamp.ty.0;
             cell.space = u32::from(stamp.space.0);
         }
-        let stored = match overflow {
+        let (stored, counted_reject) = match overflow {
             // SAFETY: `with_queue` holds what protects this queue, and this step is its producer.
-            None => env.with_queue(slot, |queue, parts| unsafe {
-                parts.publish(queue, cell, now, hide)
+            None => env.with_queue(slot, |queue, parts| {
+                let stored = unsafe { parts.publish(queue, cell, now, hide) };
+                let counted = if stored == Stored::Dropped && queue.counts_rejects {
+                    queue.rejected = queue.rejected.wrapping_add(1);
+                    true
+                } else {
+                    false
+                };
+                (stored, counted)
             }),
-            Some(_) => Stored::Full,
+            Some(_) => (Stored::Full, false),
         };
         if stored == Stored::Dropped {
             env.counters().dropped += 1;
-            let counted = env.with_queue(slot, |queue, _| {
-                if queue.counts_rejects {
-                    queue.rejected = queue.rejected.wrapping_add(1);
-                }
-                queue.counts_rejects
-            });
-            if counted {
+            if counted_reject {
                 env.counters().backpressure_events += 1;
             }
         }

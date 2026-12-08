@@ -255,7 +255,11 @@ mod with_alloc {
                     // A cell is refilled in place once the consumer has let go of it.
                     let cell = match pool.iter_mut().find(|cell| Arc::strong_count(cell) == 1) {
                         Some(cell) => {
-                            cell.put(value);
+                            if let Some(carried) = Arc::get_mut(cell) {
+                                carried.put_mut(value);
+                            } else {
+                                cell.put(value);
+                            }
                             Arc::clone(cell)
                         }
                         None => {

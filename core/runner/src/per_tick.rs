@@ -22,6 +22,7 @@ impl Runner<'_> {
 
     /// Ends a tick that did work: empties the per-tick slots, and makes the carried steps dirty
     /// for the next tick.
+    #[inline]
     pub(crate) fn end_tick(&mut self) {
         if self.any_per_tick {
             self.end_per_tick();
@@ -32,6 +33,8 @@ impl Runner<'_> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn end_per_tick(&mut self) {
         // A reader held back this tick keeps what waits for it.
         for step in 0..self.steps.len() {

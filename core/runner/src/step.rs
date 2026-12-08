@@ -87,23 +87,29 @@ pub struct Queue {
 
 impl Queue {
     /// The index in the shared storage of the oldest value.
+    #[inline]
     pub(crate) fn head_index(&self) -> usize {
         (self.base + self.head) as usize
     }
 
     /// The slot after the newest value, wrapping inside this queue's part.
+    #[inline]
     pub(crate) fn tail_index(&self) -> usize {
-        (self.base + (self.head + self.len) % self.cap) as usize
+        let sum = self.head + self.len;
+        let offset = if sum >= self.cap { sum - self.cap } else { sum };
+        (self.base + offset) as usize
     }
 
     /// Whether nothing more can be pushed: every place is taken, or the next one holds a hidden
     /// value, which has to be shown or taken back before anything goes after it.
+    #[inline]
     pub(crate) fn is_full(&self) -> bool {
         self.hidden || self.len == self.cap
     }
 
     /// Forgets the hidden value and gives its index, for the caller to release. None when there
     /// is none.
+    #[inline]
     pub(crate) fn take_hidden(&mut self) -> Option<usize> {
         if !self.hidden {
             return None;
@@ -127,27 +133,32 @@ impl Queue {
     }
 
     /// Drops the oldest value from the queue without releasing it, as a take does.
+    #[inline]
     pub(crate) fn pop_head(&mut self) {
         if self.len > 0 {
-            self.head = (self.head + 1) % self.cap;
+            let next = self.head + 1;
+            self.head = if next == self.cap { 0 } else { next };
             self.len -= 1;
             self.unconsumed = self.unconsumed.min(self.len);
         }
     }
 
     /// Appends `value`, which must not be full. Stamps it with the next version.
+    #[inline]
     pub(crate) fn push(&mut self, storage: &mut [Slot], value: Slot) {
         let at = self.tail_index();
         storage[at] = self.stamp(value);
     }
 
     /// Counts one more value, which the caller stores at `tail_index`. It keeps its version.
+    #[inline]
     pub(crate) fn count_replay(&mut self) {
         self.len += 1;
         self.unconsumed += 1;
     }
 
     /// Counts one more value, which the caller stores at `tail_index`, and stamps its version.
+    #[inline]
     pub(crate) fn stamp(&mut self, mut value: Slot) -> Slot {
         self.version = self.version.wrapping_add(1);
         value.version = self.version;
@@ -158,16 +169,19 @@ impl Queue {
 
     /// Whether a value stays in the queue after a step has read it, for the slot's other readers
     /// or for the next tick. Only a queue that pops gives its own reference to its reader.
+    #[inline]
     pub(crate) fn keeps(&self) -> bool {
         self.kind != Some(SlotKind::Fifo)
     }
 
     /// Removes the oldest value, as a commit does, according to how this slot is read.
+    #[inline]
     pub(crate) fn commit(&mut self) {
         match self.kind {
             Some(SlotKind::Fifo) => {
                 if self.len > 0 {
-                    self.head = (self.head + 1) % self.cap;
+                    let next = self.head + 1;
+                    self.head = if next == self.cap { 0 } else { next };
                     self.len -= 1;
                 }
                 self.unconsumed = self.unconsumed.saturating_sub(1).min(self.len);

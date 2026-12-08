@@ -28,6 +28,7 @@ pub fn drop_owned(slot: Slot) {
 }
 
 /// The `T` a typed cell holds, without taking it.
+#[inline]
 pub fn typed_view<T: 'static>(slot: &Slot) -> Option<&T> {
     if !is_full(slot) || slot.owner != OwnerKind::Typed as u32 {
         return None;
@@ -36,7 +37,7 @@ pub fn typed_view<T: 'static>(slot: &Slot) -> Option<&T> {
     let ops = unsafe { owned::typed_ops(slot.cap) };
     // SAFETY: the table says the payload is a `T`, and the holder of `slot` keeps its reference
     // for as long as the borrow of `slot` lasts.
-    ((ops.type_id)() == TypeId::of::<T>()).then(|| unsafe { &*slot.data.cast::<T>().cast_const() })
+    (ops.type_id == TypeId::of::<T>()).then(|| unsafe { &*slot.data.cast::<T>().cast_const() })
 }
 
 /// Another reference to what a typed cell holds, without taking it from the cell. For a step
@@ -144,6 +145,8 @@ pub struct Nested {
     scratch: Vec<Slot>,
     /// Which cells hold views, in the order `run` takes them.
     views: Vec<u32>,
+    /// Bitmask of view indices `< 64` for O(1) lookup without scanning `views`.
+    view_mask: u64,
 }
 
 // SAFETY: steps are `Send`, and the cells are only touched by whoever holds this exclusively.
@@ -156,17 +159,29 @@ impl Nested {
             .map(|s| s.reads.len() + s.writes.len())
             .max()
             .unwrap_or(0);
+        let mut view_mask = 0u64;
+        for &cell in &views {
+            if cell < 64 {
+                view_mask |= 1u64 << cell;
+            }
+        }
         Nested {
             steps,
             cells: vec![Slot::EMPTY; cells],
             inline: vec![[0; INLINE_BYTES]; cells],
             scratch: vec![Slot::EMPTY; scratch],
             views,
+            view_mask,
         }
     }
 
+    #[inline]
     fn is_view(&self, cell: usize) -> bool {
-        self.views.contains(&(cell as u32))
+        if cell < 64 {
+            (self.view_mask & (1u64 << cell)) != 0
+        } else {
+            self.views.contains(&(cell as u32))
+        }
     }
 
     fn run_one(&mut self, at: usize, cx: &mut StepCx) -> StepEnd {
@@ -314,6 +329,9 @@ impl Nested {
     /// Clears every cell, releasing outputs nobody took.
     pub fn reset(&mut self) {
         for at in 0..self.cells.len() {
+            if self.cells[at].state == SlotState::Empty as u32 {
+                continue;
+            }
             let slot = core::mem::replace(&mut self.cells[at], Slot::EMPTY);
             if !self.is_view(at) {
                 drop_owned(slot);
