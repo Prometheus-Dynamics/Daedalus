@@ -710,6 +710,9 @@ impl crate::stream::StreamHost for LoadedHost {
     ) -> Result<Option<daedalus_value::Value>, crate::HostError> {
         self.host.take_value(port)
     }
+    fn input_has_room(&self, port: &str) -> bool {
+        <crate::Host<'static> as crate::stream::StreamHost>::input_has_room(&self.host, port)
+    }
 }
 
 impl fmt::Debug for LoadedHost {

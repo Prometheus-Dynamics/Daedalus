@@ -32,7 +32,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::string::String;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use std::vec::Vec;
@@ -248,10 +248,10 @@ fn planner_op(op: OpKind) -> bool {
 /// One host, shared by every session of every listener opened on it.
 pub struct ServiceHost {
     pub(crate) engine: Mutex<Engine>,
-    pub(crate) runs: Mutex<BTreeMap<RunId, Arc<RunEntry>>>,
+    pub(crate) runs: RwLock<BTreeMap<RunId, Arc<RunEntry>>>,
     pub(crate) watchers: Mutex<Watchers>,
     watcher_total: Arc<AtomicUsize>,
-    watcher_outputs: Arc<AtomicUsize>,
+    watcher_all_outputs: Arc<AtomicUsize>,
     pub(crate) trace: Mutex<TraceRing>,
     sessions: Mutex<BTreeMap<u64, Arc<Session>>>,
     wakers: Mutex<Vec<Box<dyn Fn() + Send + Sync>>>,
@@ -322,7 +322,7 @@ impl ServiceHostBuilder {
 
     pub fn build(self) -> Arc<ServiceHost> {
         let watcher_total = Arc::new(AtomicUsize::new(0));
-        let watcher_outputs = Arc::new(AtomicUsize::new(0));
+        let watcher_all_outputs = Arc::new(AtomicUsize::new(0));
         Arc::new(ServiceHost {
             serves_plugins: self.plugins.is_some(),
             engine: Mutex::new(Engine {
@@ -337,13 +337,13 @@ impl ServiceHostBuilder {
                 #[cfg(feature = "planner")]
                 cache: PlanCache::new(self.options.plan_cache.max(1)),
             }),
-            runs: Mutex::new(BTreeMap::new()),
+            runs: RwLock::new(BTreeMap::new()),
             watchers: Mutex::new(Watchers::with_counters(
                 Arc::clone(&watcher_total),
-                Arc::clone(&watcher_outputs),
+                Arc::clone(&watcher_all_outputs),
             )),
             watcher_total,
-            watcher_outputs,
+            watcher_all_outputs,
             trace: Mutex::new(TraceRing::new()),
             sessions: Mutex::new(BTreeMap::new()),
             wakers: Mutex::new(Vec::new()),
@@ -364,6 +364,14 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // A dispatch that panicked is answered with an error, and the host goes on: what it held
     // is used as it was left.
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(crate) fn read_lock<T>(rw: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    rw.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(crate) fn write_lock<T>(rw: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    rw.write().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// An open listener. Dropping it does not close it: the host does, when it shuts down.
@@ -494,13 +502,13 @@ impl ServiceHost {
 
     /// How many runs the host holds.
     pub fn run_count(&self) -> usize {
-        lock(&self.runs).len()
+        read_lock(&self.runs).len()
     }
 
     /// How many requests are waiting for run `run`, or `None` for a run the host doesn't hold. A
     /// run that steps itself starts no tick while one is waiting.
     pub fn requests_waiting(&self, run: RunId) -> Option<usize> {
-        lock(&self.runs)
+        read_lock(&self.runs)
             .get(&run)
             .map(|entry| entry.requests_waiting())
     }
@@ -515,14 +523,14 @@ impl ServiceHost {
         self.watcher_total.load(Ordering::Acquire) != 0
     }
 
-    /// Lock-free check for whether any watch asks for `EventKinds::OUTPUT`.
-    pub(crate) fn has_output_watchers(&self) -> bool {
-        self.watcher_outputs.load(Ordering::Acquire) != 0
+    /// Lock-free check for whether any `WatchTarget::All` watch asks for `EventKinds::OUTPUT`.
+    pub(crate) fn has_all_output_watchers(&self) -> bool {
+        self.watcher_all_outputs.load(Ordering::Acquire) != 0
     }
 
     /// True once [`shutdown`](ServiceHost::shutdown) has been called.
     pub fn is_stopping(&self) -> bool {
-        self.stopping.load(Ordering::SeqCst)
+        self.stopping.load(Ordering::Acquire)
     }
 
     /// Listens on a unix socket at `path`.
@@ -638,11 +646,11 @@ impl ServiceHost {
     /// is told, and every session is closed once what it is owed is written. Returns how many
     /// runs were dropped.
     pub fn shutdown(&self) -> usize {
-        self.stopping.store(true, Ordering::SeqCst);
+        self.stopping.store(true, Ordering::Release);
         for wake in lock(&self.wakers).drain(..) {
             wake();
         }
-        let runs = std::mem::take(&mut *lock(&self.runs));
+        let runs = std::mem::take(&mut *write_lock(&self.runs));
         for entry in runs.values() {
             entry.cancel();
         }

@@ -20,6 +20,9 @@ pub(crate) fn spawn<R: Read + Send + 'static>(
 ) -> std::io::Result<(Packets, SyncSender<Vec<u8>>, JoinHandle<()>)> {
     let (packets_tx, packets_rx) = sync_channel::<Result<Vec<u8>, PacketError>>(4);
     let (recycle_tx, recycle_rx) = sync_channel::<Vec<u8>>(8);
+    for _ in 0..2 {
+        let _ = recycle_tx.try_send(Vec::with_capacity(512));
+    }
     let handle = thread::Builder::new()
         .name("daedalus-worker-read".into())
         .stack_size(PIPE_STACK)

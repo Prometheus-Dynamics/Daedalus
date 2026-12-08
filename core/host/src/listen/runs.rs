@@ -13,11 +13,12 @@ use daedalus_runner::{RunError, TickReport};
 use daedalus_value::Value;
 use daedalus_wire::service::{
     ErrorCode, FaultEvent, MetricRow, OutputEvent, PortInfo, RunBrief, RunId, RunInfo, RunState,
-    ServiceError, StartConfig, TelemetryInfo, TelemetryLevel, TelemetryRow, TypedValue,
+    ServiceError, StartConfig, SubId, TelemetryInfo, TelemetryLevel, TelemetryRow, TypedValue,
     telemetry_answer_len,
 };
 
 use super::lock;
+use super::session::Session;
 use super::values::{WireCodec, WireCodecs, unread};
 use crate::{Dir, HostError, Level, LoadedHost, Telemetry};
 
@@ -42,7 +43,7 @@ pub(crate) enum LatestSlot {
 /// reads without contending on `Run`.
 pub(crate) struct LatestState {
     pub(crate) generation: u64,
-    pub(crate) ports: Vec<OutputSlot>,
+    pub(crate) ports: Arc<[OutputSlot]>,
     pub(crate) values: Vec<Option<LatestSlot>>,
 }
 
@@ -52,7 +53,9 @@ pub(crate) struct LatestState {
 pub(crate) struct DriverScratch {
     raw_latest: Vec<(usize, Value)>,
     raw_events: Vec<(usize, Value)>,
+    encoded_latest: Vec<(usize, Captured)>,
     pub(crate) outputs: Vec<OutputEvent>,
+    pub(crate) watch_targets: Vec<(SubId, Arc<Session>)>,
 }
 
 /// The most ticks of overhead a run may keep, `StartConfig::overhead_window`. A window keeps one
@@ -75,8 +78,10 @@ pub(crate) struct Run {
     pub(crate) step_calls: u64,
     pub(crate) faults: u64,
     pub(crate) skipped: u64,
-    /// Output port table indices in the exact index order of `LatestState::ports`.
+    /// Output port table indices in the exact index order of `output_slots`.
     pub(crate) output_ports: Vec<usize>,
+    /// Shared immutable output port metadata/codecs so auto-step drivers encode outside `latest`.
+    pub(crate) output_slots: Arc<[OutputSlot]>,
     /// Bumped on every reload so captured indices never cross a reload boundary.
     pub(crate) output_generation: u64,
 }
@@ -93,6 +98,8 @@ pub(crate) struct RunEntry {
     pub(crate) plan_explain: Mutex<Option<String>>,
     /// Cached output port codecs and latest snapshots for non-destructive `peek`.
     pub(crate) latest: Mutex<LatestState>,
+    /// Live per-run `WatchTarget::Run(id)` output watcher count for lock-free fast path.
+    output_watchers: Arc<AtomicUsize>,
     /// True when this run is driven continuously by its background driver thread.
     pub(crate) auto_step: bool,
     cancel: CancelHandle,
@@ -122,21 +129,25 @@ pub(crate) struct RunEntry {
 fn collect_output_slots(
     host: &mut LoadedHost,
     codecs: &WireCodecs,
-) -> (Vec<usize>, Vec<OutputSlot>) {
+) -> (Vec<usize>, Arc<[OutputSlot]>) {
     let mut indices = Vec::new();
     let mut slots = Vec::new();
     for (port_index, name, type_key) in host.host().output_port_indices() {
-        let name = String::from(name);
-        let type_key = String::from(type_key);
-        let codec = codecs.get(&type_key);
         indices.push(port_index);
         slots.push(OutputSlot {
-            name,
-            type_key,
-            codec,
+            name: String::from(name),
+            type_key: String::from(type_key),
+            codec: codecs.get(type_key),
         });
     }
-    (indices, slots)
+    (indices, Arc::from(slots))
+}
+
+fn captured_reply(captured: &Captured) -> Result<Option<TypedValue>, ServiceError> {
+    match captured {
+        Ok(typed) => Ok(Some(typed.clone())),
+        Err(words) => Err(ServiceError::new(ErrorCode::ValueType, words.clone())),
+    }
 }
 
 fn read_slot(slot: &OutputSlot, value: &Value) -> Option<Captured> {
@@ -199,9 +210,10 @@ impl RunEntry {
             plan_explain: Mutex::new(plan_explain),
             latest: Mutex::new(LatestState {
                 generation: 0,
-                ports: output_slots,
+                ports: Arc::clone(&output_slots),
                 values,
             }),
+            output_watchers: Arc::new(AtomicUsize::new(0)),
             auto_step,
             cancel,
             cancelled: AtomicBool::new(false),
@@ -225,14 +237,24 @@ impl RunEntry {
                 faults: 0,
                 skipped: 0,
                 output_ports,
+                output_slots,
                 output_generation: 0,
             }),
         }
     }
 
+    pub(crate) fn output_watchers_counter(&self) -> Arc<AtomicUsize> {
+        Arc::clone(&self.output_watchers)
+    }
+
+    pub(crate) fn has_output_watchers(&self) -> bool {
+        self.output_watchers.load(Ordering::Acquire) != 0
+    }
+
     pub(crate) fn refresh_output_ports(&self, run: &mut Run, codecs: &WireCodecs) {
         let (ports, slots) = collect_output_slots(&mut run.host, codecs);
         run.output_ports = ports;
+        run.output_slots = Arc::clone(&slots);
         run.output_generation = run.output_generation.wrapping_add(1);
         let mut latest = lock(&self.latest);
         latest.generation = run.output_generation;
@@ -255,8 +277,12 @@ impl RunEntry {
         self.wake_gen.fetch_add(1, Ordering::SeqCst);
         if self.driver_sleeping.load(Ordering::SeqCst) {
             let _guard = lock(&self.wake_lock);
-            self.wake_cv.notify_all();
+            self.wake_cv.notify_one();
         }
+    }
+
+    pub(crate) fn wake_gen(&self) -> u64 {
+        self.wake_gen.load(Ordering::Acquire)
     }
 
     /// Waits until [`wake`](Self::wake) advances the generation past `*seen`, or `timeout` elapses.
@@ -270,7 +296,7 @@ impl RunEntry {
         self.driver_sleeping.store(true, Ordering::SeqCst);
         let current = self.wake_gen.load(Ordering::SeqCst);
         if current != *seen {
-            self.driver_sleeping.store(false, Ordering::SeqCst);
+            self.driver_sleeping.store(false, Ordering::Release);
             *seen = current;
             return;
         }
@@ -278,20 +304,20 @@ impl RunEntry {
             .wake_cv
             .wait_timeout(guard, timeout)
             .unwrap_or_else(|poison| poison.into_inner());
-        self.driver_sleeping.store(false, Ordering::SeqCst);
-        *seen = self.wake_gen.load(Ordering::SeqCst);
+        self.driver_sleeping.store(false, Ordering::Release);
+        *seen = self.wake_gen.load(Ordering::Acquire);
     }
 
     /// Asks the background driver thread to exit without cancelling the run.
     pub(crate) fn pause_driver(&self) {
-        self.driver_paused.store(true, Ordering::SeqCst);
+        self.driver_paused.store(true, Ordering::Release);
         self.wake();
     }
 
     pub(crate) fn driver_should_stop(&self) -> bool {
-        self.driver_paused.load(Ordering::SeqCst)
-            || self.cancelled.load(Ordering::SeqCst)
-            || self.stopped.load(Ordering::SeqCst)
+        self.driver_paused.load(Ordering::Acquire)
+            || self.cancelled.load(Ordering::Acquire)
+            || self.stopped.load(Ordering::Acquire)
     }
 
     /// Waits for the background driver thread (if any) to exit.
@@ -313,9 +339,9 @@ impl RunEntry {
     }
 
     pub(crate) fn state(&self) -> RunState {
-        if self.stopped.load(Ordering::SeqCst) {
+        if self.stopped.load(Ordering::Acquire) {
             RunState::Stopped
-        } else if self.cancelled.load(Ordering::SeqCst) {
+        } else if self.cancelled.load(Ordering::Acquire) {
             RunState::Cancelled
         } else {
             RunState::Running
@@ -340,13 +366,13 @@ impl RunEntry {
     /// Cancels the run. A tick in progress stops at its next step boundary, and a body that
     /// checks for a cancel stops sooner. The run takes no more feeds or steps.
     pub(crate) fn cancel(&self) {
-        self.cancelled.store(true, Ordering::SeqCst);
+        self.cancelled.store(true, Ordering::Release);
         self.cancel.cancel();
         self.wake();
     }
 
     pub(crate) fn mark_stopped(&self) {
-        self.stopped.store(true, Ordering::SeqCst);
+        self.stopped.store(true, Ordering::Release);
         self.wake();
     }
 
@@ -364,7 +390,7 @@ impl RunEntry {
         {
             // Under the gate's lock, so a driver between its check and its wait can't miss it.
             let _gate = lock(&self.gate);
-            self.gate_cv.notify_all();
+            self.gate_cv.notify_one();
         }
         run
     }
@@ -452,27 +478,31 @@ impl RunEntry {
                 scratch.raw_latest.push((idx, value));
             }
         }
-        // Release `self.run` before any codec encoding so waiting requests never stall behind
-        // output serialization.
+        let slots = watched.then(|| Arc::clone(&run.output_slots));
         drop(run);
 
-        if watched {
-            if !scratch.raw_events.is_empty() {
+        if let Some(slots) = slots
+            && !scratch.raw_events.is_empty()
+        {
+            scratch.encoded_latest.clear();
+            for (idx, value) in scratch.raw_events.drain(..) {
+                let Some(slot) = slots.get(idx) else { continue };
+                if let Some(captured) = read_slot(slot, &value) {
+                    scratch.encoded_latest.push((idx, captured.clone()));
+                    scratch.outputs.push(OutputEvent {
+                        run: self.id,
+                        tick,
+                        port: slot.name.clone(),
+                        value: captured,
+                    });
+                }
+            }
+            if !scratch.encoded_latest.is_empty() {
                 let mut latest = lock(&self.latest);
                 if latest.generation == generation {
-                    for (idx, value) in scratch.raw_events.drain(..) {
-                        let Some(slot) = latest.ports.get(idx) else {
-                            continue;
-                        };
-                        if let Some(captured) = read_slot(slot, &value) {
-                            let port = slot.name.clone();
-                            latest.values[idx] = Some(LatestSlot::Encoded(captured.clone()));
-                            scratch.outputs.push(OutputEvent {
-                                run: self.id,
-                                tick,
-                                port,
-                                value: captured,
-                            });
+                    for (idx, captured) in scratch.encoded_latest.drain(..) {
+                        if let Some(cell) = latest.values.get_mut(idx) {
+                            *cell = Some(LatestSlot::Encoded(captured));
                         }
                     }
                 }
@@ -491,37 +521,46 @@ impl RunEntry {
     }
 
     /// Reads the latest value for `port` on an auto-stepping run without touching `self.run`,
-    /// lazily encoding a raw snapshot once and caching the result for concurrent readers.
+    /// lazily encoding a raw snapshot outside `self.latest` and caching the result for readers.
     pub(crate) fn peek_auto(&self, port: &str) -> Result<Option<TypedValue>, ServiceError> {
-        let mut latest = lock(&self.latest);
-        let Some(idx) = latest.ports.iter().position(|slot| slot.name == port) else {
-            return Err(ServiceError::new(
-                ErrorCode::UnknownPort,
-                std::format!("run {} has no output port `{port}`", self.id),
-            ));
-        };
-        if latest.ports[idx].codec.is_none() {
-            return Err(ServiceError::new(
-                ErrorCode::Unsupported,
-                std::format!(
-                    "port `{port}` carries `{}`, which has no wire codec",
-                    latest.ports[idx].type_key
-                ),
-            ));
-        }
-        let encoded = match latest.values[idx].take() {
-            None => return Ok(None),
-            Some(LatestSlot::Encoded(captured)) => captured,
-            Some(LatestSlot::Raw(raw)) => {
-                // `codec` was checked `Some` above.
-                read_slot(&latest.ports[idx], &raw).expect("codec checked above")
+        let (idx, generation, slots, raw) = {
+            let mut latest = lock(&self.latest);
+            let Some(idx) = latest.ports.iter().position(|slot| slot.name == port) else {
+                return Err(ServiceError::new(
+                    ErrorCode::UnknownPort,
+                    std::format!("run {} has no output port `{port}`", self.id),
+                ));
+            };
+            if latest.ports[idx].codec.is_none() {
+                return Err(ServiceError::new(
+                    ErrorCode::Unsupported,
+                    std::format!(
+                        "port `{port}` carries `{}`, which has no wire codec",
+                        latest.ports[idx].type_key
+                    ),
+                ));
+            }
+            match latest.values[idx].take() {
+                None => return Ok(None),
+                Some(LatestSlot::Encoded(captured)) => {
+                    let reply = captured_reply(&captured);
+                    latest.values[idx] = Some(LatestSlot::Encoded(captured));
+                    return reply;
+                }
+                Some(LatestSlot::Raw(raw)) => {
+                    (idx, latest.generation, Arc::clone(&latest.ports), raw)
+                }
             }
         };
-        let reply = match &encoded {
-            Ok(typed) => Ok(Some(typed.clone())),
-            Err(words) => Err(ServiceError::new(ErrorCode::ValueType, words.clone())),
-        };
-        latest.values[idx] = Some(LatestSlot::Encoded(encoded));
+        let encoded = read_slot(&slots[idx], &raw).expect("codec checked above");
+        let reply = captured_reply(&encoded);
+        let mut latest = lock(&self.latest);
+        if latest.generation == generation
+            && let Some(cell) = latest.values.get_mut(idx)
+            && cell.is_none()
+        {
+            *cell = Some(LatestSlot::Encoded(encoded));
+        }
         reply
     }
 

@@ -4,6 +4,7 @@
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::string::{String, ToString};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::sync::{Arc, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -18,10 +19,16 @@ pub(crate) fn move_inputs<H: StreamHost>(host: &mut H, shared: &Shared) -> bool 
     let mut moved = false;
     for (name, port) in &shared.inputs {
         if let Some(value) = port.pop() {
-            match host.feed(name, copy_of(&value)) {
-                Ok(_) => moved = true,
-                Err(HostError::Full { .. }) => port.unpop(value),
-                Err(_) => {}
+            if host.input_has_room(name) {
+                if host.feed(name, value).is_ok() {
+                    moved = true;
+                }
+            } else {
+                match host.feed(name, copy_of(&value)) {
+                    Ok(_) => moved = true,
+                    Err(HostError::Full { .. }) => port.unpop(value),
+                    Err(_) => {}
+                }
             }
         }
     }
@@ -122,7 +129,7 @@ impl<H: StreamHost> StreamGraphWorker<H> {
 
     fn request_stop(&self) {
         self.shared.lock().stop = true;
-        self.shared.wake.notify_all();
+        self.shared.wake.notify_one();
     }
 
     /// Stops the worker and waits for it, however long the current body takes.
@@ -158,7 +165,7 @@ impl<H> Drop for StreamGraphWorker<H> {
     fn drop(&mut self) {
         if self.thread.is_some() {
             self.shared.lock().stop = true;
-            self.shared.wake.notify_all();
+            self.shared.wake.notify_one();
         }
     }
 }
@@ -177,6 +184,7 @@ fn run<H: StreamHost>(mut host: H, shared: &Shared, config: StreamWorkerConfig) 
                 return host;
             }
             lifecycle.work = false;
+            shared.work.store(false, Ordering::SeqCst);
         }
         let moved_in = move_inputs(&mut host, shared);
         let tick = catch_unwind(AssertUnwindSafe(|| host.step()));
@@ -204,16 +212,26 @@ fn run<H: StreamHost>(mut host: H, shared: &Shared, config: StreamWorkerConfig) 
         if lifecycle.stop {
             return host;
         }
-        if !moved_in && !moved_out && !lifecycle.work && !failed {
-            let (next, _) = shared
-                .wake
-                .wait_timeout_while(lifecycle, config.idle_sleep, |lifecycle| {
-                    !lifecycle.work
-                        && !lifecycle.stop
-                        && lifecycle.state != StreamGraphState::Paused
-                })
-                .unwrap_or_else(PoisonError::into_inner);
-            drop(next);
+        if !moved_in
+            && !moved_out
+            && !lifecycle.work
+            && !shared.work.load(Ordering::SeqCst)
+            && !failed
+        {
+            shared.sleeping.store(true, Ordering::SeqCst);
+            if !shared.work.load(Ordering::SeqCst) {
+                let (next, _) = shared
+                    .wake
+                    .wait_timeout_while(lifecycle, config.idle_sleep, |lifecycle| {
+                        !lifecycle.work
+                            && !shared.work.load(Ordering::SeqCst)
+                            && !lifecycle.stop
+                            && lifecycle.state != StreamGraphState::Paused
+                    })
+                    .unwrap_or_else(PoisonError::into_inner);
+                drop(next);
+            }
+            shared.sleeping.store(false, Ordering::Release);
         }
     }
 }

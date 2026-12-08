@@ -7,6 +7,7 @@ mod output;
 pub(crate) mod worker;
 
 use std::string::String;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use std::vec::Vec;
@@ -107,6 +108,12 @@ pub trait StreamHost: Send + 'static {
     fn feed(&mut self, port: &str, value: Value) -> Result<FeedOutcome, HostError>;
     fn step(&mut self) -> Result<TickReport, HostError>;
     fn take_value(&mut self, port: &str) -> Result<Option<Value>, HostError>;
+
+    /// True when feeding `port` will not return [`HostError::Full`], allowing the worker to move
+    /// the value directly without cloning it first.
+    fn input_has_room(&self, _port: &str) -> bool {
+        false
+    }
 }
 
 impl StreamHost for Host<'static> {
@@ -119,6 +126,16 @@ impl StreamHost for Host<'static> {
     fn take_value(&mut self, port: &str) -> Result<Option<Value>, HostError> {
         Host::take_value(self, port)
     }
+    fn input_has_room(&self, port: &str) -> bool {
+        let Ok(spec) = self.input(port) else {
+            return false;
+        };
+        let Some(queue) = self.runner.queue(spec.slot) else {
+            return false;
+        };
+        !queue.hidden
+            && (queue.len < queue.cap || queue.pressure != daedalus_value::Pressure::BufferAll)
+    }
 }
 
 /// State shared between the handles, the graph and the worker.
@@ -127,6 +144,10 @@ pub(crate) struct Shared {
     pub(crate) outputs: Vec<(String, Arc<OutputPort>)>,
     pub(crate) state: Mutex<Lifecycle>,
     pub(crate) wake: Condvar,
+    /// Lock-free work indicator paired with `sleeping` (Dekker pair) so `kick()` skips taking
+    /// `state` and calling `notify_one()` while the worker is already running.
+    pub(crate) work: AtomicBool,
+    pub(crate) sleeping: AtomicBool,
     /// Readiness for the drive loops: set by every feed, cleared when it is taken.
     pub(crate) signal: Arc<InboundSignal>,
 }
@@ -148,13 +169,17 @@ impl Shared {
 
     /// Tells the worker there may be something to do.
     pub(crate) fn kick(&self) {
-        self.lock().work = true;
-        self.wake.notify_all();
+        self.work.store(true, Ordering::SeqCst);
+        if self.sleeping.load(Ordering::SeqCst) {
+            let mut guard = self.lock();
+            guard.work = true;
+            self.wake.notify_one();
+        }
     }
 
     fn set_state(&self, state: StreamGraphState) {
         self.lock().state = state;
-        self.wake.notify_all();
+        self.wake.notify_one();
     }
 }
 
@@ -179,6 +204,8 @@ impl<H: StreamHost> StreamGraph<H> {
                 .collect(),
             state: Mutex::new(Lifecycle::default()),
             wake: Condvar::new(),
+            work: AtomicBool::new(false),
+            sleeping: AtomicBool::new(false),
             signal: Arc::new(InboundSignal::new()),
         });
         StreamGraph {

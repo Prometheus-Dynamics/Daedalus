@@ -16,7 +16,8 @@ use daedalus_wire::service::{
 use super::runs::{DriverScratch, OVERHEAD_WINDOW_CAP, RunEntry};
 use super::session::Session;
 use super::values::{FeedRefusal, unread};
-use super::{Engine, ServiceHost, lock};
+use super::watch::Watchers;
+use super::{Engine, ServiceHost, lock, read_lock, write_lock};
 use crate::report::BoundedNames;
 use crate::{HostError, LoadOptions, LoadedHost, ReloadError, ReloadReport};
 
@@ -108,7 +109,7 @@ impl ServiceHost {
     }
 
     fn run(&self, run: RunId) -> Result<Arc<RunEntry>, ServiceError> {
-        lock(&self.runs)
+        read_lock(&self.runs)
             .get(&run)
             .cloned()
             .ok_or_else(|| refuse(ErrorCode::UnknownRun, std::format!("no run {run}")))
@@ -147,10 +148,13 @@ impl ServiceHost {
             Op::Take { run, port } => self.take(&self.run(*run)?, port),
             Op::Peek { run, port } => self.peek(&self.run(*run)?, port),
             Op::Watch { target, kinds } => {
-                if let daedalus_wire::service::WatchTarget::Run(run) = target {
-                    self.run(*run)?;
-                }
-                let sub = lock(&self.watchers).add(session, *target, *kinds);
+                let run_counter = match target {
+                    daedalus_wire::service::WatchTarget::Run(run) => {
+                        Some(self.run(*run)?.output_watchers_counter())
+                    }
+                    daedalus_wire::service::WatchTarget::All => None,
+                };
+                let sub = lock(&self.watchers).add(session, *target, *kinds, run_counter);
                 Ok(Reply::Watching { sub })
             }
             Op::Unwatch { sub } => match lock(&self.watchers).remove(session, *sub) {
@@ -238,7 +242,7 @@ impl ServiceHost {
             ));
         }
         let limit = self.options().max_runs as usize;
-        if limit > 0 && lock(&self.runs).len() >= limit {
+        if limit > 0 && read_lock(&self.runs).len() >= limit {
             return Err(refuse(
                 ErrorCode::Busy,
                 std::format!("the host holds {limit} runs at once"),
@@ -272,7 +276,7 @@ impl ServiceHost {
             self.spawn_auto_step(&entry);
         }
         {
-            let mut runs = lock(&self.runs);
+            let mut runs = write_lock(&self.runs);
             if self.is_stopping() {
                 drop(runs);
                 drop(engine);
@@ -296,17 +300,14 @@ impl ServiceHost {
         let name = std::format!("daedalus-run-{}", entry.id);
         if let Ok(handle) = std::thread::Builder::new().name(name).spawn(move || {
             let mut scratch = DriverScratch::default();
-            let mut wake_seen = 0u64;
             let mut pending_calls = 0u64;
             let mut pending_faults = 0u64;
             let mut pending_skipped = 0u64;
             let mut pending_ticks = 0u64;
             let mut last_emit = Instant::now();
             while !host.is_stopping() && !run.driver_should_stop() {
-                let watched = || {
-                    host.has_output_watchers()
-                        && lock(&host.watchers).wants(run.id, EventKinds::OUTPUT)
-                };
+                let mut wake_seen = run.wake_gen();
+                let watched = || run.has_output_watchers() || host.has_all_output_watchers();
                 match run.tick_and_capture(host.now_ns(), &mut scratch, watched) {
                     Ok(ticked) => {
                         pending_ticks += 1;
@@ -320,7 +321,14 @@ impl ServiceHost {
                             }
                         }
                         if !scratch.outputs.is_empty() {
-                            lock(&host.watchers).emit_outputs(run.id, &mut scratch.outputs);
+                            {
+                                lock(&host.watchers)
+                                    .collect_output_targets(run.id, &mut scratch.watch_targets);
+                            }
+                            Watchers::dispatch_outputs(
+                                &mut scratch.watch_targets,
+                                &mut scratch.outputs,
+                            );
                         }
                         if pending_ticks > 0 && last_emit.elapsed() >= AUTO_STEP_TELEMETRY_PERIOD {
                             if host.has_watchers() {
@@ -551,7 +559,7 @@ impl ServiceHost {
         entry.cancel();
         entry.join_driver();
         entry.clear_latest();
-        let removed = lock(&self.runs).remove(&entry.id).is_some();
+        let removed = write_lock(&self.runs).remove(&entry.id).is_some();
         if !removed {
             return Err(refuse(
                 ErrorCode::Stopped,
@@ -586,7 +594,10 @@ impl ServiceHost {
             InspectTarget::Graph(name) => self.inspect_graph(session, name)?,
             InspectTarget::Cache => self.inspect_cache()?,
             InspectTarget::Host => {
-                let runs = lock(&self.runs).values().map(|run| run.brief()).collect();
+                let runs = read_lock(&self.runs)
+                    .values()
+                    .map(|run| run.brief())
+                    .collect();
                 let engine = lock(&self.engine);
                 Inspection::Host(HostInfo {
                     sessions: engine.stored_sessions(),

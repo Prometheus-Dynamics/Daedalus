@@ -1,6 +1,7 @@
 //! Who is watching what. An event goes into the queue of each watch it matches and never waits:
 //! a queue that is full drops its oldest event and counts it.
 
+use core::mem::DropGuard;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
@@ -12,11 +13,19 @@ use daedalus_wire::service::{
 
 use super::session::Session;
 
+type CounterGuard = DropGuard<Arc<AtomicUsize>, fn(Arc<AtomicUsize>)>;
+
+fn decrement_counter(counter: Arc<AtomicUsize>) {
+    counter.fetch_sub(1, Ordering::Release);
+}
+
 struct Watcher {
     session: Weak<Session>,
     session_id: u64,
     target: WatchTarget,
     kinds: EventKinds,
+    /// Decrements a per-run output watcher counter automatically whenever this watcher is removed.
+    _run_output_guard: Option<CounterGuard>,
 }
 
 /// Every watch on a host.
@@ -26,35 +35,32 @@ pub(crate) struct Watchers {
     subs: BTreeMap<SubId, Watcher>,
     /// Mirror of `subs.len()` for a lock-free fast path when no client is watching.
     total_count: Arc<AtomicUsize>,
-    /// Mirror of how many entries ask for `EventKinds::OUTPUT`, for a lock-free fast path in the
-    /// auto-step driver.
-    output_count: Arc<AtomicUsize>,
-    /// Scratch list of matching output watchers reused across ticks (always empty between calls).
-    targets: Vec<(SubId, Arc<Session>)>,
+    /// Mirror of how many `WatchTarget::All` entries ask for `EventKinds::OUTPUT`, for a
+    /// lock-free per-run fast path in auto-step drivers.
+    all_output_count: Arc<AtomicUsize>,
 }
 
 impl Watchers {
     pub(crate) fn with_counters(
         total_count: Arc<AtomicUsize>,
-        output_count: Arc<AtomicUsize>,
+        all_output_count: Arc<AtomicUsize>,
     ) -> Watchers {
         Watchers {
             next: 0,
             subs: BTreeMap::new(),
             total_count,
-            output_count,
-            targets: Vec::new(),
+            all_output_count,
         }
     }
 
     fn sync_counts(&self) {
         self.total_count.store(self.subs.len(), Ordering::Release);
-        let outputs = self
+        let all_outputs = self
             .subs
             .values()
-            .filter(|w| w.kinds.has(EventKinds::OUTPUT))
+            .filter(|w| matches!(w.target, WatchTarget::All) && w.kinds.has(EventKinds::OUTPUT))
             .count();
-        self.output_count.store(outputs, Ordering::Release);
+        self.all_output_count.store(all_outputs, Ordering::Release);
     }
 
     /// Subscribes `session`. Its queue exists before this returns, so no event is lost between
@@ -64,10 +70,19 @@ impl Watchers {
         session: &Arc<Session>,
         target: WatchTarget,
         kinds: EventKinds,
+        run_output_counter: Option<Arc<AtomicUsize>>,
     ) -> SubId {
         self.next += 1;
         let sub = self.next;
         session.add_watch(sub);
+        let run_output_guard = if kinds.has(EventKinds::OUTPUT) {
+            run_output_counter.map(|counter| {
+                counter.fetch_add(1, Ordering::Release);
+                DropGuard::new(counter, decrement_counter as fn(Arc<AtomicUsize>))
+            })
+        } else {
+            None
+        };
         self.subs.insert(
             sub,
             Watcher {
@@ -75,6 +90,7 @@ impl Watchers {
                 session_id: session.id,
                 target,
                 kinds,
+                _run_output_guard: run_output_guard,
             },
         );
         self.sync_counts();
@@ -108,18 +124,6 @@ impl Watchers {
         self.subs.len()
     }
 
-    /// Whether any watch on `run` asked for `kind`: a run reads what only a watch would get
-    /// once someone asks for it.
-    pub(crate) fn wants(&self, run: RunId, kind: EventKinds) -> bool {
-        self.subs.values().any(|watcher| {
-            let follows = match watcher.target {
-                WatchTarget::All => true,
-                WatchTarget::Run(target) => target == run,
-            };
-            follows && watcher.kinds.has(kind)
-        })
-    }
-
     /// Queues `body` for every watch on `run` that asked for `kind`.
     pub(crate) fn emit(&mut self, run: RunId, kind: EventKinds, body: &EventBody) {
         let before = self.subs.len();
@@ -144,16 +148,16 @@ impl Watchers {
         }
     }
 
-    /// Queues a tick's output events for every watch on `run` that asked for `EventKinds::OUTPUT`.
-    /// Moves the events into the last (or sole) matching watcher without cloning, and pushes each
-    /// watcher's batch under one lock and one wakeup.
-    pub(crate) fn emit_outputs(&mut self, run: RunId, outputs: &mut Vec<OutputEvent>) {
-        if outputs.is_empty() {
-            return;
-        }
+    /// Collects every live watcher on `run` that asked for `EventKinds::OUTPUT` into `targets`,
+    /// pruning dead sessions so callers can release the global `Watchers` lock before pushing into
+    /// individual session queues.
+    pub(crate) fn collect_output_targets(
+        &mut self,
+        run: RunId,
+        targets: &mut Vec<(SubId, Arc<Session>)>,
+    ) {
         let before = self.subs.len();
-        self.targets.clear();
-        let targets = &mut self.targets;
+        targets.clear();
         self.subs.retain(|sub, watcher| {
             let follows = match watcher.target {
                 WatchTarget::All => true,
@@ -173,12 +177,20 @@ impl Watchers {
         if self.subs.len() != before {
             self.sync_counts();
         }
-        let mut remaining = self.targets.len();
+    }
+
+    /// Pushes a tick's output events into the collected watcher targets outside the `Watchers`
+    /// lock, moving the events into the last (or sole) watcher without cloning.
+    pub(crate) fn dispatch_outputs(
+        targets: &mut Vec<(SubId, Arc<Session>)>,
+        outputs: &mut Vec<OutputEvent>,
+    ) {
+        let mut remaining = targets.len();
         if remaining == 0 {
             outputs.clear();
             return;
         }
-        for (sub, session) in self.targets.drain(..) {
+        for (sub, session) in targets.drain(..) {
             remaining -= 1;
             if remaining == 0 {
                 session.push_events(sub, outputs.drain(..).map(EventBody::Output));

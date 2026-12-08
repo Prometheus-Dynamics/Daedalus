@@ -62,7 +62,7 @@ impl ServiceHost {
             };
             return Err(ServiceError::new(ErrorCode::PluginError, why));
         };
-        let users: Vec<String> = lock(&self.runs)
+        let users: Vec<String> = super::read_lock(&self.runs)
             .values()
             .filter(|run| lock(&run.uses).iter().any(|id| brought.contains(id)))
             .map(|run| run.named())

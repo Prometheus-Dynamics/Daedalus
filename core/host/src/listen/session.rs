@@ -149,7 +149,7 @@ impl Session {
             return false;
         }
         out.answers.push_back(packet);
-        self.ready.notify_all();
+        self.ready.notify_one();
         true
     }
 
@@ -168,7 +168,7 @@ impl Session {
         }
         if let Some(watch) = out.watches.iter_mut().find(|w| w.queue.sub() == sub) {
             watch.queue.push(body);
-            self.ready.notify_all();
+            self.ready.notify_one();
         }
     }
 
@@ -185,7 +185,7 @@ impl Session {
                 pushed = true;
             }
             if pushed {
-                self.ready.notify_all();
+                self.ready.notify_one();
             }
         }
     }
@@ -196,14 +196,14 @@ impl Session {
         if let Some(watch) = out.watches.iter_mut().find(|w| w.queue.sub() == sub) {
             watch.queue.push(body);
             watch.ended = true;
-            self.ready.notify_all();
+            self.ready.notify_one();
         }
     }
 
     /// Drops the connection now.
     pub(crate) fn disconnect(&self) {
         self.out().phase = Phase::Closed;
-        self.ready.notify_all();
+        self.ready.notify_one();
         (self.close)();
     }
 
@@ -213,7 +213,7 @@ impl Session {
         if out.phase == Phase::Open {
             out.phase = Phase::Draining;
         }
-        self.ready.notify_all();
+        self.ready.notify_one();
     }
 
     /// Waits for work and drains up to [`MAX_WRITE_BATCH`] ready items (answers first, then
