@@ -82,7 +82,7 @@ fn fine_bucket(nanos: u64) -> usize {
     if nanos < 256 {
         (nanos >> 6) as usize
     } else {
-        let k = 63 - nanos.leading_zeros();
+        let k = nanos.bit_width() - 1;
         let octave = (k - 7) as usize;
         if octave >= FINE_OCTAVES {
             FINE_BUCKETS - 1

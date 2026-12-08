@@ -491,19 +491,16 @@ mod tests {
 
     #[test]
     fn owner_drop_hook_can_reenter_reap_without_deadlocking() {
-        struct Reenter(Arc<Counters>, Arc<AtomicBool>);
-        impl Drop for Reenter {
-            fn drop(&mut self) {
-                self.0.reap();
-                self.1.store(true, Ordering::Release);
-            }
-        }
-
         let counts = Arc::new(Counters::default());
         let dropped = Arc::new(AtomicBool::new(false));
         let flag = Arc::new(AtomicBool::new(true));
-        let owner: Arc<dyn Any + Send + Sync> =
-            Arc::new(Reenter(Arc::clone(&counts), Arc::clone(&dropped)));
+        let owner: Arc<dyn Any + Send + Sync> = Arc::new(core::mem::DropGuard::new(
+            (Arc::clone(&counts), Arc::clone(&dropped)),
+            |(counts, dropped)| {
+                counts.reap();
+                dropped.store(true, Ordering::Release);
+            },
+        ));
         let seq = counts.hold_flag(flag, owner);
 
         assert!(counts.reap_through(seq));

@@ -5,6 +5,7 @@
 
 use crate::common;
 
+use std::assert_matches;
 use std::sync::Arc;
 
 use daedalus_abi::counting::counted;
@@ -175,10 +176,7 @@ fn a_view_in_lent_memory_is_the_value_its_reader_reads_with_no_copy_and_no_alloc
     let mut cx = StepCx::new();
     let mut out = Slot::EMPTY;
     // A tick to warm up: the lease's record is made once.
-    assert!(matches!(
-        tick(&mut step, 1000, &mut out, &mut cx),
-        StepEnd::Done
-    ));
+    assert_matches!(tick(&mut step, 1000, &mut out, &mut cx), StepEnd::Done);
     release(&mut out);
     let mut done = 0;
     let ((), allocations) = counted(|| {
@@ -193,10 +191,7 @@ fn a_view_in_lent_memory_is_the_value_its_reader_reads_with_no_copy_and_no_alloc
     });
     assert_eq!(done, 100, "each tick a hand-over of the lent memory");
     assert_eq!(allocations, 0, "a warm tick allocates nothing");
-    assert!(matches!(
-        tick(&mut step, 1000, &mut out, &mut cx),
-        StepEnd::Done
-    ));
+    assert_matches!(tick(&mut step, 1000, &mut out, &mut cx), StepEnd::Done);
     let items = list(out.bytes().expect("bytes"));
     assert_eq!((items.len(), items[999]), (1000, 999.0));
     let shared = daedalus_runner::share_handed(&out).expect("a hand-over");
@@ -221,28 +216,19 @@ fn a_view_with_no_lent_memory_writes_the_wire_form_or_the_list() {
     let mut cx = StepCx::new();
     let mut wire = step(&FILL_NODE, &[Keep::Wire], &[]);
     let mut out = Slot::EMPTY;
-    assert!(matches!(
-        tick(&mut wire, 100, &mut out, &mut cx),
-        StepEnd::Done
-    ));
+    assert_matches!(tick(&mut wire, 100, &mut out, &mut cx), StepEnd::Done);
     let expected: Vec<f32> = (0..100).map(|at| at as f32).collect();
     assert_eq!(list(out.bytes().expect("wire bytes")), expected);
     release(&mut out);
     // Below the lent memory's threshold, a value is written as it would be without it.
     let held = lent(4096);
     let mut small = step(&FILL_NODE, &[Keep::Wire], &room(&held));
-    assert!(matches!(
-        tick(&mut small, 2, &mut out, &mut cx),
-        StepEnd::Done
-    ));
+    assert_matches!(tick(&mut small, 2, &mut out, &mut cx), StepEnd::Done);
     assert_eq!(list(out.bytes().expect("inline bytes")), [0.0, 1.0]);
     assert_eq!(held.lease_counts().leased, 0, "too small to lease");
     release(&mut out);
     let mut host = step(&FILL_NODE, &[Keep::Fresh], &[]);
-    assert!(matches!(
-        tick(&mut host, 100, &mut out, &mut cx),
-        StepEnd::Done
-    ));
+    assert_matches!(tick(&mut host, 100, &mut out, &mut cx), StepEnd::Done);
     let value = daedalus_runner::typed_view::<Vec<f32>>(&out).expect("the list");
     assert_eq!(*value, expected);
     release(&mut out);
@@ -255,10 +241,7 @@ fn a_write_past_the_room_fails_the_step_with_words_and_gives_its_lease_back() {
         let mut step = step(record, &[Keep::Wire], &room(&held));
         let mut cx = StepCx::new();
         let mut out = Slot::EMPTY;
-        assert!(matches!(
-            tick(&mut step, 100, &mut out, &mut cx),
-            StepEnd::Fault
-        ));
+        assert_matches!(tick(&mut step, 100, &mut out, &mut cx), StepEnd::Fault);
         let reason = cx.reason().to_string();
         assert!(
             reason.contains("wrote 4 bytes past the 400 it reserved"),
@@ -277,10 +260,7 @@ fn a_record_that_writes_another_length_than_its_size_pass_fails_the_step() {
     let mut step = step(&LIAR_NODE, &[Keep::Wire], &[]);
     let mut cx = StepCx::new();
     let mut out = Slot::EMPTY;
-    assert!(matches!(
-        tick(&mut step, 4, &mut out, &mut cx),
-        StepEnd::Fault
-    ));
+    assert_matches!(tick(&mut step, 4, &mut out, &mut cx), StepEnd::Fault);
     let reason = cx.reason().to_string();
     assert!(
         reason.contains("wrote an item of 3 bytes where") && reason.contains("said 2"),
@@ -295,18 +275,12 @@ fn a_view_grows_in_its_lent_room_when_it_fits_and_is_refused_past_it() {
     let mut cx = StepCx::new();
     let mut out = Slot::EMPTY;
     // 40 items, then 400: 1604 bytes fit the region, so the room grows in place.
-    assert!(matches!(
-        tick(&mut step, 40, &mut out, &mut cx),
-        StepEnd::Done
-    ));
+    assert_matches!(tick(&mut step, 40, &mut out, &mut cx), StepEnd::Done);
     assert_eq!(out.owner, OWNER_HANDED, "still in the lent memory");
     assert_eq!(list(out.bytes().expect("bytes")).len(), 400);
     release(&mut out);
     // 110 items, then 1100: 4404 bytes are more than the region after where the room starts.
-    assert!(matches!(
-        tick(&mut step, 110, &mut out, &mut cx),
-        StepEnd::Fault
-    ));
+    assert_matches!(tick(&mut step, 110, &mut out, &mut cx), StepEnd::Fault);
     let reason = cx.reason().to_string();
     assert!(
         reason.contains("grew to 4404 bytes, past the 444 its lent room holds"),
@@ -323,10 +297,7 @@ fn a_view_too_large_for_the_lent_memory_is_written_in_the_steps_own() {
     let mut step = step(&FILL_NODE, &[Keep::Wire], &room(&held));
     let mut cx = StepCx::new();
     let mut out = Slot::EMPTY;
-    assert!(matches!(
-        tick(&mut step, 2000, &mut out, &mut cx),
-        StepEnd::Done
-    ));
+    assert_matches!(tick(&mut step, 2000, &mut out, &mut cx), StepEnd::Done);
     assert_eq!(held.lease_counts().leased, 0, "no region holds 8004 bytes");
     assert_eq!(list(out.bytes().expect("bytes")).len(), 2000);
     release(&mut out);
@@ -345,10 +316,7 @@ fn an_extend_past_the_room_is_refused_wherever_the_view_writes() {
         let mut step = step(&SPILL_NODE, keep, lent);
         let mut cx = StepCx::new();
         let mut out = Slot::EMPTY;
-        assert!(matches!(
-            tick(&mut step, 100, &mut out, &mut cx),
-            StepEnd::Fault
-        ));
+        assert_matches!(tick(&mut step, 100, &mut out, &mut cx), StepEnd::Fault);
         let reason = cx.reason().to_string();
         assert!(
             reason.contains("wrote 4 bytes past the 400 it reserved"),
@@ -367,10 +335,7 @@ fn a_list_for_cpu_readers_is_refilled_with_no_allocation_once_no_reader_holds_it
     let mut host = step(&FILL_NODE, &[Keep::Fresh], &[]);
     let mut out = Slot::EMPTY;
     // Warm: the list is made once, at its longest.
-    assert!(matches!(
-        tick(&mut host, 1000, &mut out, &mut cx),
-        StepEnd::Done
-    ));
+    assert_matches!(tick(&mut host, 1000, &mut out, &mut cx), StepEnd::Done);
     let mut done = 0;
     let ((), allocations) = counted(|| {
         for n in [10, 1000, 500, 1000] {

@@ -49,8 +49,7 @@ pub const fn compute_effective_kb_s(bytes_sent: u32, dma_tx_us: u32) -> u32 {
     }
     let q = bytes_sent / dma_tx_us;
     let r = bytes_sent % dma_tx_us;
-    let bits = 32 - r.leading_zeros();
-    let shift = bits.saturating_sub(22);
+    let shift = r.bit_width().saturating_sub(22);
     let rs = r >> shift;
     let ds = dma_tx_us >> shift;
     let frac = match (rs * 1_000 + (ds >> 1)).checked_div(ds) {

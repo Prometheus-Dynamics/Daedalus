@@ -160,8 +160,7 @@ pub const fn compute_rise_mc_per_s(oldest_temp_mc: i32, newest_temp_mc: i32, dt_
     let mag = delta.unsigned_abs();
     let q = mag / dt_ms;
     let r = mag % dt_ms;
-    let bits = 32 - r.leading_zeros();
-    let shift = bits.saturating_sub(22);
+    let shift = r.bit_width().saturating_sub(22);
     let rs = r >> shift;
     let ds = dt_ms >> shift;
     let frac = match (rs * 1_000 + (ds >> 1)).checked_div(ds) {

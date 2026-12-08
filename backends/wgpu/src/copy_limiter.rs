@@ -1,5 +1,6 @@
 //! At most a fixed number of copies in flight at once.
 
+use core::mem::DropGuard;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -22,9 +23,7 @@ struct State {
 }
 
 /// One copy's place. Dropping it frees the place.
-pub(crate) struct CopyGuard<'a> {
-    limiter: &'a CopyLimiter,
-}
+pub(crate) type CopyGuard<'a> = DropGuard<&'a CopyLimiter, fn(&'a CopyLimiter)>;
 
 impl CopyLimiter {
     pub(crate) fn new(limit: u32) -> Self {
@@ -49,7 +48,7 @@ impl CopyLimiter {
                 .unwrap_or_else(PoisonError::into_inner);
         }
         state.in_flight += 1;
-        CopyGuard { limiter: self }
+        DropGuard::new(self, CopyLimiter::release)
     }
 
     /// Resolves when a place is free.
@@ -78,12 +77,6 @@ impl CopyLimiter {
     }
 }
 
-impl Drop for CopyGuard<'_> {
-    fn drop(&mut self) {
-        self.limiter.release();
-    }
-}
-
 pub(crate) struct CopyAcquire<'a> {
     limiter: &'a CopyLimiter,
     waiter: Option<u64>,
@@ -103,7 +96,7 @@ impl<'a> Future for CopyAcquire<'a> {
             }
             drop(state);
             self.acquired = true;
-            return Poll::Ready(CopyGuard { limiter });
+            return Poll::Ready(DropGuard::new(limiter, CopyLimiter::release));
         }
         match self.waiter {
             Some(id) => {

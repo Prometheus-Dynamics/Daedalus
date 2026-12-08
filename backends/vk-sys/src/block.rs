@@ -14,7 +14,7 @@ use crate::Error;
 use crate::device::Raw;
 use crate::memory::{Placement, handle, place};
 use crate::semaphore::Semaphore;
-use crate::submit::{Submitter, Ticket};
+use crate::submit::Submitter;
 
 /// How long a copy may take before it is reported as a timeout. A copy that fails outright, such
 /// as on a lost device, is reported the same way: the wait can't tell them apart.
@@ -170,23 +170,17 @@ pub fn copy_into_after(
         // submitter's barriers order the copy with the work around it.
         unsafe { device.cmd_copy_buffer(commands, from, to, &[region]) };
     };
+    // Waiting on drop ensures a `meanwhile` that panics cannot release the borrowed buffers while
+    // the device still uses them.
     // SAFETY: the recording is valid on the submitter's device. `source`, `block` and `waits` are
     // borrowed until the wait below has returned, so all of them outlive the work that uses them.
-    let ticket = WaitOnDrop(unsafe { submitter.submit(record, waits) }?);
+    let ticket = core::mem::DropGuard::new(unsafe { submitter.submit(record, waits) }?, |t| {
+        t.wait(COPY_WAIT);
+    });
     meanwhile();
-    if ticket.0.wait(COPY_WAIT) {
+    if core::mem::DropGuard::dismiss(ticket).wait(COPY_WAIT) {
         Ok(())
     } else {
         Err(Error::Vulkan(vk::Result::TIMEOUT))
-    }
-}
-
-/// A ticket the host waits for when it drops, so a `meanwhile` that panics can't let the borrowed
-/// buffers go while the device still uses them.
-struct WaitOnDrop<'a>(Ticket<'a>);
-
-impl Drop for WaitOnDrop<'_> {
-    fn drop(&mut self) {
-        self.0.wait(COPY_WAIT);
     }
 }

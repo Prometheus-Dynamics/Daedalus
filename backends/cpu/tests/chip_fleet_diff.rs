@@ -2,6 +2,8 @@
 //! omitting `min`) and `FleetWebServer::load_capture_dir` live capture-directory replay over
 //! ephemeral loopback `127.0.0.1:0`.
 
+use core::mem::DropGuard;
+use std::assert_matches;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -16,25 +18,19 @@ use daedalus_cpu::param_host::{
     SNAPSHOT_REPORT_HTML, SNAPSHOT_SCORECARD_MD,
 };
 
-struct TempDirGuard(PathBuf);
-impl TempDirGuard {
-    fn new(tag: &str) -> Self {
-        static CTR: AtomicU64 = AtomicU64::new(0);
-        let p = std::env::temp_dir().join(format!(
-            "daedalus_fleet_diff_{}_{}_{}",
-            tag,
-            std::process::id(),
-            CTR.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = fs::remove_dir_all(&p);
-        fs::create_dir_all(&p).unwrap();
-        Self(p)
-    }
-}
-impl Drop for TempDirGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn temp_dir(tag: &str) -> DropGuard<PathBuf, fn(PathBuf)> {
+    static CTR: AtomicU64 = AtomicU64::new(0);
+    let p = std::env::temp_dir().join(format!(
+        "daedalus_fleet_diff_{}_{}_{}",
+        tag,
+        std::process::id(),
+        CTR.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = fs::remove_dir_all(&p);
+    fs::create_dir_all(&p).unwrap();
+    DropGuard::new(p, |p| {
+        let _ = fs::remove_dir_all(p);
+    })
 }
 
 fn http_get(addr: SocketAddr, req: &str) -> String {
@@ -208,7 +204,7 @@ fn fleet_diff_markdown_and_json_compute_per_board_deltas_and_omit_min() {
 
 #[test]
 fn fleet_web_server_load_capture_dir_populates_sparklines_anomalies_and_exports_over_loopback() {
-    let dir = TempDirGuard::new("capture_replay");
+    let dir = temp_dir("capture_replay");
     let summary = r#"{
   "schema": "fleet-capture/v1",
   "started_ms": 10000,
@@ -218,7 +214,7 @@ fn fleet_web_server_load_capture_dir_populates_sparklines_anomalies_and_exports_
     {"serial": "BOARD-B", "port": "/dev/ttyACM1", "file": "board-b.jsonl"}
   ]
 }"#;
-    fs::write(dir.0.join(FLEET_CAPTURE_SUMMARY_FILE), summary).unwrap();
+    fs::write(dir.join(FLEET_CAPTURE_SUMMARY_FILE), summary).unwrap();
 
     // Board A: 5 samples with sustained SRAM growth (+40 KiB per 10s = +240 KiB/min -> sram_leak).
     let board_a_lines = [
@@ -229,7 +225,7 @@ fn fleet_web_server_load_capture_dir_populates_sparklines_anomalies_and_exports_
         r#"{"ts_ms":50000,"seq":5,"port":"/dev/ttyACM0","serial":"BOARD-A","line":"BENCH 640x480 RAW8 fps=60.1 min=8.0ms avg=13.7ms p50=13.5ms p90=14.7ms p99=15.6ms max=16.1ms sram=260/512KB"}"#,
     ]
     .join("\n");
-    fs::write(dir.0.join("board-a.jsonl"), board_a_lines).unwrap();
+    fs::write(dir.join("board-a.jsonl"), board_a_lines).unwrap();
 
     // Board B: steady healthy 2-sample stream.
     let board_b_lines = [
@@ -237,7 +233,7 @@ fn fleet_web_server_load_capture_dir_populates_sparklines_anomalies_and_exports_
         r#"{"ts_ms":45000,"seq":2,"port":"/dev/ttyACM1","serial":"BOARD-B","line":"BENCH 320x240 RAW8 fps=121.0 min=3.1ms avg=7.0ms p50=6.9ms p90=7.5ms p99=8.1ms max=8.8ms"}"#,
     ]
     .join("\n");
-    fs::write(dir.0.join("board-b.jsonl"), board_b_lines).unwrap();
+    fs::write(dir.join("board-b.jsonl"), board_b_lines).unwrap();
 
     let server =
         FleetWebServer::start_loopback(0, FleetTelemetry::new(), 10_000, None).expect("start");
@@ -267,7 +263,7 @@ fn fleet_web_server_load_capture_dir_populates_sparklines_anomalies_and_exports_
     assert!(ev1.contains("\"boards\":[]"));
 
     // Load the multi-board capture directory directly into the live server.
-    let ingest = server.load_capture_dir(&dir.0).expect("load capture dir");
+    let ingest = server.load_capture_dir(&*dir).expect("load capture dir");
     assert_eq!(ingest.files.len(), 2);
     assert_eq!(ingest.fleet.len(), 2);
     assert_eq!(server.event_generation(), 2);
@@ -323,7 +319,7 @@ fn fleet_web_server_load_capture_dir_populates_sparklines_anomalies_and_exports_
     assert!(diff_md_uninit.starts_with("HTTP/1.1 404 Not Found\r\n"));
 
     // Snapshot dir export BEFORE baseline: writes 4 files, omits diff.md and min.
-    let snap_no_base = dir.0.join("snap_no_base");
+    let snap_no_base = dir.join("snap_no_base");
     let snap1 = server
         .write_snapshot_dir(&snap_no_base)
         .expect("write snapshot without baseline");
@@ -370,7 +366,7 @@ fn fleet_web_server_load_capture_dir_populates_sparklines_anomalies_and_exports_
     server.set_baseline(base_fleet);
 
     // Snapshot dir export AFTER baseline: writes all 5 files including diff.md, omits min.
-    let snap_with_base = dir.0.join("snap_with_base");
+    let snap_with_base = dir.join("snap_with_base");
     let snap2 = server
         .write_snapshot_dir(&snap_with_base)
         .expect("write snapshot with baseline");
@@ -403,41 +399,41 @@ fn fleet_web_server_load_capture_dir_populates_sparklines_anomalies_and_exports_
     assert!(diff_bad_method.starts_with("HTTP/1.1 405 Method Not Allowed\r\n"));
 
     // Fail-closed rejection of path traversal, regular-file out_dir, and symlinks.
-    assert!(matches!(
-        server.load_capture_dir(dir.0.join("../escape")),
+    assert_matches!(
+        server.load_capture_dir(dir.join("../escape")),
         Err(FleetLogError::Io(_))
-    ));
-    assert!(matches!(
-        server.write_snapshot_dir(dir.0.join("../escape_snap")),
+    );
+    assert_matches!(
+        server.write_snapshot_dir(dir.join("../escape_snap")),
         Err(FleetLogError::Io(_))
-    ));
-    let reg_file = dir.0.join("not_a_dir.txt");
+    );
+    let reg_file = dir.join("not_a_dir.txt");
     fs::write(&reg_file, b"plain").unwrap();
-    assert!(matches!(
+    assert_matches!(
         server.write_snapshot_dir(&reg_file),
         Err(FleetLogError::Io(_))
-    ));
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::symlink;
-        let real_dir = dir.0.join("real_out");
+        let real_dir = dir.join("real_out");
         fs::create_dir_all(&real_dir).unwrap();
-        let sym_dir = dir.0.join("sym_out");
+        let sym_dir = dir.join("sym_out");
         symlink(&real_dir, &sym_dir).unwrap();
-        assert!(matches!(
+        assert_matches!(
             server.write_snapshot_dir(&sym_dir),
             Err(FleetLogError::Io(_))
-        ));
+        );
 
-        let trap_dir = dir.0.join("trap_out");
+        let trap_dir = dir.join("trap_out");
         fs::create_dir_all(&trap_dir).unwrap();
-        let victim = dir.0.join("victim.html");
+        let victim = dir.join("victim.html");
         fs::write(&victim, b"keep").unwrap();
         symlink(&victim, trap_dir.join(SNAPSHOT_REPORT_HTML)).unwrap();
-        assert!(matches!(
+        assert_matches!(
             server.write_snapshot_dir(&trap_dir),
             Err(FleetLogError::Io(_))
-        ));
+        );
         assert_eq!(fs::read(&victim).unwrap(), b"keep");
     }
 

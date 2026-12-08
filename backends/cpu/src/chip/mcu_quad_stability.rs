@@ -597,7 +597,7 @@ const fn isqrt_u64(n: u64) -> u32 {
     if n == 0 {
         return 0;
     }
-    let shift = (63 - n.leading_zeros()) & !1;
+    let shift = (n.bit_width() - 1) & !1;
     let mut bit: u64 = 1u64 << shift;
     let mut rem = n;
     let mut res: u64 = 0;

@@ -2,6 +2,7 @@
 
 use crate::support;
 
+use std::assert_matches;
 use std::time::{Duration, Instant};
 
 use daedalus_abi::testing::{release, run_once};
@@ -134,7 +135,7 @@ fn a_worker_that_exits_mid_run_faults_then_respawns_after_the_backoff() {
     let mut step = scalar_add_step(&backend);
 
     let (end, reason, _) = run_add(&mut step);
-    assert!(matches!(end, StepEnd::Fault), "the first run faults");
+    assert_matches!(end, StepEnd::Fault, "the first run faults");
     assert!(reason.contains("exited mid-run"), "{reason}");
 
     // Straight after the fault the link is down. The run is skipped at once, saying the worker is
@@ -178,7 +179,7 @@ fn a_worker_that_never_answers_is_cancelled_then_killed_with_its_own_pid() {
     let mut step = scalar_add_step(&backend);
 
     let (end, reason, _) = run_add(&mut step);
-    assert!(matches!(end, StepEnd::Fault));
+    assert_matches!(end, StepEnd::Fault);
     assert!(reason.contains("killed"), "{reason}");
     assert_eq!(
         backend.killed_pids("fixture.scalar_add"),
@@ -189,7 +190,7 @@ fn a_worker_that_never_answers_is_cancelled_then_killed_with_its_own_pid() {
     // The host stopped that worker itself, so the next run doesn't wait: a new worker is
     // started at once. This one hangs too, and is killed in its turn.
     let (end, reason, _) = run_add(&mut step);
-    assert!(matches!(end, StepEnd::Fault));
+    assert_matches!(end, StepEnd::Fault);
     assert!(!reason.contains("backing off"), "{reason}");
     assert!(reason.contains("killed"), "{reason}");
     let killed = backend.killed_pids("fixture.scalar_add");
@@ -212,7 +213,7 @@ fn an_oversize_packet_is_a_fault_and_not_a_large_allocation() {
         .expect("registers");
     let mut step = scalar_add_step(&backend);
     let (end, reason, _) = run_add(&mut step);
-    assert!(matches!(end, StepEnd::Fault));
+    assert_matches!(end, StepEnd::Fault);
     assert!(reason.contains("over the cap"), "{reason}");
     release(step);
 }
@@ -225,7 +226,7 @@ fn stderr_is_drained_and_kept_within_64_kib() {
         .expect("registers");
     let mut step = scalar_add_step(&backend);
     let (end, _, value) = run_add(&mut step);
-    assert!(matches!(end, StepEnd::Done));
+    assert_matches!(end, StepEnd::Done);
     assert_eq!(value, Some(42));
     // The drain thread counts stderr as it reads it, so give it a moment to catch up.
     let started = std::time::Instant::now();
@@ -248,10 +249,10 @@ fn a_run_keeps_trying_after_three_consecutive_faults() {
     for round in 0..4 {
         let (end, reason, _) = run_add(&mut step);
         if round == 0 {
-            assert!(matches!(end, StepEnd::Fault), "the first run faults");
+            assert_matches!(end, StepEnd::Fault, "the first run faults");
         } else {
             // The round before left the worker backing off: this run is skipped, not faulted.
-            assert!(matches!(end, StepEnd::Skipped), "round {round}: {reason}");
+            assert_matches!(end, StepEnd::Skipped, "round {round}: {reason}");
             assert!(reason.contains("backing off"), "{reason}");
         }
         // A respawn happens on the first run after the backoff: runs until one is no longer
@@ -268,7 +269,7 @@ fn a_run_keeps_trying_after_three_consecutive_faults() {
             );
             std::thread::sleep(Duration::from_millis(5));
         };
-        assert!(matches!(end, StepEnd::Fault), "round {round} still faults");
+        assert_matches!(end, StepEnd::Fault, "round {round} still faults");
         let spawns = backend.telemetry().spawns;
         assert!(
             spawns > spawns_before,
@@ -394,7 +395,7 @@ fn a_worker_registers_the_nodes_it_declares_and_then_serves_them() {
     // And the worker runs them.
     let mut step = scalar_add_step(&backend);
     let (end, reason, value) = run_add(&mut step);
-    assert!(matches!(end, StepEnd::Done), "{reason}");
+    assert_matches!(end, StepEnd::Done, "{reason}");
     assert_eq!(value, Some(42));
     release(step);
 
@@ -452,7 +453,7 @@ fn a_workers_log_lines_reach_the_hosts_handler_and_are_counted() {
     let mut step = scalar_add_step(&backend);
     for _ in 0..2 {
         let (end, _, value) = run_add(&mut step);
-        assert!(matches!(end, StepEnd::Done));
+        assert_matches!(end, StepEnd::Done);
         assert_eq!(value, Some(42));
     }
     use daedalus_backend_process::LogLevel;
@@ -467,7 +468,7 @@ fn a_workers_log_lines_reach_the_hosts_handler_and_are_counted() {
     // With the handler gone the lines are still counted.
     backend.clear_on_log();
     let (end, _, _) = run_add(&mut step);
-    assert!(matches!(end, StepEnd::Done));
+    assert_matches!(end, StepEnd::Done);
     assert_eq!(heard.lock().expect("the list").len(), 4);
     assert_eq!(backend.telemetry().logs, 6);
     release(step);
@@ -481,7 +482,7 @@ fn a_fault_report_ends_with_what_the_worker_logged_before_it_died() {
         .expect("registers");
     let mut step = scalar_add_step(&backend);
     let (end, reason, _) = run_add(&mut step);
-    assert!(matches!(end, StepEnd::Fault));
+    assert_matches!(end, StepEnd::Fault);
     assert!(
         reason.contains("[error] the device went away"),
         "the report has the worker's last line: {reason}"
@@ -500,7 +501,7 @@ fn a_workers_reason_that_doesnt_fit_goes_whole_to_the_hosts_detail() {
     let mut cx = StepCx::new();
     let kept = daedalus_abi::testing::keep_detail(&mut cx);
     let (end, reason, _) = run_add_with(&mut step, &mut cx);
-    assert!(matches!(end, StepEnd::Fault));
+    assert_matches!(end, StepEnd::Fault);
     assert!(cx.reason_cut(), "eight lines don't fit a reason: {reason}");
     let detail = kept.text();
     assert!(detail.starts_with(&reason), "the reason is its start");
@@ -523,7 +524,7 @@ fn a_worker_that_goes_has_a_code_of_the_hosts_own_and_a_nodes_failure_does_not()
     let mut step = scalar_add_step(&backend);
     let mut cx = StepCx::new();
     let (end, reason, _) = run_add_with(&mut step, &mut cx);
-    assert!(matches!(end, StepEnd::Fault), "{reason}");
+    assert_matches!(end, StepEnd::Fault, "{reason}");
     assert_eq!((cx.code, cx.code_is_own()), (own::WORKER_GONE, true));
     release(step);
 
@@ -536,7 +537,7 @@ fn a_worker_that_goes_has_a_code_of_the_hosts_own_and_a_nodes_failure_does_not()
     let mut step = scalar_add_step(&backend);
     let mut cx = StepCx::new();
     let (end, _, _) = run_add_with(&mut step, &mut cx);
-    assert!(matches!(end, StepEnd::Fault));
+    assert_matches!(end, StepEnd::Fault);
     assert_eq!((cx.code, cx.code_is_own()), (0, false));
     release(step);
 }

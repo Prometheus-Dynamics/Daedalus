@@ -617,7 +617,7 @@ const fn u16_to_f32_bits(v: u16) -> u32 {
         return 0;
     }
     let n = v as u32;
-    let msb = 31 - n.leading_zeros();
+    let msb = n.bit_width() - 1;
     let exp = (127 + msb) << 23;
     let mant = (n << (23 - msb)) & 0x007F_FFFF;
     exp | mant

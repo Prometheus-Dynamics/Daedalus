@@ -200,8 +200,7 @@ pub const fn stage_util_permille_u32(val: u32, budget: u32) -> u16 {
     if val / 10 >= budget {
         return 10_000;
     }
-    let bits = 32 - val.leading_zeros();
-    let shift = bits.saturating_sub(22);
+    let shift = val.bit_width().saturating_sub(22);
     let v = val >> shift;
     let b = budget >> shift;
     if b == 0 {

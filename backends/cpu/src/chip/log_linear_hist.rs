@@ -113,7 +113,7 @@ impl<const OCTAVES: usize> LogLinearHist<OCTAVES> {
         if scaled < 8 {
             return (0, scaled as usize);
         }
-        let msb = 31 - scaled.leading_zeros();
+        let msb = scaled.bit_width() - 1;
         let octave = (msb - 2) as usize;
         if octave >= OCTAVES {
             (OCTAVES - 1, SUB_BUCKETS_PER_OCTAVE - 1)

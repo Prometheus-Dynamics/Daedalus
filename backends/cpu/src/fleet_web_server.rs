@@ -127,14 +127,6 @@ pub(crate) struct ServerCore {
     param_handler: Mutex<Option<ParamHandler>>,
 }
 
-struct ClientSlot<'a>(&'a AtomicUsize);
-
-impl Drop for ClientSlot<'_> {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
-    }
-}
-
 /// Zero-dependency loopback/HTTP live telemetry and SSE server handle.
 ///
 /// Dropping the handle (or calling [`Self::shutdown`]) wakes all connected SSE clients, stops
@@ -557,7 +549,9 @@ fn accept_loop(
         if let Ok(handle) = thread::Builder::new()
             .name("fleet-web-client".into())
             .spawn(move || {
-                let _slot = ClientSlot(&core_c.active_clients);
+                let _slot = core::mem::DropGuard::new(&core_c.active_clients, |active| {
+                    active.fetch_sub(1, Ordering::AcqRel);
+                });
                 handle_client(stream, &core_c);
             })
         {

@@ -68,7 +68,9 @@ impl LeaseState {
             hook.acquire();
         }
         inner.users += 1;
-        Some(LeaseUse(Arc::clone(self)))
+        Some(core::mem::DropGuard::new(Arc::clone(self), |state| {
+            state.end();
+        }))
     }
 
     fn end(&self) {
@@ -87,13 +89,7 @@ impl LeaseState {
 
 /// One submission's part of the lease. Dropped when the device has finished the submission, or
 /// when the submission is abandoned.
-pub(crate) struct LeaseUse(Arc<LeaseState>);
-
-impl Drop for LeaseUse {
-    fn drop(&mut self) {
-        self.0.end();
-    }
-}
+pub(crate) type LeaseUse = core::mem::DropGuard<Arc<LeaseState>, fn(Arc<LeaseState>)>;
 
 #[cfg(test)]
 mod tests {

@@ -1,7 +1,9 @@
 //! End-to-end and fail-closed security tests for `FleetLog::ingest_fleet_capture_dir`.
 
+use core::mem::DropGuard;
+use std::assert_matches;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use daedalus_cpu::param_host::{
@@ -9,40 +11,26 @@ use daedalus_cpu::param_host::{
     PROOF_FLEET_BENCH_JSON, PROOF_FLEET_REPORT_HTML, PROOF_FLEET_TIMELINE_HTML,
 };
 
-struct TempDirGuard {
-    path: PathBuf,
-}
-
-impl TempDirGuard {
-    fn new(label: &str) -> Self {
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "daedalus_capture_dir_{}_{}_{}",
-            label,
-            std::process::id(),
-            n
-        ));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).expect("create temp capture dir");
-        Self { path }
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for TempDirGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
+fn temp_dir(label: &str) -> DropGuard<PathBuf, fn(PathBuf)> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!(
+        "daedalus_capture_dir_{}_{}_{}",
+        label,
+        std::process::id(),
+        n
+    ));
+    let _ = fs::remove_dir_all(&path);
+    fs::create_dir_all(&path).expect("create temp capture dir");
+    DropGuard::new(path, |path| {
+        let _ = fs::remove_dir_all(path);
+    })
 }
 
 #[test]
 fn ingest_fleet_capture_dir_merges_multi_board_capture_into_log_fleet_anomalies_timeline_and_bench()
 {
-    let dir = TempDirGuard::new("multi");
+    let dir = temp_dir("multi");
 
     let summary_json = r#"{
   "schema": "fleet-capture-summary.v1",
@@ -54,14 +42,14 @@ fn ingest_fleet_capture_dir_merges_multi_board_capture_into_log_fleet_anomalies_
     {"serial": "SER-C", "port": "/dev/ttyACM4", "file": "SER-C.jsonl", "lines": 2, "reconnects": 0, "resets": 0}
   ]
 }"#;
-    fs::write(dir.path().join(FLEET_CAPTURE_SUMMARY_FILE), summary_json).expect("write summary");
+    fs::write(dir.join(FLEET_CAPTURE_SUMMARY_FILE), summary_json).expect("write summary");
 
     let ser_a = concat!(
         "{\"ts_ms\":2000,\"seq\":1,\"port\":\"/dev/ttyACM2\",\"serial\":\"SER-A\",\"line\":\"boot banner ok\"}\n",
         "{\"ts_ms\":2500,\"seq\":2,\"port\":\"/dev/ttyACM2\",\"serial\":\"SER-A\",\"line\":\"BENCH 640x480 fps=60.0 min_us=900 avg_us=14200 p50_us=14000 p90_us=15100 p99_us=15800 max_us=16200 cpu=42.5% temp=41.0C sram=180/512K csi:1.2 isp:2.4 det:8.6 ovl:0.8 com:0.4 vs:0.8\"}\n",
         "{\"ts_ms\":4000,\"seq\":3,\"port\":\"/dev/ttyACM2\",\"serial\":\"SER-A\",\"line\":\"BENCH 640x480 fps=60.1 min_us=910 avg_us=14100 p50_us=13900 p90_us=15000 p99_us=15600 max_us=16000 cpu=42.0% temp=41.2C sram=180/512K csi:1.2 isp:2.4 det:8.5 ovl:0.8 com:0.4 vs:0.8\"}\n",
     );
-    fs::write(dir.path().join("SER-A.jsonl"), ser_a).expect("write SER-A");
+    fs::write(dir.join("SER-A.jsonl"), ser_a).expect("write SER-A");
 
     // Board B has interleaved timestamps and a sharp latency spike at ts=4500 to trigger AnomalyReport.
     let ser_b = concat!(
@@ -70,15 +58,15 @@ fn ingest_fleet_capture_dir_merges_multi_board_capture_into_log_fleet_anomalies_
         "{\"ts_ms\":3500,\"seq\":3,\"port\":\"/dev/ttyACM3\",\"serial\":\"SER-B\",\"line\":\"BENCH 320x240 fps=46.7 min_us=505 avg_us=18200 p50_us=18000 p90_us=19300 p99_us=20400 max_us=21500 cpu=55.5% temp=45.5C sram=210/512K\"}\n",
         "{\"ts_ms\":4500,\"seq\":4,\"port\":\"/dev/ttyACM3\",\"serial\":\"SER-B\",\"line\":\"BENCH 320x240 fps=15.0 min_us=400 avg_us=62000 p50_us=60000 p90_us=72000 p99_us=85000 max_us=92000 cpu=89.0% temp=84.5C sram=212/512K\"}\n",
     );
-    fs::write(dir.path().join("SER-B.jsonl"), ser_b).expect("write SER-B");
+    fs::write(dir.join("SER-B.jsonl"), ser_b).expect("write SER-B");
 
     let ser_c = concat!(
         "{\"ts_ms\":1000,\"seq\":1,\"port\":\"/dev/ttyACM4\",\"serial\":\"SER-C\",\"line\":\"BENCH 160x120 fps=24.6 avg_us=38500 p50_us=38000 p90_us=39500 p99_us=40200 max_us=41000 cpu=31.0% temp=39.0C sram=120/400K\"}\n",
         "{\"ts_ms\":3800,\"seq\":2,\"port\":\"/dev/ttyACM4\",\"serial\":\"SER-C\",\"line\":\"BENCH 160x120 fps=24.7 avg_us=38200 p50_us=37900 p90_us=39200 p99_us=40000 max_us=40800 cpu=30.8% temp=39.2C sram=120/400K\"}\n",
     );
-    fs::write(dir.path().join("SER-C.jsonl"), ser_c).expect("write SER-C");
+    fs::write(dir.join("SER-C.jsonl"), ser_c).expect("write SER-C");
 
-    let ingest = FleetLog::ingest_fleet_capture_dir(dir.path()).expect("ingest capture dir");
+    let ingest = FleetLog::ingest_fleet_capture_dir(&*dir).expect("ingest capture dir");
 
     // 1. Summary metadata.
     let summary = ingest.summary.as_ref().expect("parsed summary");
@@ -185,8 +173,8 @@ fn ingest_fleet_capture_dir_merges_multi_board_capture_into_log_fleet_anomalies_
     assert!(status_html.contains("SER-A"));
 
     // 7. One-call write_proof_artifacts into a fresh output directory (deterministic + no min).
-    let out_root = TempDirGuard::new("proof_out");
-    let proof_dir = out_root.path().join("proof_bundle");
+    let out_root = temp_dir("proof_out");
+    let proof_dir = out_root.join("proof_bundle");
     let report1 = ingest
         .write_proof_artifacts(&proof_dir)
         .expect("write proof artifacts");
@@ -252,39 +240,39 @@ fn ingest_fleet_capture_dir_merges_multi_board_capture_into_log_fleet_anomalies_
     );
 
     // 8. Fail-closed write_proof_artifacts rejection of traversal, files, and symlinks.
-    assert!(matches!(
-        ingest.write_proof_artifacts(out_root.path().join("sub/../escape")),
+    assert_matches!(
+        ingest.write_proof_artifacts(out_root.join("sub/../escape")),
         Err(FleetLogError::Io(_))
-    ));
-    let reg_file = out_root.path().join("not_a_dir");
+    );
+    let reg_file = out_root.join("not_a_dir");
     fs::write(&reg_file, "x").unwrap();
-    assert!(matches!(
+    assert_matches!(
         ingest.write_proof_artifacts(&reg_file),
         Err(FleetLogError::Io(_))
-    ));
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::symlink;
 
-        let sym_out = out_root.path().join("sym_out");
+        let sym_out = out_root.join("sym_out");
         symlink(&proof_dir, &sym_out).unwrap();
-        assert!(matches!(
+        assert_matches!(
             ingest.write_proof_artifacts(&sym_out),
             Err(FleetLogError::Io(_))
-        ));
-        assert!(matches!(
+        );
+        assert_matches!(
             ingest.write_proof_artifacts(sym_out.join("nested")),
             Err(FleetLogError::Io(_))
-        ));
+        );
 
-        let poisoned = TempDirGuard::new("proof_poisoned");
-        let outside = out_root.path().join("outside_target.json");
+        let poisoned = temp_dir("proof_poisoned");
+        let outside = out_root.join("outside_target.json");
         fs::write(&outside, "keep").unwrap();
-        symlink(&outside, poisoned.path().join(PROOF_FLEET_BENCH_JSON)).unwrap();
-        assert!(matches!(
-            ingest.write_proof_artifacts(poisoned.path()),
+        symlink(&outside, poisoned.join(PROOF_FLEET_BENCH_JSON)).unwrap();
+        assert_matches!(
+            ingest.write_proof_artifacts(&*poisoned),
             Err(FleetLogError::Io(_))
-        ));
+        );
         assert_eq!(fs::read_to_string(&outside).unwrap(), "keep");
     }
 }
@@ -292,62 +280,62 @@ fn ingest_fleet_capture_dir_merges_multi_board_capture_into_log_fleet_anomalies_
 #[test]
 fn ingest_fleet_capture_dir_rejects_traversal_missing_refs_and_symlinks() {
     // 1. Path traversal in fleet-capture-summary.json must fail closed.
-    let trav = TempDirGuard::new("traversal");
+    let trav = temp_dir("traversal");
     fs::write(
-        trav.path().join("ok.jsonl"),
+        trav.join("ok.jsonl"),
         "{\"ts_ms\":100,\"seq\":1,\"port\":\"/dev/ttyACM0\",\"serial\":\"B0\",\"line\":\"BENCH fps=30.0 avg_us=33000\"}\n",
     )
     .unwrap();
     fs::write(
-        trav.path().join(FLEET_CAPTURE_SUMMARY_FILE),
+        trav.join(FLEET_CAPTURE_SUMMARY_FILE),
         r#"{"boards":[{"serial":"EVIL","file":"../escape.jsonl"}]}"#,
     )
     .unwrap();
-    assert!(matches!(
-        FleetLog::ingest_fleet_capture_dir(trav.path()),
+    assert_matches!(
+        FleetLog::ingest_fleet_capture_dir(&*trav),
         Err(FleetLogError::Io(_))
-    ));
+    );
 
     // 2. Nested path separator in summary file reference must fail closed.
-    let nested = TempDirGuard::new("nested");
+    let nested = temp_dir("nested");
     fs::write(
-        nested.path().join("ok.jsonl"),
+        nested.join("ok.jsonl"),
         "{\"ts_ms\":100,\"seq\":1,\"port\":\"/dev/ttyACM0\",\"serial\":\"B0\",\"line\":\"BENCH fps=30.0 avg_us=33000\"}\n",
     )
     .unwrap();
     fs::write(
-        nested.path().join(FLEET_CAPTURE_SUMMARY_FILE),
+        nested.join(FLEET_CAPTURE_SUMMARY_FILE),
         r#"{"boards":[{"serial":"EVIL","file":"sub/ok.jsonl"}]}"#,
     )
     .unwrap();
-    assert!(matches!(
-        FleetLog::ingest_fleet_capture_dir(nested.path()),
+    assert_matches!(
+        FleetLog::ingest_fleet_capture_dir(&*nested),
         Err(FleetLogError::Io(_))
-    ));
+    );
 
     // 3. Empty capture directory (no *.jsonl) must fail closed.
-    let empty = TempDirGuard::new("empty");
-    assert!(matches!(
-        FleetLog::ingest_fleet_capture_dir(empty.path()),
+    let empty = temp_dir("empty");
+    assert_matches!(
+        FleetLog::ingest_fleet_capture_dir(&*empty),
         Err(FleetLogError::Io(_))
-    ));
+    );
 
     // 4. Malformed summary JSON must fail closed.
-    let bad_json = TempDirGuard::new("bad_json");
-    fs::write(bad_json.path().join("ok.jsonl"), "").unwrap();
-    fs::write(bad_json.path().join(FLEET_CAPTURE_SUMMARY_FILE), "{broken").unwrap();
-    assert!(matches!(
-        FleetLog::ingest_fleet_capture_dir(bad_json.path()),
+    let bad_json = temp_dir("bad_json");
+    fs::write(bad_json.join("ok.jsonl"), "").unwrap();
+    fs::write(bad_json.join(FLEET_CAPTURE_SUMMARY_FILE), "{broken").unwrap();
+    assert_matches!(
+        FleetLog::ingest_fleet_capture_dir(&*bad_json),
         Err(FleetLogError::Parse { .. })
-    ));
+    );
 
     // 5. Unix symlink rejection: symlinked *.jsonl, symlinked summary, and symlinked root dir.
     #[cfg(unix)]
     {
         use std::os::unix::fs::symlink;
 
-        let outside = TempDirGuard::new("outside");
-        let outside_file = outside.path().join("secret.jsonl");
+        let outside = temp_dir("outside");
+        let outside_file = outside.join("secret.jsonl");
         fs::write(
             &outside_file,
             "{\"ts_ms\":100,\"seq\":1,\"port\":\"/dev/ttyACM0\",\"serial\":\"S\",\"line\":\"BENCH fps=30.0 avg_us=33000\"}\n",
@@ -355,39 +343,35 @@ fn ingest_fleet_capture_dir_rejects_traversal_missing_refs_and_symlinks() {
         .unwrap();
 
         // Symlinked *.jsonl inside capture dir.
-        let sym_jsonl = TempDirGuard::new("sym_jsonl");
-        symlink(&outside_file, sym_jsonl.path().join("linked.jsonl")).unwrap();
-        assert!(matches!(
-            FleetLog::ingest_fleet_capture_dir(sym_jsonl.path()),
+        let sym_jsonl = temp_dir("sym_jsonl");
+        symlink(&outside_file, sym_jsonl.join("linked.jsonl")).unwrap();
+        assert_matches!(
+            FleetLog::ingest_fleet_capture_dir(&*sym_jsonl),
             Err(FleetLogError::Io(_))
-        ));
+        );
 
         // Symlinked fleet-capture-summary.json inside capture dir.
-        let outside_sum = outside.path().join(FLEET_CAPTURE_SUMMARY_FILE);
+        let outside_sum = outside.join(FLEET_CAPTURE_SUMMARY_FILE);
         fs::write(&outside_sum, r#"{"boards":[]}"#).unwrap();
-        let sym_sum = TempDirGuard::new("sym_sum");
+        let sym_sum = temp_dir("sym_sum");
         fs::write(
-            sym_sum.path().join("ok.jsonl"),
+            sym_sum.join("ok.jsonl"),
             "{\"ts_ms\":100,\"seq\":1,\"port\":\"/dev/ttyACM0\",\"serial\":\"B0\",\"line\":\"BENCH fps=30.0 avg_us=33000\"}\n",
         )
         .unwrap();
-        symlink(
-            &outside_sum,
-            sym_sum.path().join(FLEET_CAPTURE_SUMMARY_FILE),
-        )
-        .unwrap();
-        assert!(matches!(
-            FleetLog::ingest_fleet_capture_dir(sym_sum.path()),
+        symlink(&outside_sum, sym_sum.join(FLEET_CAPTURE_SUMMARY_FILE)).unwrap();
+        assert_matches!(
+            FleetLog::ingest_fleet_capture_dir(&*sym_sum),
             Err(FleetLogError::Io(_))
-        ));
+        );
 
         // Symlinked capture root directory.
-        let sym_root_parent = TempDirGuard::new("sym_root_parent");
-        let sym_root = sym_root_parent.path().join("link_dir");
-        symlink(outside.path(), &sym_root).unwrap();
-        assert!(matches!(
+        let sym_root_parent = temp_dir("sym_root_parent");
+        let sym_root = sym_root_parent.join("link_dir");
+        symlink(&*outside, &sym_root).unwrap();
+        assert_matches!(
             FleetLog::ingest_fleet_capture_dir(&sym_root),
             Err(FleetLogError::Io(_))
-        ));
+        );
     }
 }

@@ -20,8 +20,7 @@ pub const fn ratio_to_permille(active_us: u32, period_us: u32) -> u16 {
     if active_us >= period_us {
         return 1000;
     }
-    let bits = 32 - period_us.leading_zeros();
-    let shift = bits.saturating_sub(22);
+    let shift = period_us.bit_width().saturating_sub(22);
     let a = active_us >> shift;
     let p = period_us >> shift;
     let rounded = (a * 1000 + (p >> 1)) / p;
@@ -423,7 +422,7 @@ impl<const B: usize> LatencyHist<B> {
         let idx = if scaled <= 1 {
             0
         } else {
-            (32 - (scaled - 1).leading_zeros()) as usize
+            (scaled - 1).bit_width() as usize
         };
         if idx >= B { B - 1 } else { idx }
     }

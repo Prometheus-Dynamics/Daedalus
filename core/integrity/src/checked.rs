@@ -197,12 +197,13 @@ pub(crate) fn file_key(path: &Path) -> Result<String, IntegrityError> {
 /// names `fd` in the kernel.
 pub fn dlopen_name(serial: u64, fd: i32) -> PathBuf {
     let number = serial + 1;
-    let bits = 64 - number.leading_zeros() - 1;
+    let bits = number.bit_width() - 1;
     let mut name = String::from("/proc/self/fd/");
     for bit in (0..bits).rev() {
         name.push_str(if (number >> bit) & 1 == 1 { "./" } else { "/" });
     }
-    name.push_str(&fd.to_string());
+    let mut buf = core::fmt::NumBuffer::new();
+    name.push_str(fd.format_into(&mut buf));
     PathBuf::from(name)
 }
 

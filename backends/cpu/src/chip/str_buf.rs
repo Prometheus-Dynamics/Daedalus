@@ -123,30 +123,16 @@ impl<const N: usize> StrBuf<N> {
 
     /// Appends an unsigned decimal integer (`0..=4294967295`).
     #[inline]
-    pub fn push_u32(&mut self, mut value: u32) -> bool {
-        let mut tmp = [0u8; 10];
-        let mut pos = tmp.len();
-        if value == 0 {
-            return self.push_byte(b'0');
-        }
-        while value > 0 {
-            pos -= 1;
-            tmp[pos] = b'0' + (value % 10) as u8;
-            value /= 10;
-        }
-        self.push_ascii_slice(&tmp[pos..])
+    pub fn push_u32(&mut self, value: u32) -> bool {
+        let mut buf = core::fmt::NumBuffer::new();
+        self.push_ascii_slice(value.format_into(&mut buf).as_bytes())
     }
 
     /// Appends a signed decimal integer (handles `i32::MIN` cleanly).
     #[inline]
     pub fn push_i32(&mut self, value: i32) -> bool {
-        if value < 0 {
-            let a = self.push_byte(b'-');
-            let b = self.push_u32(value.unsigned_abs());
-            a && b
-        } else {
-            self.push_u32(value as u32)
-        }
+        let mut buf = core::fmt::NumBuffer::new();
+        self.push_ascii_slice(value.format_into(&mut buf).as_bytes())
     }
 
     /// Appends an unsigned tenths fixed-point value (`230` -> `"23.0"`, `5` -> `"0.5"`).

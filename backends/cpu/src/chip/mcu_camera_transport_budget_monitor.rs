@@ -478,7 +478,7 @@ pub const fn bandwidth_kbps_to_fps_x10(bandwidth_kbps: u32, frame_bytes: u32) ->
     if bandwidth_kbps == 0 || frame_bytes == 0 {
         return 0;
     }
-    let shift = (32 - bandwidth_kbps.leading_zeros()).saturating_sub(20);
+    let shift = bandwidth_kbps.bit_width().saturating_sub(20);
     let (k, b) = (bandwidth_kbps >> shift, frame_bytes >> shift);
     if b == 0 {
         return u16::MAX;

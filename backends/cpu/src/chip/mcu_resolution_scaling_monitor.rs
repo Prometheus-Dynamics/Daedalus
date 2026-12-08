@@ -522,7 +522,7 @@ pub const fn compute_us_per_kpix(latency_us: u32, pixels: u32) -> u32 {
     if pixels == 0 || latency_us == 0 {
         return 0;
     }
-    let shift = (32 - latency_us.leading_zeros()).saturating_sub(21);
+    let shift = latency_us.bit_width().saturating_sub(21);
     let (l, p) = (latency_us >> shift, pixels >> shift);
     if p == 0 {
         return u32::MAX;
@@ -536,7 +536,7 @@ pub const fn compute_scaling_ratio_x100(low_us_per_kpix: u32, high_us_per_kpix: 
     if low_us_per_kpix == 0 {
         return if high_us_per_kpix == 0 { 100 } else { u16::MAX };
     }
-    let shift = (32 - high_us_per_kpix.leading_zeros()).saturating_sub(24);
+    let shift = high_us_per_kpix.bit_width().saturating_sub(24);
     let (h, l) = (high_us_per_kpix >> shift, low_us_per_kpix >> shift);
     if l == 0 {
         return u16::MAX;

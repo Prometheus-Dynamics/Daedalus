@@ -720,28 +720,15 @@ impl<'a> ByteWriter<'a> {
         self.bytes(if v { b"true" } else { b"false" })
     }
 
-    pub(super) fn u32(&mut self, mut value: u32) -> Result<(), WebFrameError> {
-        if value == 0 {
-            return self.byte(b'0');
-        }
-        let mut tmp = [0u8; 10];
-        let mut idx = tmp.len();
-        while value > 0 {
-            idx -= 1;
-            tmp[idx] = b'0' + (value % 10) as u8;
-            value /= 10;
-        }
-        self.bytes(&tmp[idx..])
+    pub(super) fn u32(&mut self, value: u32) -> Result<(), WebFrameError> {
+        let mut buf = core::fmt::NumBuffer::new();
+        self.bytes(value.format_into(&mut buf).as_bytes())
     }
 
     #[inline]
     pub(super) fn i32(&mut self, value: i32) -> Result<(), WebFrameError> {
-        if value < 0 {
-            self.byte(b'-')?;
-            self.u32(value.unsigned_abs())
-        } else {
-            self.u32(value as u32)
-        }
+        let mut buf = core::fmt::NumBuffer::new();
+        self.bytes(value.format_into(&mut buf).as_bytes())
     }
 
     #[inline]

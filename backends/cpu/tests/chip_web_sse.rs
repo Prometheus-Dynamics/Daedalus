@@ -1,6 +1,8 @@
 //! Tests for real-time web UI JSON (`FleetTelemetry::to_web_status_json`) and Server-Sent Events
 //! (`FleetTelemetry::to_sse_frame` / `to_sse_frame_named`).
 
+use core::mem::DropGuard;
+use std::assert_matches;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
@@ -258,8 +260,8 @@ fn render_live_web_app_html_is_under_16kib_zero_cdn_sse_wired_xss_safe_and_omits
     // Syntax-check extracted inline <script> with node --check when node is available.
     if let (Some(start), Some(end)) = (html.find("<script>"), html.rfind("</script>")) {
         let inline_js = &html[start + "<script>".len()..end];
-        let tmp_dir = BundleDirGuard::new("inline_js");
-        let js_path = tmp_dir.0.join("inline.js");
+        let tmp_dir = bundle_dir("inline_js");
+        let js_path = tmp_dir.join("inline.js");
         fs::write(&js_path, inline_js).unwrap();
         if let Ok(status) = Command::new("node").arg("--check").arg(&js_path).status() {
             assert!(
@@ -270,31 +272,25 @@ fn render_live_web_app_html_is_under_16kib_zero_cdn_sse_wired_xss_safe_and_omits
     }
 }
 
-struct BundleDirGuard(PathBuf);
-impl BundleDirGuard {
-    fn new(tag: &str) -> Self {
-        static CTR: AtomicU64 = AtomicU64::new(0);
-        let p = std::env::temp_dir().join(format!(
-            "daedalus_web_bundle_{}_{}_{}",
-            tag,
-            std::process::id(),
-            CTR.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = fs::remove_dir_all(&p);
-        fs::create_dir_all(&p).unwrap();
-        Self(p)
-    }
-}
-impl Drop for BundleDirGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn bundle_dir(tag: &str) -> DropGuard<PathBuf, fn(PathBuf)> {
+    static CTR: AtomicU64 = AtomicU64::new(0);
+    let p = std::env::temp_dir().join(format!(
+        "daedalus_web_bundle_{}_{}_{}",
+        tag,
+        std::process::id(),
+        CTR.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = fs::remove_dir_all(&p);
+    fs::create_dir_all(&p).unwrap();
+    DropGuard::new(p, |p| {
+        let _ = fs::remove_dir_all(p);
+    })
 }
 
 #[test]
 fn write_web_bundle_assets_exports_under_16kib_valid_js_and_rejects_symlinks_and_traversal() {
-    let root = BundleDirGuard::new("assets");
-    let out_dir = root.0.join("bundle");
+    let root = bundle_dir("assets");
+    let out_dir = root.join("bundle");
 
     let rep1 = FleetTelemetry::write_web_bundle_assets(&out_dir).expect("write web bundle");
     assert_eq!(rep1.out_dir, out_dir);
@@ -363,7 +359,7 @@ fn write_web_bundle_assets_exports_under_16kib_valid_js_and_rejects_symlinks_and
     assert_eq!(rep1, rep2);
 
     // Custom endpoints are HTML-attribute escaped.
-    let custom_dir = root.0.join("custom");
+    let custom_dir = root.join("custom");
     let crep = FleetTelemetry::write_web_bundle_assets_with_endpoints(
         &custom_dir,
         "/ev?a=1&b=\"x\"",
@@ -375,39 +371,39 @@ fn write_web_bundle_assets_exports_under_16kib_valid_js_and_rejects_symlinks_and
     assert!(chtml.contains("data-status=\"/st/&lt;bad&gt;\""));
 
     // Fail-closed rejection of traversal, regular file out_dir, and symlinks.
-    assert!(matches!(
-        FleetTelemetry::write_web_bundle_assets(root.0.join("a/../escape")),
+    assert_matches!(
+        FleetTelemetry::write_web_bundle_assets(root.join("a/../escape")),
         Err(FleetLogError::Io(_))
-    ));
-    let reg = root.0.join("plain_file");
+    );
+    let reg = root.join("plain_file");
     fs::write(&reg, "x").unwrap();
-    assert!(matches!(
+    assert_matches!(
         FleetTelemetry::write_web_bundle_assets(&reg),
         Err(FleetLogError::Io(_))
-    ));
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::symlink;
 
-        let sym_dir = root.0.join("sym_dir");
+        let sym_dir = root.join("sym_dir");
         symlink(&out_dir, &sym_dir).unwrap();
-        assert!(matches!(
+        assert_matches!(
             FleetTelemetry::write_web_bundle_assets(&sym_dir),
             Err(FleetLogError::Io(_))
-        ));
-        assert!(matches!(
+        );
+        assert_matches!(
             FleetTelemetry::write_web_bundle_assets(sym_dir.join("child")),
             Err(FleetLogError::Io(_))
-        ));
+        );
 
-        let poisoned = BundleDirGuard::new("poisoned");
-        let outside = root.0.join("outside.js");
+        let poisoned = bundle_dir("poisoned");
+        let outside = root.join("outside.js");
         fs::write(&outside, "keep").unwrap();
-        symlink(&outside, poisoned.0.join(WEB_BUNDLE_APP_JS)).unwrap();
-        assert!(matches!(
-            FleetTelemetry::write_web_bundle_assets(&poisoned.0),
+        symlink(&outside, poisoned.join(WEB_BUNDLE_APP_JS)).unwrap();
+        assert_matches!(
+            FleetTelemetry::write_web_bundle_assets(&*poisoned),
             Err(FleetLogError::Io(_))
-        ));
+        );
         assert_eq!(fs::read_to_string(&outside).unwrap(), "keep");
     }
 }

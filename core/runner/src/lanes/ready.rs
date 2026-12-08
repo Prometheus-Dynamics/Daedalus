@@ -106,7 +106,7 @@ impl Inner {
             let word = self.bits[at];
             if word != 0 {
                 let bit = word.trailing_zeros();
-                self.bits[at] = word & !(1 << bit);
+                self.bits[at] = word ^ word.isolate_lowest_one();
                 self.first = at;
                 return Some(at as u32 * 32 + bit);
             }
