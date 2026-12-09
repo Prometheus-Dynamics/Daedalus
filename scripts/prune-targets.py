@@ -9,7 +9,7 @@ deletes them when asked.
 Each DIR is a build directory, or a directory holding build directories. Only a build directory
 carrying the record scripts/ci.sh leaves in it (`.daedalus-checkout`, the path of the checkout it
 belongs to) is looked at; anything else is never touched. It is finished with when its checkout
-is gone, or when the checkout has nothing uncommitted, its HEAD is in its origin/next, and no
+is gone, or when the checkout has nothing uncommitted, its HEAD is in its origin/dev, and no
 step has used the directory for two days.
 """
 import os
@@ -34,9 +34,9 @@ def why_finished(checkout, idle):
         return None
     if git(checkout, "status", "--porcelain").stdout.strip():
         return None
-    if git(checkout, "merge-base", "--is-ancestor", "HEAD", "origin/next").returncode != 0:
+    if git(checkout, "merge-base", "--is-ancestor", "HEAD", "origin/dev").returncode != 0:
         return None
-    return f"merged into origin/next, clean, unused for {idle // 86400} days"
+    return f"merged into origin/dev, clean, unused for {idle // 86400} days"
 
 
 def marked(dirs):
@@ -70,7 +70,7 @@ def self_test():
         merged = os.path.join(top, "merged")
         os.makedirs(merged)
         for words in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q",
-                      "--allow-empty", "-m", "t"], ["update-ref", "refs/remotes/origin/next", "HEAD"]):
+                      "--allow-empty", "-m", "t"], ["update-ref", "refs/remotes/origin/dev", "HEAD"]):
             subprocess.run(["git", "-C", merged, *words], check=True)
         gone = os.path.join(top, "gone")
         expect = {

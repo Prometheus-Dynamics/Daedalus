@@ -2,7 +2,7 @@
 # The gate's checks for what a change can reach: a quick answer while working, never instead of
 # the gate.
 #
-#   scripts/check.sh [BASE]     the change since this branch left BASE (default origin/next),
+#   scripts/check.sh [BASE]     the change since this branch left BASE (default origin/dev),
 #                               committed or not
 #
 # Every check here is one the gate runs, run the same way: format and clippy over the workspace,

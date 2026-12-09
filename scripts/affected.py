@@ -4,7 +4,7 @@
     affected.py [BASE]
     affected.py --self-test
 
-The changed files are what differs from BASE (default: where this branch left origin/next),
+The changed files are what differs from BASE (default: where this branch left origin/dev),
 committed or not, and the files git doesn't track yet. A file inside a workspace package
 reaches that package and every package that depends on it, through any kind of dependency. A
 file in no package (a script, a doc, a fixture of its own) could reach anything: `all`.
@@ -77,7 +77,7 @@ def self_test():
 def main():
     if sys.argv[1:] == ["--self-test"]:
         return self_test()
-    base = sys.argv[1] if len(sys.argv) > 1 else "origin/next"
+    base = sys.argv[1] if len(sys.argv) > 1 else "origin/dev"
     meta = json.loads(subprocess.run(
         ["cargo", "metadata", "--locked", "--format-version", "1", "--no-deps"],
         cwd=ROOT, check=True, capture_output=True, text=True).stdout)

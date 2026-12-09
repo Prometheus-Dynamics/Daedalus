@@ -167,6 +167,9 @@ const POINTERS_ALLOWED: &[&str] = &[
     "scripts/boundaries.py",
     // Workflows trigger on the promoted dev branch and cache against it.
     ".github/workflows/",
+    // The consumer probe and the dependency re-seed fetch the dev branch to build against.
+    "scripts/dev/consumer-probe.sh",
+    "scripts/dev/dd-reseed.service",
     // This file names what it looks for.
     "core/daedalus/tests/docs.rs",
 ];
