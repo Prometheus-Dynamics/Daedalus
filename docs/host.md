@@ -326,7 +326,12 @@ feeding an input of another.
   the run a thread of its own, named `daedalus-run-N`, which ticks it with no pacing: tick after
   tick while there is work, and waiting when a tick finds none. A feed that wakes a step, a
   reload, a cancel and a stop wake it at once, and it looks again at least every millisecond.
-  A draining stop ends the thread first and then runs its drain ticks. It has a time limit
+  A draining stop ends the thread first and then runs its drain ticks, until nothing is waiting:
+  no input holds work, no step is woken by a value, and none is held on a fence. A source that
+  runs every tick keeps a run from going idle but leaves nothing waiting, so a camera's graph
+  stops after a tick, not after the drain's 10,000-tick bound. A stopped run's nodes are
+  dropped by the time the stop answers, so whatever they hold (a reader, a device) goes then.
+  The drain has a time limit
   (`ListenOptions::drain_limit`, 5 s) for the two together: a tick that never ends, as a source
   blocked on a peer that went away is in, would hold the stop for ever. Past the limit the run is
   cancelled, as an immediate stop does, and the answer's `timed_out` says so.

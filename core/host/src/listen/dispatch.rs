@@ -551,11 +551,13 @@ impl ServiceHost {
             // Pause any background driver cleanly before running the bounded drain ticks.
             entry.pause_driver();
             entry.join_driver();
-            // Finish what is waiting: tick until a tick finds nothing to do. A graph that never
-            // goes idle is stopped after the bound, and a cancelled run is not ticked at all.
+            // Finish what is waiting: tick until nothing is. A source that runs every tick keeps
+            // a run from going idle but leaves nothing waiting, so it doesn't hold the stop. A
+            // graph that never settles is stopped after the bound, and a cancelled run is not
+            // ticked at all.
             for _ in 0..self.options().drain_ticks {
                 match entry.tick(self.now_ns()) {
-                    Ok(ticked) if ticked.report.idle => break,
+                    Ok(ticked) if ticked.report.idle || entry.drained() => break,
                     Ok(_) => {}
                     Err(_) => break,
                 }

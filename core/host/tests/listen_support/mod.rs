@@ -52,6 +52,9 @@ enum Kind {
     /// Has no input, so it runs every tick, and waits at [`DOORBELL`] each time, the way a source
     /// that waits for its device's doorbell does.
     Doorbell,
+    /// Has no input, so it runs every tick, and takes 16 ms each time, the way a source that
+    /// waits on its ring for the next frame does: a run of it never goes idle.
+    Source,
     /// Doubles its input, and reports it on its two metrics: `seen` counts it and `span` takes it
     /// ten times over, the way a body reports its own work.
     Metered,
@@ -81,6 +84,7 @@ impl OwnedStep for Body {
             Kind::Typed => return typed(slots),
             Kind::Mislabeled => return mislabeled(slots),
             Kind::Doorbell => return DOORBELL.ring(slots),
+            Kind::Source => return source(slots),
             _ => {}
         }
         let Some(input) = slots.cell(0).and_then(|cell| read_inline::<u32>(cell)) else {
@@ -110,7 +114,9 @@ impl OwnedStep for Body {
                 cx.code = 42;
                 StepEnd::Fault
             }
-            Kind::Echo | Kind::Typed | Kind::Mislabeled | Kind::Doorbell => StepEnd::Fault,
+            Kind::Echo | Kind::Typed | Kind::Mislabeled | Kind::Doorbell | Kind::Source => {
+                StepEnd::Fault
+            }
             Kind::Wait => {
                 WAITING.store(true, Ordering::SeqCst);
                 while !cx.cancelled() {
@@ -199,6 +205,13 @@ pub static DOORBELL: Doorbell = Doorbell {
     moved: Condvar::new(),
 };
 
+/// Waits for a frame that never comes, and so hands nothing on: the run never goes idle, and
+/// nothing it holds fills up.
+fn source(_slots: &mut Slots) -> StepEnd {
+    std::thread::sleep(Duration::from_millis(16));
+    StepEnd::Done
+}
+
 impl Doorbell {
     fn ring(&self, slots: &mut Slots) -> StepEnd {
         let mut ticks = self.ticks.lock().unwrap_or_else(|p| p.into_inner());
@@ -279,6 +292,7 @@ impl Backend for TestBackend {
             "t.metered" => Kind::Metered,
             "t.mislabeled" => Kind::Mislabeled,
             "t.doorbell" => Kind::Doorbell,
+            "t.source" => Kind::Source,
             id if id.starts_with("t.echo.") => Kind::Echo,
             id if id.starts_with("t.typed.") => Kind::Typed,
             _ => Kind::Wait,
@@ -377,20 +391,48 @@ pub fn registry() -> Registry {
         }
         registry.register_owned(decl).unwrap();
     }
+    for id in ["t.doorbell", "t.source"] {
+        registry
+            .register_owned(OwnedDecl::new(
+                id,
+                "listen test",
+                Vec::new(),
+                vec![OwnedPort::new("out", u32_ty())],
+                OwnedBody {
+                    backend: "t".to_string(),
+                    text: id.to_string(),
+                    code: None,
+                },
+            ))
+            .unwrap();
+    }
     registry
-        .register_owned(OwnedDecl::new(
-            "t.doorbell",
-            "listen test",
-            Vec::new(),
-            vec![OwnedPort::new("out", u32_ty())],
-            OwnedBody {
-                backend: "t".to_string(),
-                text: "t.doorbell".to_string(),
-                code: None,
-            },
-        ))
-        .unwrap();
-    registry
+}
+
+/// `t.source -> host.out`: a run that never goes idle, as a camera's source graph doesn't.
+pub fn graph_source() -> String {
+    let mut bridge = NodeDoc::new("host");
+    bridge.kind = NodeKindDoc::HostBridge;
+    bridge
+        .port_types
+        .insert("out".to_string(), "u32".to_string());
+    let edge = EdgeDoc {
+        from: PortRefDoc {
+            node: 1,
+            port: "out".to_string(),
+        },
+        to: PortRefDoc {
+            node: 0,
+            port: "out".to_string(),
+        },
+        policy: EdgePolicyDoc::default(),
+    };
+    let body = GraphBody {
+        nodes: vec![bridge, NodeDoc::new("t.source")],
+        edges: vec![edge],
+        groups: Vec::new(),
+    };
+    GraphDoc::new(body).to_json().unwrap()
 }
 
 /// `host.in -> t.double -> host.out`, beside `t.doorbell -> host.bell`: a run that ticks

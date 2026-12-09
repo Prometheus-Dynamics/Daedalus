@@ -66,3 +66,15 @@ impl Limit {
             .is_some_and(|thread| thread.join().unwrap_or(false))
     }
 }
+
+impl RunEntry {
+    /// Whether a drain has finished what was waiting: no input holds a value that is work, no
+    /// step is woken by a value, and none is held on a fence. A step that runs every tick, as a
+    /// source does, leaves nothing waiting. An input with values still queued has its readers
+    /// woken for the next tick.
+    pub(crate) fn drained(&self) -> bool {
+        let mut run = self.lock_run();
+        let host = run.host.host();
+        !host.wake_queued_inputs() && host.is_settled()
+    }
+}
