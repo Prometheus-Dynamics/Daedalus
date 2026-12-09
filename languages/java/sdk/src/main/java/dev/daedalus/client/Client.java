@@ -40,7 +40,8 @@ public final class Client implements AutoCloseable {
     public record Fed(long woke, boolean dropped) {}
 
     /** A run stopped: its last tick, and the values an immediate stop threw away. */
-    public record Stopped(long tick, long dropped) {}
+    /** How a run ended. {@code timedOut}: a draining stop ran out of time and cancelled the run. */
+    public record Stopped(long tick, long dropped, boolean timedOut) {}
 
     /** A plan made from a graph: its hash, and its bytes, which a host loads with no planner. */
     public record MadePlan(long hash, byte[] bytes) {}
@@ -166,7 +167,7 @@ public final class Client implements AutoCloseable {
 
     public Stopped stop(long run, StopMode mode) throws ClientException {
         if (call(new Ops.Stop(run, mode)) instanceof Reply.Stopped stopped) {
-            return new Stopped(stopped.tick(), stopped.dropped());
+            return new Stopped(stopped.tick(), stopped.dropped(), stopped.timedOut());
         }
         throw unexpected("stop");
     }

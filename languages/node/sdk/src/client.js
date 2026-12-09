@@ -392,10 +392,13 @@ export class Run {
     await this.client.call({ op: "cancel", run: BigInt(this.id) });
   }
 
-  /** Stops the run: `"drain"` (finish what waits) or `"immediate"` (drop it). */
+  /**
+   * Stops the run: `"drain"` (finish what waits) or `"immediate"` (drop it). `timedOut` is true
+   * when a drain ran out of the host's time limit and the run was cancelled instead.
+   */
   async stop(mode = "drain") {
     const reply = await this.client.call({ op: "stop", run: BigInt(this.id), mode });
-    return { tick: safe(reply.tick), dropped: reply.dropped };
+    return { tick: safe(reply.tick), dropped: reply.dropped, timedOut: reply.timedOut };
   }
 
   /** Replaces the run's graph with a stored one. Returns what happened to each node's state. */

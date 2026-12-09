@@ -25,6 +25,8 @@ pub struct Stopped {
     pub tick: u64,
     /// Values thrown away by an immediate stop.
     pub dropped: u32,
+    /// True when a draining stop ran out of time and the run was cancelled instead.
+    pub timed_out: bool,
 }
 
 fn unexpected<T>(op: &'static str, reply: Reply) -> Result<T, ClientError> {
@@ -218,7 +220,16 @@ impl Client {
 
     pub fn stop(&self, run: RunId, mode: StopMode) -> Result<Stopped, ClientError> {
         match self.call(Op::Stop { run, mode })? {
-            Reply::Stopped { tick, dropped, .. } => Ok(Stopped { tick, dropped }),
+            Reply::Stopped {
+                tick,
+                dropped,
+                timed_out,
+                ..
+            } => Ok(Stopped {
+                tick,
+                dropped,
+                timed_out,
+            }),
             other => unexpected("stop", other),
         }
     }

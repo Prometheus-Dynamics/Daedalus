@@ -349,6 +349,7 @@ pub fn replies() -> Vec<Reply> {
             run: 7,
             tick: 12,
             dropped: 1,
+            timed_out: true,
         },
         Reply::Trace(vec![TraceEntry {
             seq: 4,
@@ -521,6 +522,11 @@ pub fn as_first_sent(mut message: ServerMsg) -> ServerMsg {
             info.plan_explain = None;
             info.auto_step = false;
         }
+        // The first version's stop never ran out of time.
+        ServerMsg::Response(Response {
+            result: Ok(Reply::Stopped { timed_out, .. }),
+            ..
+        }) => *timed_out = false,
         ServerMsg::Response(Response {
             result: Ok(Reply::Inspection(Inspection::Host(info))),
             ..

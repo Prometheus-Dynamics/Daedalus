@@ -577,11 +577,14 @@ pub enum Reply {
         sub: SubId,
     },
     Reloaded(CarryReport),
-    /// A run stopped. `dropped` counts the values an immediate stop threw away.
+    /// A run stopped. `dropped` counts the values an immediate stop threw away. `timed_out` is
+    /// true when a draining stop ran out of time and cancelled the run instead; a host built
+    /// before it sends nothing, which reads as false.
     Stopped {
         run: RunId,
         tick: u64,
         dropped: u32,
+        timed_out: bool,
     },
     Inspection(Inspection),
     Trace(Vec<TraceEntry>),
@@ -676,11 +679,17 @@ impl Reply {
                 }
                 out.u32(report.dropped_values);
             }
-            Reply::Stopped { run, tick, dropped } => {
+            Reply::Stopped {
+                run,
+                tick,
+                dropped,
+                timed_out,
+            } => {
                 out.u8(11);
                 out.u64(*run);
                 out.u64(*tick);
                 out.u32(*dropped);
+                out.bool(*timed_out);
             }
             Reply::Inspection(inspection) => {
                 out.u8(12);
@@ -765,6 +774,7 @@ impl Reply {
                 run: input.u64()?,
                 tick: input.u64()?,
                 dropped: input.u32()?,
+                timed_out: input.more() && flag(input, "timed out flag")?,
             },
             12 => Reply::Inspection(Inspection::decode(input)?),
             13 => Reply::Trace(get_list(input, TraceEntry::decode)?),

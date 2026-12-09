@@ -9,9 +9,7 @@ use std::string::String;
 use std::vec::Vec;
 
 use daedalus_made::Bound;
-use daedalus_types::NodeId;
 
-use crate::intern::intern;
 use crate::load::{LoadError, LoadedHost, bridge_keys, build_host};
 use crate::report::ReloadReport;
 
@@ -100,7 +98,7 @@ impl LoadedHost {
                 }
                 Some(_) => {
                     report.fresh.push(&node.key);
-                    self.state.remove_node(node_id(&node.key));
+                    self.state.remove_node(&node.key);
                 }
             }
         }
@@ -108,7 +106,7 @@ impl LoadedHost {
         for node in &self.nodes {
             if !after.contains(node.key.as_str()) {
                 report.removed.push(&node.key);
-                self.state.remove_node(node_id(&node.key));
+                self.state.remove_node(&node.key);
             }
         }
         for name in host_port_names(&self.host) {
@@ -142,10 +140,6 @@ impl LoadedHost {
         self.reapply_off_nodes();
         Ok(report)
     }
-}
-
-fn node_id(key: &str) -> NodeId {
-    NodeId::new(intern(key))
 }
 
 fn host_port_names<'a>(host: &'a crate::Host<'static>) -> impl Iterator<Item = &'a str> {

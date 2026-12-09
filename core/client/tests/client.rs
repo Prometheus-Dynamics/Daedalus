@@ -108,6 +108,7 @@ fn reply_for(request: &Request, sub: u64) -> Result<Reply, ServiceError> {
             run: *run,
             tick: 3,
             dropped: 0,
+            timed_out: false,
         },
         Op::Inspect { .. } => Reply::Inspection(Inspection::Cache(CacheInfo {
             entries: 1,

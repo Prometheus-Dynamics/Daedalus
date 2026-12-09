@@ -754,18 +754,10 @@ mod with_daemon {
         assert_eq!(keys(&next()), ["watching"]);
         daemon.result(&["step", "1"]);
         let event = next();
-        assert_eq!(
-            keys(&event),
-            [
-                "event",
-                "faults",
-                "run",
-                "skipped",
-                "step_calls",
-                "sub",
-                "tick"
-            ]
-        );
+        let ticked: Vec<&str> = "event faults run skipped step_calls sub tick"
+            .split(' ')
+            .collect();
+        assert_eq!(keys(&event), ticked);
         assert_eq!(event["event"], "telemetry");
         shape(&["cancel", "1"], &[]);
         let event = next();
@@ -775,7 +767,8 @@ mod with_daemon {
             (&Value::from("ended"), &Value::from("cancelled"))
         );
         assert_eq!(watching.wait().unwrap().code(), Some(0));
-        shape(&["stop", "1", "--immediate"], &["dropped", "run", "tick"]);
+        let stopped = ["dropped", "run", "tick", "timed_out"];
+        shape(&["stop", "1", "--immediate"], &stopped);
         shape(&["rename-graph", "g", "g2"], &["from", "to"]);
         shape(&["delete-graph", "g2"], &["graph"]);
         let taken = ["backends", "generation", "library_closed", "name", "nodes"];

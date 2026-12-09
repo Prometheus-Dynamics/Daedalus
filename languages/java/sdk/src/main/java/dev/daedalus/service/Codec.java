@@ -404,6 +404,7 @@ public final class Codec {
                 out.u64(r.run());
                 out.u64(r.tick());
                 out.u32(r.dropped());
+                out.bool(r.timedOut());
             }
             case dev.daedalus.service.Reply.Inspected r -> {
                 out.u8(12);
@@ -435,7 +436,8 @@ public final class Codec {
             case 9 -> new dev.daedalus.service.Reply.Watching(in.u64());
             case 10 -> new dev.daedalus.service.Reply.Reloaded(new CarryReport(names(in), names(in), names(in),
                 names(in), names(in), in.u32()));
-            case 11 -> new dev.daedalus.service.Reply.Stopped(in.u64(), in.u64(), in.u32());
+            case 11 -> new dev.daedalus.service.Reply.Stopped(in.u64(), in.u64(), in.u32(),
+                in.more() && flag(in, "timed out flag"));
             case 12 -> new dev.daedalus.service.Reply.Inspected(readInspection(in));
             case 13 -> new dev.daedalus.service.Reply.Trace(list(in, Codec::readTrace));
             case 14 -> new dev.daedalus.service.Reply.Made(in.u64(), in.bytes());

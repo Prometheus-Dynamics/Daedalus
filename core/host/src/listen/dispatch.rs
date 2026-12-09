@@ -13,6 +13,7 @@ use daedalus_wire::service::{
     StartConfig, StepSummary, StopMode, TelemetryEvent, TypedValue,
 };
 
+use super::drain::Limit;
 use super::runs::{DriverScratch, OVERHEAD_WINDOW_CAP, RunEntry};
 use super::session::Session;
 use super::values::{FeedRefusal, unread};
@@ -542,7 +543,11 @@ impl ServiceHost {
     }
 
     fn stop(&self, entry: &Arc<RunEntry>, mode: StopMode) -> Answer {
+        let mut timed_out = false;
         if mode == StopMode::Drain {
+            // A tick that never ends, as a source blocked on a peer that went away is in, would
+            // hold the stop for ever: past the limit the run is cancelled.
+            let limit = Limit::arm(entry, self.options().drain_limit);
             // Pause any background driver cleanly before running the bounded drain ticks.
             entry.pause_driver();
             entry.join_driver();
@@ -555,6 +560,7 @@ impl ServiceHost {
                     Err(_) => break,
                 }
             }
+            timed_out = limit.disarm();
         }
         entry.mark_stopped();
         entry.cancel();
@@ -574,6 +580,7 @@ impl ServiceHost {
             run: entry.id,
             tick,
             dropped,
+            timed_out,
         })
     }
 

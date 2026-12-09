@@ -38,8 +38,11 @@ public sealed interface Reply extends Protocol.Outcome {
 
     record Reloaded(CarryReport report) implements Reply {}
 
-    /** A run stopped. {@code dropped} counts the values an immediate stop threw away. */
-    record Stopped(long run, long tick, long dropped) implements Reply {}
+    /**
+     * A run stopped. {@code dropped} counts the values an immediate stop threw away.
+     * {@code timedOut} is true when a draining stop ran out of time and cancelled the run instead.
+     */
+    record Stopped(long run, long tick, long dropped, boolean timedOut) implements Reply {}
 
     record Inspected(Inspection inspection) implements Reply {}
 

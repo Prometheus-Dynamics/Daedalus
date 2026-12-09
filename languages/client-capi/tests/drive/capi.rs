@@ -374,6 +374,7 @@ impl Service for Session {
         Ok(Stopped {
             tick: out.tick,
             dropped: out.dropped,
+            timed_out: false,
         })
     }
 

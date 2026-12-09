@@ -608,9 +608,14 @@ pub fn execute(command: &Command, client: &Client) -> Result<Value, Failure> {
             .reload(*run, graph)
             .map(|report| json::carry(&report)),
         Command::Cancel { run } => client.cancel(*run).map(|()| json!({})),
-        Command::Stop { run, mode } => client
-            .stop(*run, *mode)
-            .map(|stopped| json!({ "run": run, "tick": stopped.tick, "dropped": stopped.dropped })),
+        Command::Stop { run, mode } => client.stop(*run, *mode).map(|stopped| {
+            json!({
+                "run": run,
+                "tick": stopped.tick,
+                "dropped": stopped.dropped,
+                "timed_out": stopped.timed_out,
+            })
+        }),
         Command::Inspect { target } => client
             .inspect(target.clone())
             .map(|found| json::inspection(&found)),

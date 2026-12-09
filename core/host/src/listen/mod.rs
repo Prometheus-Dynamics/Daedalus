@@ -9,6 +9,7 @@
 //! once a write to it has blocked for longer than the write timeout.
 
 mod dispatch;
+mod drain;
 mod made;
 mod nodes;
 #[cfg(feature = "planner")]
@@ -100,6 +101,9 @@ pub struct ListenOptions {
     pub plan_cache: usize,
     /// Most ticks a draining stop runs while it waits for the run to go idle.
     pub drain_ticks: u32,
+    /// Longest a draining stop waits, for the tick in progress and its own drain ticks together.
+    /// When it runs out the run is cancelled, as an immediate stop does, and the answer says so.
+    pub drain_limit: Duration,
 }
 
 impl Default for ListenOptions {
@@ -111,6 +115,7 @@ impl Default for ListenOptions {
             write_timeout: Duration::from_secs(10),
             plan_cache: 32,
             drain_ticks: 10_000,
+            drain_limit: Duration::from_secs(5),
         }
     }
 }

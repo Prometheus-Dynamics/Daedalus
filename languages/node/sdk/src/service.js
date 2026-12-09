@@ -686,7 +686,10 @@ function encodeReply(out, reply, codecs) {
       encodeNames(out, reply.removedPorts);
       out.u32(reply.droppedValues);
       break;
-    case "stopped": out.u8(11); out.u64(reply.run); out.u64(reply.tick); out.u32(reply.dropped); break;
+    case "stopped":
+      out.u8(11); out.u64(reply.run); out.u64(reply.tick); out.u32(reply.dropped);
+      out.bool(reply.timedOut ?? false);
+      break;
     case "inspection": out.u8(12); encodeInspection(out, reply.inspection); break;
     case "trace": out.u8(13); putList(out, reply.entries, encodeTraceEntry); break;
     case "made": out.u8(14); out.u64(reply.hash); out.bytes(reply.bytes); break;
@@ -742,7 +745,12 @@ function decodeReply(input, codecs) {
       removedPorts: decodeNames(input),
       droppedValues: input.u32(),
     };
-    case 11: return { reply: "stopped", run: input.u64(), tick: input.u64(), dropped: input.u32() };
+    case 11: {
+      const stopped = { reply: "stopped", run: input.u64(), tick: input.u64(), dropped: input.u32() };
+      // A host built before the flag sends nothing: it never ran out of time.
+      stopped.timedOut = input.more() && flag(input, "timed out flag");
+      return stopped;
+    }
     case 12: return { reply: "inspection", inspection: decodeInspection(input) };
     case 13: return { reply: "trace", entries: getList(input, decodeTraceEntry) };
     case 14: return { reply: "made", hash: input.u64(), bytes: input.bytes() };

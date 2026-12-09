@@ -326,7 +326,10 @@ feeding an input of another.
   the run a thread of its own, named `daedalus-run-N`, which ticks it with no pacing: tick after
   tick while there is work, and waiting when a tick finds none. A feed that wakes a step, a
   reload, a cancel and a stop wake it at once, and it looks again at least every millisecond.
-  A draining stop ends the thread first and then runs its drain ticks.
+  A draining stop ends the thread first and then runs its drain ticks. It has a time limit
+  (`ListenOptions::drain_limit`, 5 s) for the two together: a tick that never ends, as a source
+  blocked on a peer that went away is in, would hold the stop for ever. Past the limit the run is
+  cancelled, as an immediate stop does, and the answer's `timed_out` says so.
   - A request waits for the tick in progress at most. A request that needs the run (`feed`,
     `take`, `step`, `inspect`, `reload`, `stop`) counts itself in before it waits for the run's
     lock, and the thread starts no tick while one is waiting. A lock alone hands nothing over in

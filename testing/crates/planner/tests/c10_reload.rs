@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use daedalus_graph::{GraphBody, NodeDoc, NodeKindDoc};
+use daedalus_graph::{GraphBody, Lit, NodeDoc, NodeKindDoc};
 use daedalus_host::{LoadError, LoadOptions, LoadedHost, ReloadError};
 use daedalus_planner::{Config, Form, Planned, plan};
 use daedalus_planner_tests::{decl, edge, node, u8_ty};
@@ -200,6 +200,27 @@ fn a_graph_reload_carries_held_frames_or_releases_them() {
         .unwrap();
     drop(host);
     assert_eq!(drops.load(Ordering::Relaxed), 1);
+}
+
+fn with_const(id: &str, value: i64) -> NodeDoc {
+    let mut doc = node(id);
+    doc.consts.insert("in".to_string(), Lit::Int(value));
+    doc
+}
+
+/// An unlabelled node's key is `id#n`, which no node id can spell. A reload that starts one fresh
+/// or removes one answers with a report, and the store keeps the state of the nodes it carries.
+#[test]
+fn an_unlabelled_node_with_a_changed_const_starts_fresh_and_one_removed_is_reported() {
+    let mut host = loaded(&chain(vec![with_const("t.a", 1), node("t.b"), node("t.c")]));
+    host.state().set(id("t.b"), 0, 3_u32);
+    let report = host
+        .reload(planned(&chain(vec![with_const("t.a", 2), node("t.b")])))
+        .unwrap();
+    assert!(report.fresh.contains("t.a#0"), "{report:?}");
+    assert!(report.removed.contains("t.c#0"), "{report:?}");
+    assert_eq!(host.state().get::<u32>(id("t.b"), 0), Some(&3));
+    host.host().step().unwrap();
 }
 
 #[test]

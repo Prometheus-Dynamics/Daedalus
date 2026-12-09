@@ -120,11 +120,12 @@ impl StateStore {
         before - self.entries.len()
     }
 
-    /// Removes everything held for `node`, dropping each value once. Returns how many.
+    /// Removes everything held for the node the plan keys `key`, dropping each value once. Returns
+    /// how many. A key no node id can spell, as an unlabelled node's `id#n` is, holds nothing.
     #[cfg(feature = "std")]
-    pub(crate) fn remove_node(&mut self, node: NodeId) -> usize {
+    pub(crate) fn remove_node(&mut self, key: &str) -> usize {
         let before = self.entries.len();
-        self.entries.retain(|entry| entry.node != node);
+        self.entries.retain(|entry| entry.node.as_str() != key);
         before - self.entries.len()
     }
 
