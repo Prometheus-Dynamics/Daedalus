@@ -1,33 +1,36 @@
-# Working on the Daedalus `next` branch
+# Working on the Daedalus `dev` branch
 
-`next` is a clean-slate rebuild of Daedalus. It started empty on purpose. `dev` is the frozen
-reference, and nothing here changes it. The planned PRs with briefs are all merged; what is
-open is the unchecked rows of [`TODO.md`](TODO.md). Judge `next` by what it does and what its
-users need, never by parity with `dev`.
+`dev` is the live branch. It is the clean-slate rebuild of Daedalus that started, empty on
+purpose, on `next`, and replaced the old `dev` on 2026-12-06; `next` was deleted then. The old
+`dev` is history and the frozen reference: `96747965`, the second parent of the promotion merge
+`123aa8b4`. The planned PRs with briefs are all merged; what is open is the unchecked rows of
+[`TODO.md`](TODO.md). Judge `dev` by what it does and what its users need, never by parity with
+the old `dev`.
 
 ## If you are picking this up
 
 1. Read [`docs/design.md`](docs/design.md). It is the design every PR builds. Its "Settled details"
    section wins over anything a brief says.
-   [`docs/architecture.md`](docs/architecture.md) is the longer walkthrough of the same design: worked
-   examples, the reasoning, where each `dev` crate goes, the groups and waves. `docs/design.md` wins
-   if they differ. [`docs/architecture.html`](docs/architecture.html) is that document with diagrams.
+   [`docs/architecture.md`](docs/architecture.md) is the longer walkthrough of the same design:
+   worked examples, the reasoning, where each old `dev` crate goes, the groups and waves.
+   `docs/design.md` wins if they differ. [`docs/architecture.html`](docs/architecture.html) is that
+   document with diagrams.
 2. `TODO.md`'s checkboxes are the record of what is merged. `python3 scripts/pr-status.py` reads
    GitHub's `pr/<id>` branches, so a row landed under another branch name (J1 to J12, by
-   `scripts/dev/land.sh`) or pushed straight to `next` (section L) shows there as ready or
+   `scripts/dev/land.sh`) or pushed straight to `next` (section L) or `dev` shows there as ready or
    blocked although it is merged.
 3. Take an open row. A planned PR's brief is `docs/prs/<id>.md`, and it is the whole assignment:
-   what it needs, what it creates, which files on `dev` to read, what to build and what proves it.
-   A bullet starting "Settled:" wins over an earlier bullet in the same brief. The K rows and the
-   rows after them have no brief: the row is the assignment, and a row that says its design goes
-   to the coordinator first waits for that.
+   what it needs, what it creates, which files on the old `dev` to read, what to build and what
+   proves it. A bullet starting "Settled:" wins over an earlier bullet in the same brief. The K
+   rows and the rows after them have no brief: the row is the assignment, and a row that says its
+   design goes to the coordinator first waits for that.
 
 [`TODO.md`](TODO.md) is the full list. No PR
 runs in the cloud until the user says so, whatever a brief's `Runs:` line says.
 
 ## Landing work
 
-- Work lands on `next` by a fast-forward push: no PR, no force. It gets a row in `TODO.md`.
+- Work lands on `dev` by a fast-forward push: no PR, no force. It gets a row in `TODO.md`.
 - Before the push, pass locally what the change touches: the steps in `scripts/ci.d/` it can
   break (`scripts/ci.sh <step>`), and the tests, `cargo fmt` and `cargo clippy` of the crates it
   changed. No all-lanes run, and no other architecture unless the change is for it. A commit of
@@ -36,8 +39,7 @@ runs in the cloud until the user says so, whatever a brief's `Runs:` line says.
   a hosted runner is a release item in `TODO.md`.
 - `scripts/gate.sh` runs every step, and `scripts/dev/land.sh` runs it and merges a PR. They
   remain for a change wide enough to need them, and for a release.
-- `dev` can be read as a reference: `git fetch origin dev:refs/remotes/origin/dev`, then
-  `git show origin/dev:<path>`.
+- The old `dev` can be read as a reference: `git show 96747965:<path>`.
 - `Cargo.lock` is committed.
 - Add a crate by creating its directory under the right folder. Workspace members are globs. Inherit
   third-party dependencies with `workspace = true`. Refer to another Daedalus crate by path
@@ -102,7 +104,7 @@ A worker takes one item to a pushed branch, and whoever lands it runs what it to
   `not run` with the reason. Work is not held back for a board run.
 - Never claim something works without having run it. Report failures with their output.
 - Breaking other repositories is fine. They aren't built here.
-- Never push tags. Never force-push `next` or `dev`. Don't change `dev`. Don't bump versions.
+- Never push tags. Never force-push `dev`. Don't bump versions.
 - Don't estimate how long anything will take. Describe size by scope and risk.
 - Names of boards, products and sister projects are allowed where they are what makes the thing
   work. What is not wanted is building something for one named product when the general thing
