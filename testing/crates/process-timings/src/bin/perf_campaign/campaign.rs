@@ -585,7 +585,7 @@ fn bench_shm_handoff() {
     );
 }
 
-fn main() {
+pub(super) fn main() {
     println!("=== Daedalus Perf Campaign ===");
     bench_runner_scalar();
     bench_runner_4stage_64k();

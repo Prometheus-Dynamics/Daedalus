@@ -16,7 +16,7 @@
 #            the daemon built without the planner or workers build in a directory of their own
 #            (`variants` in the build directory); the budget table builds release binaries, the
 #            firmware, and the fixture the tests build with the same command.
-#   cross:   the steps that build only for other targets (bare metal, WebAssembly), in `cross` in
+#   cross:   the steps that build only for other targets (bare metal, WebAssembly, Windows), in `cross` in
 #            the build directory.
 #   scripts: the checks that read the tree and build nothing. tools, the longest, runs beside the
 #            others and the trailing scripts (scripts_lane).
@@ -35,7 +35,7 @@ chips=(chip)
 docs=(doc)
 ship=(package packaging smoke semver)
 beside=(no-planner no-workers budgets)
-cross=(boundaries nostd wasm)
+cross=(boundaries nostd wasm windows)
 scripts=(format capability gpu-async-blocking gpu-driver-lock tools)
 trailing=(scripts/check-file-sizes.sh scripts/check-workspace-deps.sh testing/boundary/run.sh)
 # Steps only CI runs (the Budgets workflow): in no lane, named here so the check below accepts them.
