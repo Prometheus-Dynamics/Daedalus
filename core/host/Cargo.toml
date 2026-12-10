@@ -61,7 +61,8 @@ required-features = ["listen", "planner"]
 
 [[test]]
 name = "listen_stop"
-required-features = ["listen"]
+# It stores graphs, which the host plans.
+required-features = ["listen", "planner"]
 
 [[test]]
 name = "listen_structured"
