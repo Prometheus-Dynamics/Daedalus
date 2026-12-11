@@ -53,6 +53,9 @@ fn form(form: PlanForm) -> Form {
     }
 }
 
+/// The code of a diagnostic for a node the registry has no declaration of.
+const NODE_MISSING: &str = "node_missing";
+
 impl Engine {
     pub(super) fn graph(&self, session: &str, name: &str) -> Result<&GraphBody, ServiceError> {
         self.graphs
@@ -79,6 +82,32 @@ impl Engine {
                 diagnostics(&found)
             }
         }
+    }
+
+    /// The graph's diagnostics after `found`, when it may be stored: a graph with an error of its
+    /// own (a type that doesn't fit, a port its node doesn't have, a constant that breaks its
+    /// port's rule) is refused as `planning_failed` with every diagnostic, and whatever is stored
+    /// under the name stays as it was. A node the host has no declaration of is not the graph's
+    /// error but the host's state: a graph is stored before its plugin is loaded and stays
+    /// across the plugin's take-out, so `node_missing` is answered and stored, and checked again
+    /// when the graph is planned. Warnings are stored with it.
+    fn storable(
+        &self,
+        name: &str,
+        graph: &GraphBody,
+        mut found: Vec<Diagnostic>,
+    ) -> Result<Vec<Diagnostic>, ServiceError> {
+        found.extend(self.check(graph));
+        let errors: Vec<&str> = found
+            .iter()
+            .filter(|found| found.severity == Severity::Error && found.code != NODE_MISSING)
+            .map(|found| found.message.as_str())
+            .collect();
+        if errors.is_empty() {
+            return Ok(found);
+        }
+        let text = std::format!("graph `{name}` was not stored: {}", errors.join("; "));
+        Err(ServiceError::planning(self.planning_text(text), found))
     }
 
     /// Plans a stored graph in the steps form, ready to load.
@@ -131,7 +160,7 @@ impl ServiceHost {
             );
             return Err(ServiceError::planning(engine.planning_text(text), found));
         }
-        let diagnostics = engine.check(&doc.graph);
+        let diagnostics = engine.storable(name, &doc.graph, Vec::new())?;
         engine
             .graphs
             .entry(String::from(session))
@@ -153,7 +182,7 @@ impl ServiceHost {
         let mut graph = engine.graph(session, name)?.clone();
         let report = apply_patch(&mut graph, &patch)
             .map_err(|error| refuse(ErrorCode::InvalidRequest, std::format!("{error:?}")))?;
-        let mut diagnostics: Vec<Diagnostic> = report
+        let diagnostics: Vec<Diagnostic> = report
             .not_found
             .iter()
             .map(|missing| Diagnostic {
@@ -168,7 +197,7 @@ impl ServiceHost {
                 port: None,
             })
             .collect();
-        diagnostics.extend(engine.check(&graph));
+        let diagnostics = engine.storable(name, &graph, diagnostics)?;
         if let Some(graphs) = engine.graphs.get_mut(session) {
             graphs.insert(String::from(name), graph);
         }

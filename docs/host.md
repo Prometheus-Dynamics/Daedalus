@@ -317,6 +317,18 @@ feeding an input of another.
   with "the value in `PORT` is not held as a `KEY`: its codec read nothing of it", and a run that
   steps itself keeps those words for the port, so its `peek` answers them until a value that
   reads replaces it.
+- **A graph with an error of its own is not stored.** `put_graph` and `patch_graph` check the
+  graph as planning would before storing it. An error diagnostic (a type that doesn't fit, a
+  port its node doesn't have, a constant that breaks its port's rule) refuses it as
+  `planning_failed`, with every diagnostic and the words "graph `NAME` was not stored: "
+  followed by the errors. Nothing changes: a graph already stored under the name stays as it
+  was, so a bad edit never replaces a good graph a later start would plan. Warnings are
+  answered and the graph is stored.
+  - A node the host has no declaration of (`node_missing`) is the host's state, not the
+    graph's error: a graph may be stored before the plugin with its nodes is loaded, and stays
+    stored across the plugin's take-out. Such a graph is stored, answered with the
+    `node_missing` error, and checked again when it is planned. A client that must not store a
+    misspelled id checks the answer for `node_missing`.
 - **What a graph needs of a host (`requires`).** Filling a document's `requires` is
   `daedalusd`'s job, not the client's: a client can't see the registry, and the daemon's is the
   one the graph runs against.

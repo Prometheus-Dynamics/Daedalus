@@ -10,12 +10,12 @@ mod listen_support;
 use std::sync::Arc;
 
 use daedalus_client::{Client, ClientError, Endpoint, Options};
-use daedalus_graph::{GraphDoc, Requirement};
+use daedalus_graph::{GraphDoc, Lit, Requirement};
 use daedalus_host::listen::{ListenOptions, ServiceHost};
 use daedalus_registry::{
     BodyRecord, Fire, NoCode, NodeDecl, NodeRecord, PortDecl, Provider, SourceAt, TypeRef,
 };
-use daedalus_types::Scalar;
+use daedalus_types::{Literal, Scalar};
 use daedalus_wire::service::{
     Diagnostic, ErrorCode, InspectTarget, Inspection, ServiceError, Severity,
 };
@@ -23,17 +23,21 @@ use listen_support::{TestBackend, graph, registry};
 
 static NO_CODE: NoCode = NoCode;
 
-/// The test registry, with `p.double` from `vision` 1.4.2.
+/// The test registry, with `p.double` from `vision` 1.4.2. Its optional input `by` takes at most
+/// 1000.
 fn host() -> Client {
     let mut registry = registry();
     let port = |name| PortDecl::new(name, TypeRef::Key(Scalar::U32.key()));
+    let mut by = port("by");
+    by.optional = true;
+    by.rule.max = Some(Literal::Int(1000));
     let decl: &'static NodeDecl = Box::leak(Box::new(NodeDecl {
         id: "p.double",
         at: SourceAt("listen_requires"),
         label: "",
         summary: "",
         description: "",
-        inputs: Box::leak(Box::new([port("in")])),
+        inputs: Box::leak(Box::new([port("in"), by])),
         outputs: Box::leak(Box::new([port("out")])),
         config: &[],
         fanin: &[],
@@ -183,4 +187,76 @@ fn the_document_a_host_gives_back_carries_what_the_graph_needs_of_it() {
     );
     // And the document given back is one the host accepts again.
     client.put_graph("again", &json).unwrap();
+}
+
+/// The `p.double` graph with `by` given as `value`.
+fn by(value: i64) -> String {
+    let mut doc = GraphDoc::parse(&requiring(&[])).unwrap();
+    doc.graph.nodes[1]
+        .consts
+        .insert("by".to_string(), Lit::Int(value));
+    doc.to_json().unwrap()
+}
+
+/// The value of `by` in the graph stored as `name`, or the code it is refused with.
+fn stored_by(client: &Client, name: &str) -> Result<Option<Lit>, ErrorCode> {
+    match client.inspect(InspectTarget::Graph(name.to_string())) {
+        Ok(Inspection::Graph { json, .. }) => {
+            let doc = GraphDoc::parse(&json).unwrap();
+            Ok(doc.graph.nodes[1].consts.get("by").cloned())
+        }
+        Err(ClientError::Service(error)) => Err(error.code),
+        other => panic!("not a graph: {other:?}"),
+    }
+}
+
+#[test]
+fn a_graph_with_an_error_is_not_stored_and_what_was_stored_stays() {
+    let client = host();
+    client.put_graph("g", &by(5)).unwrap();
+    // The same name with a constant past its port's limit: refused with the planner's words,
+    // and the graph stored before is the one still there.
+    let error = refused(&client, &by(5000));
+    assert_eq!(error.code, ErrorCode::PlanningFailed);
+    let broken = "const `work.by` was refused: node `p.double` port `by`: 5000 breaks max 1000";
+    assert_eq!(error.message, format!("graph `g` was not stored: {broken}"));
+    assert_eq!(
+        error
+            .diagnostics
+            .iter()
+            .map(|found| (found.severity, &found.code[..]))
+            .collect::<Vec<_>>(),
+        [(Severity::Error, "const_rule_broken")]
+    );
+    assert_eq!(stored_by(&client, "g"), Ok(Some(Lit::Int(5))));
+    // A new name with an error is not stored at all.
+    match client.put_graph("fresh", &by(5000)) {
+        Err(ClientError::Service(error)) => assert_eq!(error.code, ErrorCode::PlanningFailed),
+        other => panic!("stored: {other:?}"),
+    }
+    assert_eq!(stored_by(&client, "fresh"), Err(ErrorCode::UnknownGraph));
+    // A patch that breaks the limit is refused the same way and changes nothing.
+    let patch = r#"{"version":1,"ops":[{"type":"set_const","node":{"index":1},"port":"by","value":{"type":"int","value":5000}}]}"#;
+    match client.patch_graph("g", patch) {
+        Err(ClientError::Service(error)) => {
+            assert_eq!(error.code, ErrorCode::PlanningFailed);
+            assert_eq!(error.message, format!("graph `g` was not stored: {broken}"));
+        }
+        other => panic!("patched: {other:?}"),
+    }
+    assert_eq!(stored_by(&client, "g"), Ok(Some(Lit::Int(5))));
+    // Within the limit, both store.
+    client.put_graph("g", &by(1000)).unwrap();
+    assert_eq!(stored_by(&client, "g"), Ok(Some(Lit::Int(1000))));
+    // A node the host has no declaration of yet is the host's state, not the graph's fault: the
+    // graph is stored, answered with `node_missing`, and checked again when it is planned.
+    let found = client.put_graph("later", &graph("p.later")).unwrap();
+    assert_eq!(
+        found
+            .iter()
+            .map(|found| (found.severity, &found.code[..]))
+            .collect::<Vec<_>>(),
+        [(Severity::Error, "node_missing")]
+    );
+    assert_eq!(stored_by(&client, "later"), Ok(None));
 }
