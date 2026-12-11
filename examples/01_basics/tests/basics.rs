@@ -5,7 +5,7 @@ use std::process::Command;
 const GOLDEN: &str = "\
 basics: x = 4 gives 26
 basics: x = 20 gives 40
-basics: a text limit is refused: no backend can run node `basics.clamp` (cpu: refused (the config doesn't fit its type))
+basics: a text limit is refused: no backend can run node `basics.clamp` (cpu: refused (the config doesn't fit its type (graph node 4, given `config` = {high: \"plenty\"})))
 ";
 
 #[test]

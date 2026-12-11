@@ -409,6 +409,72 @@ impl Backend for Refuser {
     }
 }
 
+/// Takes everything, and refuses the whole of any region holding a body in `refuse`, with
+/// `reason`: a backend that says what is wrong but not which node it is about.
+pub struct WholeRefuser {
+    pub id: &'static str,
+    pub refuse: &'static [&'static str],
+    pub reason: &'static str,
+}
+
+impl Backend for WholeRefuser {
+    fn id(&self) -> &str {
+        self.id
+    }
+
+    fn memory(&self) -> Vec<MemorySpace> {
+        Named(self.id).memory()
+    }
+
+    fn transfers(&self) -> Vec<Transfer> {
+        Vec::new()
+    }
+
+    fn can_take(&self, offer: &Offer<'_>) -> Vec<NodeRef> {
+        Named(self.id).can_take(offer)
+    }
+
+    fn compile(&self, region: &Region<'_>, cx: &CompileCx<'_>) -> Result<Compiled, Refusal> {
+        match cx
+            .bodies
+            .iter()
+            .any(|body| self.refuse.contains(&body.text))
+        {
+            true => Err(Refusal::whole_region(self.reason)),
+            false => Ok(blob(region)),
+        }
+    }
+}
+
+/// Takes everything, compiles any one node alone, and refuses the whole of every region of more
+/// than one: nodes it can't run together, none of them at fault alone.
+pub struct Unmergeable(pub &'static str);
+
+impl Backend for Unmergeable {
+    fn id(&self) -> &str {
+        self.0
+    }
+
+    fn memory(&self) -> Vec<MemorySpace> {
+        Named(self.0).memory()
+    }
+
+    fn transfers(&self) -> Vec<Transfer> {
+        Vec::new()
+    }
+
+    fn can_take(&self, offer: &Offer<'_>) -> Vec<NodeRef> {
+        Named(self.0).can_take(offer)
+    }
+
+    fn compile(&self, region: &Region<'_>, _: &CompileCx<'_>) -> Result<Compiled, Refusal> {
+        match region.nodes.len() {
+            1 => Ok(blob(region)),
+            _ => Err(Refusal::whole_region("these nodes can't run together")),
+        }
+    }
+}
+
 /// Solves a graph and gathers the types its ports use, the way a planning run does.
 pub fn solved(
     registry: &Registry,

@@ -89,7 +89,13 @@ fn rate_id(rates: &mut Vec<(Rate, Rate)>, pair: (Rate, Rate)) -> RateId {
     RateId(at as u32)
 }
 
-pub(super) fn form(graph: &Graph, assignment: &Assignment) -> (Vec<Formed>, Vec<(Rate, Rate)>) {
+/// The regions of an assignment: neighbours on one backend at one rate, merged while the region
+/// stays convex. A node in `apart` is merged with nothing, a region of its own.
+pub(super) fn form(
+    graph: &Graph,
+    assignment: &Assignment,
+    apart: &[u32],
+) -> (Vec<Formed>, Vec<(Rate, Rate)>) {
     let count = graph.nodes.len();
     let adjacency = Adjacency::new(graph);
     let mut owner: Vec<u32> = (0..count as u32).collect();
@@ -108,6 +114,8 @@ pub(super) fn form(graph: &Graph, assignment: &Assignment) -> (Vec<Formed>, Vec<
     for (from, to) in visit_order(graph, &adjacency) {
         let (a, b) = (owner[from as usize], owner[to as usize]);
         if a == b
+            || apart.contains(&from)
+            || apart.contains(&to)
             || backend(from).is_none()
             || backend(from) != backend(to)
             || rate(from) != rate(to)

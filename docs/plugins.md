@@ -100,6 +100,12 @@ What such a node gets, and what it does not yet:
   across; build it again ``.
 - A plugin that cannot build a node's step says why, and the words reach the host's refusal:
   `backend node-plugin refused: np.sum takes a fan-in, which a plugin's node cannot yet`.
+  Its words don't say which node of a merged region they are about, so the planner compiles
+  each node of a region refused whole alone, on the same backend, and lays the refusal only on
+  the nodes refused alone; the others stay. When every node compiles alone, the fault is in
+  them together, and the whole region leaves the backend. A refusal laid on one node says where
+  it is and each constant the words name, with the value the graph gave it: `eidos:blur: invalid
+  constant for parameter border (graph node 1, given `border` = "replicate")`.
 - The entry carries each node's whole declaration: its id, summary and description, when it
   fires, whether it is reusable and shareable, its ports' names, type keys, labels, units,
   groups, descriptions, defaults, rules (min, max, step, odd, policy), sources, access, and

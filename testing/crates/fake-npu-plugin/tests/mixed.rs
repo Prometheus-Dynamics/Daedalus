@@ -337,7 +337,7 @@ fn a_rust_value_with_no_crossing_form_is_refused_by_name() {
         refused.to_string(),
         "no backend can run node `t.seal` (cpu: refused (output `y` of t.seal is read outside \
          this program (by a worker or a plugin), but mixed::Kept has no crossing form: add \
-         #[derive(WireForm)] to mixed::Kept; read by npu.keep.x))"
+         #[derive(WireForm)] to mixed::Kept; read by npu.keep.x (graph node 1)))"
     );
 }
 
