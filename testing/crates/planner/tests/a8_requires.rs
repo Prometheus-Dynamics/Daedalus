@@ -42,6 +42,13 @@ fn registry() -> Registry {
     pass("p.infer")
         .provider("npu-plugin", "")
         .add(&mut registry);
+    // Pre-releases: a workspace crate between releases, and a release candidate.
+    pass("c.step")
+        .provider("core", "3.0.1-dev")
+        .add(&mut registry);
+    pass("b.step")
+        .provider("beta", "2.0.0-rc.2")
+        .add(&mut registry);
     // A node nobody provides.
     pass("x.loose").add(&mut registry);
     pass("v.wrapped")
@@ -188,8 +195,107 @@ fn a_version_that_is_not_a_plain_version_and_a_provider_with_none_are_refused_by
             requirement("npu-plugin", Some("1.0.0")),
         ]),
         [
-            "requires `vision` at `>=1.2.0`, which is not a version such as 1.4.2",
+            "requires `vision` at `>=1.2.0`, which is not a version such as 1.4.2 or 1.4.2-rc.1",
             "requires `npu-plugin` 1.0.0, and the host's `npu-plugin` has no version to compare",
         ]
     );
+}
+
+#[test]
+fn a_host_at_a_pre_release_meets_only_a_pre_release_of_its_own_version_as_new_or_older() {
+    // Met: the same pre-release, its build metadata ignored; an older pre-release of the same
+    // version, by semver's order (rc.1 and rc before rc.2, beta before rc).
+    assert_eq!(
+        check(vec![
+            requirement("core", Some("3.0.1-dev")),
+            requirement("core", Some("3.0.1-dev+abc.5")),
+            requirement("beta", Some("2.0.0-rc.2")),
+            requirement("beta", Some("2.0.0-rc.1")),
+            requirement("beta", Some("2.0.0-rc")),
+            requirement("beta", Some("2.0.0-beta.7")),
+        ]),
+        Vec::<String>::new()
+    );
+    // Refused: a plain release, even an older one on the same line, which a pre-release never
+    // meets; a newer pre-release (rc.10 is after rc.2, rc.2.1 after rc.2); another version's.
+    assert_eq!(
+        check(vec![
+            requirement("core", Some("3.0.1")),
+            requirement("core", Some("3.0.0")),
+            requirement("core", Some("3")),
+            requirement("beta", Some("2.0.0-rc.10")),
+            requirement("beta", Some("2.0.0-rc.2.1")),
+            requirement("beta", Some("1.9.0-rc.1")),
+        ]),
+        [
+            "requires `core` 3.0.1, and the host has 3.0.1-dev",
+            "requires `core` 3.0.0, and the host has 3.0.1-dev",
+            "requires `core` 3, and the host has 3.0.1-dev",
+            "requires `beta` 2.0.0-rc.10, and the host has 2.0.0-rc.2",
+            "requires `beta` 2.0.0-rc.2.1, and the host has 2.0.0-rc.2",
+            "requires `beta` 1.9.0-rc.1, and the host has 2.0.0-rc.2",
+        ]
+    );
+}
+
+#[test]
+fn a_host_at_a_release_meets_a_pre_release_of_it_or_of_an_older_version_on_its_line() {
+    assert_eq!(
+        check(vec![
+            requirement("vision", Some("1.4.2-rc.1")),
+            requirement("vision", Some("1.3.0-dev")),
+        ]),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        check(vec![
+            requirement("vision", Some("1.5.0-dev")),
+            requirement("vision", Some("2.0.0-rc.1")),
+        ]),
+        [
+            "requires `vision` 1.5.0-dev, and the host has 1.4.2",
+            "requires `vision` 2.0.0-rc.1, and the host has 1.4.2",
+        ]
+    );
+}
+
+#[test]
+fn a_malformed_pre_release_or_build_is_unreadable() {
+    let unreadable = |version: &str| {
+        format!(
+            "requires `core` at `{version}`, which is not a version such as 1.4.2 or 1.4.2-rc.1"
+        )
+    };
+    let bad = [
+        "3.0-dev",
+        "3.0.1-",
+        "3.0.1-a..b",
+        "3.0.1-dev!",
+        "3.0.1-01",
+        "3.0.1+",
+        "+1.0.0",
+    ];
+    assert_eq!(
+        check(
+            bad.iter()
+                .map(|version| requirement("core", Some(version)))
+                .collect()
+        ),
+        bad.iter()
+            .map(|version| unreadable(version))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn what_the_registry_says_a_graph_needs_of_a_pre_release_is_met_by_that_host() {
+    let needs = registry().requirements(&graph(&["c.step", "b.step"]));
+    assert_eq!(
+        needs,
+        [
+            requirement("beta", Some("2.0.0-rc.2")),
+            requirement("core", Some("3.0.1-dev")),
+        ]
+    );
+    assert_eq!(check(needs), Vec::<String>::new());
 }

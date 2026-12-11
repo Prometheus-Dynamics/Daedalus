@@ -563,10 +563,18 @@ provided by the plugin, by name, with no version.
   requirement not met, and stores nothing, so a graph already stored under the name stays as it
   was. The C API's `daedalus_graph_compile` answers `DAEDALUS_PLAN_FAILED`, the reasons in
   `daedalus_last_error`.
-- A version is a plain one, such as `1.4.2` (`1.4` and `1` are read as `1.4.0` and `1.0.0`). The
-  host's version meets it when it is on the same major version, or the same minor while the major
-  is 0, and is at least as new. A requirement with no version is met by any version of the
-  provider. A version that is not plain, a range for instance, is refused as unreadable, and a
-  version asked of a provider that has none is refused too.
+- A version is semver's: `1.4.2`, or a pre-release such as `3.0.1-dev` or `2.0.0-rc.1`, with any
+  build metadata after a `+` set aside (`1.4` and `1` are read as `1.4.0` and `1.0.0`; a
+  pre-release gives all three numbers). A requirement with no version is met by any version of
+  the provider. Otherwise:
+  - A host at a release meets a requirement on its major version (its minor while the major is
+    0) that is not newer: `1.4.2` meets `1.2`, `1.4.2`, `1.4.2-rc.1` and `1.3.0-dev`, and not
+    `1.5.0-dev` or `2.0.0`.
+  - A host at a pre-release meets only a pre-release of its own three numbers that is not newer,
+    in semver's order: `3.0.1-dev` meets `3.0.1-dev`, and `2.0.0-rc.2` meets `2.0.0-rc.1`,
+    `2.0.0-rc` and `2.0.0-beta.7`, not `2.0.0-rc.10`. It never meets a release, not even an older
+    one on its line (`3.0.1-dev` does not meet `3.0.0`): what it holds is not yet any release.
+  - A version that is not one of these, a range for instance, is refused as unreadable, and so
+    is a version asked of a provider that has none.
 - Planning does not read `requires`: it takes the graph, not the document. A graph with a node
   nobody registered still fails to plan, naming the node; `requires` names the package.

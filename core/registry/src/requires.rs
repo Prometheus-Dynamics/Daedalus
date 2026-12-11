@@ -4,6 +4,7 @@
 
 #![cfg(feature = "std")]
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -25,7 +26,7 @@ pub enum RequireError {
     },
     /// The provider's nodes carry no version to compare: a plugin's do not.
     NoVersion { id: String, required: String },
-    /// The requirement's version isn't a plain version such as `1.4.2`.
+    /// The requirement's version isn't a version such as `1.4.2` or `1.4.2-rc.1`.
     Unreadable { id: String, version: String },
 }
 
@@ -51,7 +52,7 @@ impl fmt::Display for RequireError {
             ),
             RequireError::Unreadable { id, version } => write!(
                 f,
-                "requires `{id}` at `{version}`, which is not a version such as 1.4.2"
+                "requires `{id}` at `{version}`, which is not a version such as 1.4.2 or 1.4.2-rc.1"
             ),
         }
     }
@@ -59,25 +60,105 @@ impl fmt::Display for RequireError {
 
 impl std::error::Error for RequireError {}
 
-/// `1.4.2` as its numbers. One, two or three parts; a missing part is zero.
-fn version(text: &str) -> Option<[u64; 3]> {
-    let mut parts = [0u64; 3];
-    let mut count = 0;
-    for part in text.split('.') {
-        *parts.get_mut(count)? = part.parse().ok()?;
-        count += 1;
-    }
-    (count > 0).then_some(parts)
+/// A version as semver writes it: three numbers, and after a `-` the identifiers of a
+/// pre-release (none for a release). Build metadata, after a `+`, is read and set aside: it
+/// never orders two versions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Version<'a> {
+    numbers: [u64; 3],
+    pre: Vec<&'a str>,
 }
 
-/// Whether a host at `has` meets a requirement of `required`: the same major version (the same
-/// minor, while the major is 0), and at least as new.
-fn meets(has: [u64; 3], required: [u64; 3]) -> bool {
-    let same_line = match required[0] {
-        0 => has[0] == 0 && has[1] == required[1],
-        major => has[0] == major,
+/// Whether `text` is dot-separated identifiers of ASCII letters, digits and `-`, none empty.
+fn identifiers(text: &str) -> Option<Vec<&str>> {
+    let ids: Vec<&str> = text.split('.').collect();
+    let good = |id: &&str| {
+        !id.is_empty()
+            && id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
     };
-    same_line && has >= required
+    ids.iter().all(good).then_some(ids)
+}
+
+fn numeric(id: &str) -> bool {
+    id.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// `1.4.2`, `1.4`, `1`, `3.0.1-dev`, `2.0.0-rc.1+build.5`. One, two or three numbers, a missing one
+/// zero; a pre-release only after all three. A pre-release's numeric identifier has no leading
+/// zero, as semver says.
+fn version(text: &str) -> Option<Version<'_>> {
+    let text = match text.split_once('+') {
+        Some((text, build)) => {
+            identifiers(build)?;
+            text
+        }
+        None => text,
+    };
+    let (release, pre) = match text.split_once('-') {
+        Some((release, pre)) => (release, Some(pre)),
+        None => (text, None),
+    };
+    let mut numbers = [0u64; 3];
+    let mut count = 0;
+    for part in release.split('.') {
+        if part.is_empty() || !numeric(part) {
+            return None;
+        }
+        *numbers.get_mut(count)? = part.parse().ok()?;
+        count += 1;
+    }
+    let pre = match pre {
+        None => Vec::new(),
+        Some(pre) => {
+            let ids = identifiers(pre)?;
+            let leading_zero = |id: &&str| id.len() > 1 && numeric(id) && id.starts_with('0');
+            if count != 3 || ids.iter().any(leading_zero) {
+                return None;
+            }
+            ids
+        }
+    };
+    (count > 0).then_some(Version { numbers, pre })
+}
+
+/// Semver's order of two pre-releases of one version: identifier by identifier, numbers by value
+/// and before words, words by their bytes; where one runs out first, it is the older.
+fn pre_order(a: &[&str], b: &[&str]) -> Ordering {
+    for (a, b) in a.iter().zip(b) {
+        let order = match (numeric(a), numeric(b)) {
+            (true, true) => a.len().cmp(&b.len()).then_with(|| a.cmp(b)),
+            (true, false) => Ordering::Less,
+            (false, true) => Ordering::Greater,
+            (false, false) => a.cmp(b),
+        };
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
+    a.len().cmp(&b.len())
+}
+
+/// Whether a host at `has` meets a requirement of `required`.
+///
+/// - A release meets a release, or a pre-release, on the same major version (the same minor while
+///   the major is 0) that is not newer than it: `1.4.2` meets `1.2`, `1.4.2-rc.1` and `1.3.0-dev`.
+/// - A pre-release meets only a pre-release of its own three numbers that is not newer than it:
+///   `3.0.1-dev` meets `3.0.1-dev`, and `2.0.0-rc.2` meets `2.0.0-rc.1`. It never meets a
+///   release, not even an older one, since what it holds is not yet any release.
+fn meets(has: &Version<'_>, required: &Version<'_>) -> bool {
+    let (has_numbers, wanted) = (has.numbers, required.numbers);
+    if !has.pre.is_empty() {
+        return !required.pre.is_empty()
+            && has_numbers == wanted
+            && pre_order(&has.pre, &required.pre) != Ordering::Less;
+    }
+    let same_line = match wanted[0] {
+        0 => has_numbers[0] == 0 && has_numbers[1] == wanted[1],
+        major => has_numbers[0] == major,
+    };
+    same_line && has_numbers >= wanted
 }
 
 impl Registry {
@@ -138,9 +219,9 @@ impl Registry {
 
     /// Checks a document's `requires` against what is registered, and gives every requirement
     /// that isn't met. A requirement names a provider and may give a version. With no version,
-    /// any version of the provider will do. With one, the host's must be compatible and at least
-    /// as new: the same major version, or the same minor while the major is 0. A host calls this
-    /// when it loads a stored document, before it plans.
+    /// any version of the provider will do. With one, the host's must meet it as `meets` says:
+    /// compatible and at least as new, a pre-release meeting only a pre-release of its own
+    /// version. A host calls this when it is given a document, before it stores or plans it.
     pub fn check_requires(&self, doc: &GraphDoc) -> Result<(), Vec<RequireError>> {
         let providers = self.providers();
         let mut errors = Vec::new();
@@ -164,7 +245,7 @@ impl Registry {
                 continue;
             };
             match version(has) {
-                Some(has) if meets(has, wanted) => {}
+                Some(has) if meets(&has, &wanted) => {}
                 Some(_) => errors.push(RequireError::Version {
                     id,
                     required: required.clone(),
