@@ -68,7 +68,18 @@ fn a_stdio_session_round_trips_a_graph() {
     match call(&mut ask, inspect) {
         Reply::Inspection(Inspection::Graph { name, json: back }) => {
             assert_eq!(name, "g");
-            assert_eq!(back, json, "the graph comes back as it went in");
+            // As it went in, with what it needs of a host filled: the provider its one node is
+            // registered with, which gives no version.
+            let mut want = daedalus_graph::GraphDoc::parse(&json).unwrap();
+            want.requires = vec![daedalus_graph::Requirement {
+                id: "listen test".to_string(),
+                version: None,
+            }];
+            assert_eq!(
+                back,
+                want.to_json().unwrap(),
+                "the graph comes back as it went in"
+            );
         }
         other => panic!("expected the graph, got {other:?}"),
     }

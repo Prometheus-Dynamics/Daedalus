@@ -284,7 +284,11 @@ impl ServiceHost {
         name: &str,
     ) -> Result<Inspection, ServiceError> {
         let engine = lock(&self.engine);
-        let doc = GraphDoc::new(engine.graph(session, name)?.clone());
+        let graph = engine.graph(session, name)?;
+        // The document carries what the graph needs of a host, filled here from what this
+        // host's nodes come from: a document given back can be stored anywhere and checked.
+        let mut doc = GraphDoc::new(graph.clone());
+        doc.requires = engine.registry.requirements(graph);
         Ok(Inspection::Graph {
             name: String::from(name),
             json: doc

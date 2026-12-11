@@ -317,6 +317,21 @@ feeding an input of another.
   with "the value in `PORT` is not held as a `KEY`: its codec read nothing of it", and a run that
   steps itself keeps those words for the port, so its `peek` answers them until a value that
   reads replaces it.
+- **What a graph needs of a host (`requires`).** Filling a document's `requires` is
+  `daedalusd`'s job, not the client's: a client can't see the registry, and the daemon's is the
+  one the graph runs against.
+  - `put_graph` checks the `requires` the document brings with `registry.check_requires(&doc)`
+    before anything is stored. An unmet one answers `planning_failed`, with one
+    `requires_unmet` diagnostic for each, and stores nothing. A document with no `requires` is
+    stored unchecked, since it names no package; its nodes are checked when it is planned.
+  - `inspect graph NAME` gives the stored graph back as a document whose `requires` the daemon
+    fills from `registry.requirements(&graph)`: the provider of every node it uses, each once,
+    with its version (a plugin's nodes give the plugin's name alone). The client's part is to
+    keep that document, not the one it sent. Stored again, on this host or another, it is
+    checked there.
+  - A client that saves documents to deploy later does `put_graph`, then `inspect graph`, and
+    saves what `inspect` gives (`Client::inspect(InspectTarget::Graph(name))`, or
+    `daedalus-ctl inspect graph NAME`).
 - A stored graph or made plan is deleted with `delete_graph` and renamed with `rename_graph`
   (`daedalus-ctl delete-graph NAME`, `rename-graph FROM TO`), in the request's session. A name
   the session doesn't have is refused as `unknown_graph`; a rename onto a name it already has

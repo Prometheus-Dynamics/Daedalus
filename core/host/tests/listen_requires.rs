@@ -162,3 +162,24 @@ fn a_document_the_host_can_meet_is_stored_as_before() {
         assert!(stored(&client), "{requires:?}");
     }
 }
+
+#[test]
+fn the_document_a_host_gives_back_carries_what_the_graph_needs_of_it() {
+    let client = host();
+    // Put with no `requires`: the host fills it on the way back, from what its nodes come from.
+    client.put_graph("g", &requiring(&[])).unwrap();
+    let Ok(Inspection::Graph { json, .. }) = client.inspect(InspectTarget::Graph("g".to_string()))
+    else {
+        panic!("the graph is stored");
+    };
+    let back = GraphDoc::parse(&json).unwrap();
+    assert_eq!(
+        back.requires,
+        [Requirement {
+            id: "vision".to_string(),
+            version: Some("1.4.2".to_string()),
+        }]
+    );
+    // And the document given back is one the host accepts again.
+    client.put_graph("again", &json).unwrap();
+}
