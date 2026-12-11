@@ -65,6 +65,10 @@ name = "listen_stop"
 required-features = ["listen", "planner"]
 
 [[test]]
+name = "listen_requires"
+required-features = ["listen", "planner"]
+
+[[test]]
 name = "listen_structured"
 required-features = ["listen", "planner"]
 

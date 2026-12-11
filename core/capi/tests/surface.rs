@@ -271,6 +271,19 @@ fn what_a_port_wont_take_is_refused_with_its_reason() {
         Err(Status::PLAN_FAILED)
     );
     assert!(last_error().contains("no.such.node"), "{}", last_error());
+    // A graph whose document requires a package the host lacks is refused by the package's
+    // name, before it is planned.
+    let requiring = graph_json("fixture.pass").replacen(
+        r#""schema_version": 1,"#,
+        r#""schema_version": 1, "requires": [{"id": "lidar"}],"#,
+        1,
+    );
+    assert_eq!(compile(host, &requiring), Err(Status::PLAN_FAILED));
+    assert!(
+        last_error().contains("requires `lidar`, and no node from it is registered"),
+        "{}",
+        last_error()
+    );
     // A plugin that isn't there.
     // SAFETY: the path is `len` bytes.
     assert_eq!(

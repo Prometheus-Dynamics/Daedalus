@@ -111,6 +111,26 @@ impl ServiceHost {
         let doc = GraphDoc::parse(json)
             .map_err(|error| refuse(ErrorCode::InvalidRequest, error.to_string()))?;
         let mut engine = lock(&self.engine);
+        // What the document needs of this host, checked before anything is stored: a package it
+        // lacks is refused here by name, not later at plan time by node id.
+        if let Err(unmet) = engine.registry.check_requires(&doc) {
+            let found: Vec<Diagnostic> = unmet
+                .iter()
+                .map(|error| Diagnostic {
+                    severity: Severity::Error,
+                    code: String::from("requires_unmet"),
+                    message: error.to_string(),
+                    node: None,
+                    port: None,
+                })
+                .collect();
+            let reasons: Vec<&str> = found.iter().map(|found| found.message.as_str()).collect();
+            let text = std::format!(
+                "graph `{name}` was not stored: it {}",
+                reasons.join("; it ")
+            );
+            return Err(ServiceError::planning(engine.planning_text(text), found));
+        }
         let diagnostics = engine.check(&doc.graph);
         engine
             .graphs

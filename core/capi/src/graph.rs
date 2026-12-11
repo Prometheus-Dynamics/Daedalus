@@ -69,6 +69,15 @@ fn compile(host: Handle, json: &str) -> Result<Handle, Status> {
     let entry = HOSTS.get(host)?;
     let mut entry = lock(&entry);
     let doc = GraphDoc::parse(json).map_err(|error| fail(Status::GRAPH_INVALID, error))?;
+    // What the document needs of the host, checked before planning: a package the host lacks is
+    // refused by its name, not by a node id the planner can't find.
+    entry.registry.check_requires(&doc).map_err(|unmet| {
+        let reasons: Vec<String> = unmet.iter().map(ToString::to_string).collect();
+        fail(
+            Status::PLAN_FAILED,
+            format_args!("the graph {}", reasons.join("; it ")),
+        )
+    })?;
     let backends: Vec<&dyn Backend> = entry.backends.iter().map(|backend| &**backend).collect();
     let planned = plan(&doc.graph, &entry.registry, &backends, &Config::default())
         .map_err(|error| fail(Status::PLAN_FAILED, error))?;
