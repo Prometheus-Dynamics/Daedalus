@@ -150,6 +150,7 @@ static METRICS: [MetricDecl; 2] = [
 static FULL: NodeDecl = NodeDecl {
     id: "t.full",
     at: SourceAt("here"),
+    label: "Full",
     summary: "s",
     description: "d",
     inputs: &INPUTS,
@@ -234,8 +235,8 @@ fn a_declaration_reads_back_as_it_was_written() {
     let got = entry.decl;
     assert_eq!(entry.ports_only(), None);
     assert_eq!(
-        (got.summary, got.description),
-        (FULL.summary, FULL.description)
+        (got.label, got.summary, got.description),
+        (FULL.label, FULL.summary, FULL.description)
     );
     assert_eq!(got.inputs, FULL.inputs);
     assert_eq!(got.outputs, FULL.outputs);
@@ -464,6 +465,7 @@ static CHECKED_CONFIG: [ConfigDecl; 1] = [ConfigDecl {
 static CHECKED: NodeDecl = NodeDecl {
     id: "t.checked",
     at: SourceAt("here"),
+    label: "",
     summary: "",
     description: "",
     inputs: &INPUTS,

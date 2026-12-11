@@ -225,7 +225,11 @@ fn records(parts: Parts<'_>) -> Result<TokenStream> {
         shape,
     } = parts;
     check_rules(args, &shape)?;
-    let (summary, description) = (text(&args.summary), text(&args.description));
+    let (label, summary, description) = (
+        text(&args.label),
+        text(&args.summary),
+        text(&args.description),
+    );
     let inputs = shape
         .inputs
         .iter()
@@ -276,6 +280,7 @@ fn records(parts: Parts<'_>) -> Result<TokenStream> {
             at: ::daedalus_registry::SourceAt(
                 ::core::concat!(::core::file!(), ":", ::core::line!())
             ),
+            label: #label,
             summary: #summary,
             description: #description,
             inputs: &[#(#inputs),*],

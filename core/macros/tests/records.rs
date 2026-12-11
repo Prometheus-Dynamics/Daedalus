@@ -19,6 +19,7 @@ struct Count(u32);
 
 #[node(
     id = "t.full",
+    label = "Full",
     summary = "s",
     description = "d",
     inputs(port(name = "gain", default = -2, label = "Gain", unit = "dB", group = "g", advanced), held),
@@ -37,8 +38,8 @@ fn full(gain: Option<u32>, held: &mut u8, state: &mut Count) -> Option<u8> {
 fn every_attribute_reaches_the_record() {
     let decl = &FULL_DECL;
     assert_eq!(
-        (decl.id, decl.summary, decl.description),
-        ("t.full", "s", "d")
+        (decl.id, decl.label, decl.summary, decl.description),
+        ("t.full", "Full", "s", "d")
     );
     assert_eq!(decl.fire, Fire::Any);
     assert!(

@@ -52,6 +52,7 @@ pub(crate) struct BackendArg {
 #[derive(Default)]
 pub(crate) struct NodeArgs {
     pub id: Option<Expr>,
+    pub label: Option<LitStr>,
     pub summary: Option<LitStr>,
     pub description: Option<LitStr>,
     pub inputs: Option<Vec<PortArg>>,
@@ -272,6 +273,7 @@ impl Parse for NodeArgs {
             let key: Ident = input.parse()?;
             match key.to_string().as_str() {
                 "id" => args.id = Some(value(input)?),
+                "label" => args.label = Some(value(input)?),
                 "summary" => args.summary = Some(value(input)?),
                 "description" => args.description = Some(value(input)?),
                 "inputs" => parse_ports(&mut args, input, true)?,

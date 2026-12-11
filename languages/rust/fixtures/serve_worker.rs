@@ -56,6 +56,7 @@ const fn decl(id: &'static str) -> NodeDecl {
     NodeDecl {
         id,
         at: SourceAt(concat!(file!(), ":", line!())),
+        label: "",
         summary: "",
         description: "",
         inputs: &IN,

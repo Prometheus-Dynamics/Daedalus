@@ -15,6 +15,7 @@ const fn decl(
     NodeDecl {
         id: "demo.blur",
         at: SourceAt(at),
+        label: "",
         summary: "",
         description: "",
         inputs,

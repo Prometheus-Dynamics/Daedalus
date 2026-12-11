@@ -124,7 +124,12 @@ pub struct Shift {
 }
 
 /// A node with a config.
-#[node(id = "np.shifted", inputs(x, config = Shift), outputs(y))]
+#[node(
+    id = "np.shifted",
+    label = "Shift",
+    inputs(x, config = Shift),
+    outputs(y)
+)]
 fn shifted(x: u32, config: &Shift) -> u32 {
     let moved = x.wrapping_add(config.add);
     if config.then_double != 0 {

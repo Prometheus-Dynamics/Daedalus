@@ -30,6 +30,7 @@ fn host() -> Client {
     let decl: &'static NodeDecl = Box::leak(Box::new(NodeDecl {
         id: "p.double",
         at: SourceAt("listen_requires"),
+        label: "",
         summary: "",
         description: "",
         inputs: Box::leak(Box::new([port("in")])),

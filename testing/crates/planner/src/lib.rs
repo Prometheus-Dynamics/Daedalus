@@ -249,6 +249,7 @@ impl Decl {
         let node: &'static NodeDecl = Box::leak(Box::new(NodeDecl {
             id: self.id,
             at: SourceAt("test"),
+            label: "",
             summary: "",
             description: "",
             inputs: leak(self.inputs),

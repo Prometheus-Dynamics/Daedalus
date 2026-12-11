@@ -391,9 +391,13 @@ feeding an input of another.
   out of the ops its hello lists.
 - `inspect nodes` (`daedalus-ctl nodes [--plugin NAME] [--prefix TEXT]`,
   `Client::nodes` in Rust) lists the nodes the daemon can run, sorted by id, each with its
-  summary and description, its provider, the backends it has a body on, the plugin that brought
+  label (its short title, empty when it declares none), summary and description, its provider, the backends it has a body on, the plugin that brought
   it, and its declared inputs, outputs, configs and metrics. A port carries its name, type key,
-  whether it is optional, its label, unit, description and default. A metric carries its name
+  whether it is optional, its label, unit, description and default, and its rule: `min` and
+  `max`, the limits of its value, `step`, how far one step of a control moves it (a hint, never
+  a limit), each a constant or none, and `odd`, set when the value must be odd. A node's title
+  and its ports' rules came at the end of their records: a host built before them sends none,
+  which reads as no title and no rule. A metric carries its name
   and unit only: the values a run reports are not served yet. `ports_only` marks a node whose
   plugin sent no declaration bytes, being built before declarations crossed: its labels, units,
   defaults, configs and metrics never arrived. `--plugin` keeps the nodes with a body on that

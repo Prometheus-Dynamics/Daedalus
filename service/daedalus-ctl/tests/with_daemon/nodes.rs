@@ -46,6 +46,7 @@ fn nodes_lists_the_daemons_nodes_as_text_and_json() {
             "description",
             "id",
             "inputs",
+            "label",
             "metrics",
             "outputs",
             "plugin",
@@ -63,8 +64,12 @@ fn nodes_lists_the_daemons_nodes_as_text_and_json() {
             "default",
             "description",
             "label",
+            "max",
+            "min",
             "name",
+            "odd",
             "optional",
+            "step",
             "type",
             "unit"
         ]

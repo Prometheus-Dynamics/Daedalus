@@ -4,6 +4,7 @@
 use crate::service_support;
 
 use daedalus_wire::WireError;
+use daedalus_wire::codec::Writer;
 use daedalus_wire::service::{
     ClientMsg, ClientMsgRef, ErrorCode, InspectTarget, Inspection, Lit, NodeInfo, Op, OpKind,
     OpRef, Reply, Request, Response, ServerMsg, ServiceError, nodes, nodes_answer_len,
@@ -118,4 +119,82 @@ fn a_page_round_trips_and_a_constant_nested_past_the_bound_is_refused() {
     info.inputs = vec![port];
     let refused = ServerMsg::decode(&answer(vec![info], None), &schema).expect_err("too deep");
     assert_eq!(refused, WireError::TooDeep);
+}
+
+/// A node as a host built before titles and port ranges wrote it: its port record ends at the
+/// default, and the node's at `ports_only`.
+fn node_as_first_sent() -> Vec<u8> {
+    let mut out = Writer::new();
+    out.record(|out| {
+        for text in ["np.old", "", "", "", ""] {
+            out.str(text)?;
+        }
+        out.u8(0); // no plugin
+        out.len(0)?; // no backends
+        out.len(1)?; // one input
+        out.record(|out| {
+            out.str("x")?;
+            out.str("u32")?;
+            out.bool(false);
+            for text in ["X", "", ""] {
+                out.str(text)?;
+            }
+            out.u8(0); // no default
+            Ok(())
+        })?;
+        for _ in 0..3 {
+            out.len(0)?; // no outputs, configs or metrics
+        }
+        out.bool(false);
+        Ok(())
+    })
+    .expect("write");
+    out.buf
+}
+
+/// Titles and port ranges came at the end of their records, so a page from a host built before
+/// them reads with none: no title, no limit, no step, not odd. A page with them reads them back.
+#[test]
+fn a_node_sent_before_titles_and_ranges_reads_with_none() {
+    let mut port = nodes::PortInfo::new("x", "u32");
+    port.label = "X".to_owned();
+    let mut old = NodeInfo::new("np.old");
+    old.inputs = vec![port];
+    // A page of one node is the empty page with the count made one and the node before `next`.
+    let empty = answer(Vec::new(), None);
+    let (head, tail) = empty.split_at(empty.len() - 5);
+    assert_eq!(tail, [0, 0, 0, 0, 0], "a count of none, then no next");
+    let mut body = head.to_vec();
+    body.extend_from_slice(&1u32.to_le_bytes());
+    body.extend_from_slice(&node_as_first_sent());
+    body.push(0);
+    let schema = Schema::new();
+    let ServerMsg::Response(read) = ServerMsg::decode(&body, &schema).expect("decode") else {
+        panic!("a response");
+    };
+    let Ok(Reply::Inspection(Inspection::Nodes { nodes, .. })) = read.result else {
+        panic!("a page");
+    };
+    assert_eq!(nodes, vec![old.clone()]);
+    // What this version sends of the same node is longer by what it adds, and reads the same.
+    assert!(answer(vec![old.clone()], None).len() > body.len());
+    let ServerMsg::Response(read) =
+        ServerMsg::decode(&answer(vec![node()], None), &schema).expect("decode")
+    else {
+        panic!("a response");
+    };
+    let Ok(Reply::Inspection(Inspection::Nodes { nodes, .. })) = read.result else {
+        panic!("a page");
+    };
+    let by = &nodes[0].config[0].fields[0];
+    assert_eq!(nodes[0].label, "Scale");
+    assert_eq!(
+        (&by.min, &by.max, &by.step, by.odd),
+        (
+            &Some(Lit::Int(1)),
+            &Some(Lit::Int(31)),
+            &Some(Lit::Int(2)),
+            true
+        )
+    );
 }

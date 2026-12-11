@@ -38,6 +38,7 @@ const fn declared(id: &'static str, inputs: &'static [PortDecl]) -> NodeDecl {
     NodeDecl {
         id,
         at: SourceAt("here"),
+        label: "",
         summary: "",
         description: "",
         inputs,

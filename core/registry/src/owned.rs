@@ -179,6 +179,8 @@ impl fmt::Debug for OwnedBody {
 pub struct OwnedDecl {
     pub id: String,
     pub source: String,
+    /// The node's short title: see [`NodeDecl::label`].
+    pub label: String,
     pub summary: String,
     pub description: String,
     pub inputs: Vec<OwnedPort>,
@@ -210,6 +212,7 @@ impl OwnedDecl {
         OwnedDecl {
             id: id.into(),
             source: source.into(),
+            label: String::new(),
             summary: String::new(),
             description: String::new(),
             inputs,
@@ -325,6 +328,7 @@ fn promote(decl: OwnedDecl) -> &'static NodeRecord {
     let node: &'static NodeDecl = Box::leak(Box::new(NodeDecl {
         id: leak(decl.id),
         at,
+        label: text(decl.label),
         summary: text(decl.summary),
         description: text(decl.description),
         inputs: ports(decl.inputs),

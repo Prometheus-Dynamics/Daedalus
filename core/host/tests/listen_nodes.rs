@@ -50,6 +50,10 @@ fn dressed() -> OwnedPort {
     port.unit = "px".to_string();
     port.description = "how far".to_string();
     port.default = Some(DocLit::Int(3));
+    port.rule.min = Some(DocLit::Int(1));
+    port.rule.max = Some(DocLit::Int(9));
+    port.rule.step = Some(DocLit::Int(2));
+    port.rule.odd = true;
     port
 }
 
@@ -66,8 +70,12 @@ impl PluginLoader for QLoader {
                 "q.a" => dressed(),
                 _ => OwnedPort::new("in", TypeRef::Key(Scalar::U32.key())),
             };
+            let mut decl = decl(id, "q", input);
+            if id == "q.a" {
+                decl.label = "Quite A".to_string();
+            }
             registry
-                .register_owned(decl(id, "q", input))
+                .register_owned(decl)
                 .map_err(|error| error.to_string())?;
         }
         self.loaded = true;
@@ -204,7 +212,20 @@ fn the_host_lists_its_nodes_with_their_ports_and_plugin() {
         ("In", "px", "how far")
     );
     assert_eq!(port.default, Some(Lit::Int(3)));
+    assert_eq!(
+        (&port.min, &port.max, &port.step, port.odd),
+        (
+            &Some(Lit::Int(1)),
+            &Some(Lit::Int(9)),
+            &Some(Lit::Int(2)),
+            true
+        )
+    );
+    assert_eq!(a.label, "Quite A");
     assert_eq!(a.outputs[0].name, "out");
+    let b = nodes.iter().find(|node| node.id == "q.b").unwrap();
+    assert_eq!(b.label, "", "a node with no title lists none");
+    assert_eq!((&b.inputs[0].min, b.inputs[0].odd), (&None, false));
     let double = nodes.iter().find(|node| node.id == "t.double").unwrap();
     assert_eq!(double.plugin, None, "built into the host");
     assert_eq!(double.backends, ["t"]);

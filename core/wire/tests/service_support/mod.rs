@@ -189,7 +189,12 @@ pub fn node() -> NodeInfo {
     ]));
     let mut by = nodes::PortInfo::new("by", "u32");
     by.default = Some(Lit::Int(1));
+    by.min = Some(Lit::Int(1));
+    by.max = Some(Lit::Int(31));
+    by.step = Some(Lit::Int(2));
+    by.odd = true;
     let mut info = NodeInfo::new("np.dressed");
+    info.label = "Scale".to_owned();
     info.summary = "Scales a number.".to_owned();
     info.description = "Every field of a declaration.".to_owned();
     info.provider = "daedalus-node-plugin".to_owned();

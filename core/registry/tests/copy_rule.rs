@@ -18,6 +18,7 @@ fn decl(id: &'static str, port: PortDecl) -> &'static NodeDecl {
     leak(NodeDecl {
         id,
         at: SourceAt("decl.rs:1"),
+        label: "",
         summary: "",
         description: "",
         inputs: leak([port]).as_slice(),
@@ -66,6 +67,7 @@ fn self_conversion(id: &'static str, port: PortDecl) -> &'static NodeRecord {
     let decl = leak(NodeDecl {
         id,
         at: SourceAt("conv.rs:9"),
+        label: "",
         summary: "",
         description: "",
         inputs: leak([PortDecl {
@@ -197,6 +199,7 @@ fn a_conversion_between_different_types_is_not_a_copy() {
     let decl = leak(NodeDecl {
         id: "conv.cvt",
         at: SourceAt("conv.rs:20"),
+        label: "",
         summary: "",
         description: "",
         inputs: leak([PortDecl::new("in", ticket())]).as_slice(),

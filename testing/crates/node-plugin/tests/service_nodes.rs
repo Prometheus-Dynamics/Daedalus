@@ -136,12 +136,18 @@ fn same_port(listed: &nodes::PortInfo, decl: &PortDecl, ty: &TypeRef, node: &str
     assert_eq!(listed.unit, decl.unit, "{at}");
     assert_eq!(listed.description, decl.description, "{at}");
     assert_eq!(listed.default, decl.default.as_ref().map(constant), "{at}");
+    let rule = &decl.rule;
+    assert_eq!(listed.min, rule.min.as_ref().map(constant), "{at}");
+    assert_eq!(listed.max, rule.max.as_ref().map(constant), "{at}");
+    assert_eq!(listed.step, rule.step.as_ref().map(constant), "{at}");
+    assert_eq!(listed.odd, rule.odd, "{at}");
 }
 
 fn same_node(listed: &NodeInfo, entry: &Entry, plugin: &str) {
     let decl = entry.decl;
     let id = decl.id;
     assert_eq!(listed.id, id);
+    assert_eq!(listed.label, decl.label, "{id}");
     assert_eq!(listed.summary, decl.summary, "{id}");
     assert_eq!(listed.description, decl.description, "{id}");
     assert_eq!(listed.provider, decl.provider.name, "{id}");
@@ -238,6 +244,19 @@ fn the_plugins_nodes_are_listed_over_the_service_as_declared_and_go_with_it() {
         ("add", "Add", "steps")
     );
     assert_eq!(add.default, Some(Lit::Int(1)));
+    // Its title and its field's range crossed the plugin's declaration bytes.
+    assert_eq!(shifted.label, "Shift");
+    assert_eq!(
+        (&add.min, &add.max, &add.step, add.odd),
+        (
+            &Some(Lit::Int(0)),
+            &Some(Lit::Int(1000)),
+            &Some(Lit::Int(1)),
+            false
+        )
+    );
+    let by = &find(&listed, "np.scale").inputs[1];
+    assert_eq!((&by.min, &by.max), (&Some(Lit::Int(1)), &None));
     let prefixed = client
         .nodes(&NodeFilter::all().plugin(&plugin).prefix("np.s"))
         .unwrap();

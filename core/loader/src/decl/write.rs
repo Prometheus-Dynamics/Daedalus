@@ -148,6 +148,7 @@ pub fn write_decl(decl: &NodeDecl) -> Result<Vec<u8>, String> {
 pub fn write_decl_with_foreign(decl: &NodeDecl, foreign: &[&str]) -> Result<Vec<u8>, String> {
     let mut w = header();
     w.text(node::SUMMARY, decl.summary)?;
+    w.text(node::LABEL, decl.label)?;
     w.text(node::DESCRIPTION, decl.description)?;
     if decl.fire != Fire::default() {
         w.put(

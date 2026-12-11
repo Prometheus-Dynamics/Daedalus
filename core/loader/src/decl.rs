@@ -23,6 +23,7 @@
 //! | node | 8 fan-in, 9 metric, 10 config | a record of each, one per entry |
 //! | node | 11 conversion | a conversion record |
 //! | node | 12 foreign | UTF-8 type key held by foreign handles, one per entry |
+//! | node | 13 label | UTF-8: the node's short title |
 //! | conversion | 1 cost | `u32` |
 //! | conversion | 2 lossy | `u8` 1 |
 //! | port | 1 name, 2 type key | UTF-8 |
@@ -80,6 +81,8 @@ pub mod node {
     /// A type key whose values cross this node as foreign handles (`OWNER_FOREIGN`). Repeats, one
     /// per key. Absent in plugins built before foreign keys were declared in declarations.
     pub const FOREIGN: u16 = 12;
+    /// The node's short title. Absent in plugins built before titles crossed: it reads as none.
+    pub const LABEL: u16 = 13;
 }
 
 /// The tags of a conversion record.
@@ -625,6 +628,10 @@ pub fn read_decl_with_foreign(
     let (mut inputs, mut outputs) = (0, 0);
     while let Some((tag, value)) = records.next()? {
         match tag {
+            node::LABEL => {
+                records.once(tag, "label")?;
+                decl.label = text(value, "the node", "label")?;
+            }
             node::SUMMARY => {
                 records.once(tag, "summary")?;
                 decl.summary = text(value, "the node", "summary")?;

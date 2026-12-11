@@ -64,6 +64,10 @@ fn port(decl: &PortDecl, ty: &TypeRef) -> nodes::PortInfo {
     info.unit = decl.unit.to_string();
     info.description = decl.description.to_string();
     info.default = decl.default.as_ref().map(lit);
+    info.min = decl.rule.min.as_ref().map(lit);
+    info.max = decl.rule.max.as_ref().map(lit);
+    info.step = decl.rule.step.as_ref().map(lit);
+    info.odd = decl.rule.odd;
     info
 }
 
@@ -71,6 +75,7 @@ fn port(decl: &PortDecl, ty: &TypeRef) -> nodes::PortInfo {
 pub(crate) fn node_info(entry: &Entry, plugin: Option<&str>) -> NodeInfo {
     let decl = entry.decl;
     let mut info = NodeInfo::new(decl.id);
+    info.label = decl.label.to_string();
     info.summary = decl.summary.to_string();
     info.description = decl.description.to_string();
     info.provider = decl.provider.name.to_string();

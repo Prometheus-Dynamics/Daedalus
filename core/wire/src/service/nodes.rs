@@ -135,6 +135,14 @@ pub struct PortInfo {
     pub unit: String,
     pub description: String,
     pub default: Option<Lit>,
+    /// The least value the port takes, when it declares one.
+    pub min: Option<Lit>,
+    /// The greatest value the port takes, when it declares one.
+    pub max: Option<Lit>,
+    /// How far one step of a control moves the value: a hint, never a limit.
+    pub step: Option<Lit>,
+    /// The value must be odd.
+    pub odd: bool,
 }
 
 impl PortInfo {
@@ -148,6 +156,10 @@ impl PortInfo {
             unit: String::new(),
             description: String::new(),
             default: None,
+            min: None,
+            max: None,
+            step: None,
+            odd: false,
         }
     }
 
@@ -159,33 +171,55 @@ impl PortInfo {
             out.str(&self.label)?;
             out.str(&self.unit)?;
             out.str(&self.description)?;
-            match &self.default {
-                None => out.u8(0),
-                Some(value) => {
-                    out.u8(1);
-                    value.encode(out)?;
-                }
+            for value in [&self.default, &self.min, &self.max, &self.step] {
+                put_opt_lit(out, value)?;
             }
+            out.bool(self.odd);
             Ok(())
         })
     }
 
     fn decode(input: &mut Reader<'_>) -> Result<PortInfo, WireError> {
         input.record(|input| {
-            Ok(PortInfo {
+            let mut port = PortInfo {
                 name: input.str()?,
                 type_key: input.str()?,
                 optional: flag(input, "optional flag")?,
                 label: input.str()?,
                 unit: input.str()?,
                 description: input.str()?,
-                default: match flag(input, "default flag")? {
-                    false => None,
-                    true => Some(Lit::decode(input, 0)?),
-                },
-            })
+                default: get_opt_lit(input, "default flag")?,
+                ..PortInfo::new("", "")
+            };
+            // The rule came after the rest: a side built before it sends none, which reads as
+            // no limit and no step.
+            if input.more() {
+                port.min = get_opt_lit(input, "min flag")?;
+                port.max = get_opt_lit(input, "max flag")?;
+                port.step = get_opt_lit(input, "step flag")?;
+                port.odd = flag(input, "odd flag")?;
+            }
+            Ok(port)
         })
     }
+}
+
+fn put_opt_lit(out: &mut Writer, value: &Option<Lit>) -> Result<(), WireError> {
+    match value {
+        None => out.u8(0),
+        Some(value) => {
+            out.u8(1);
+            value.encode(out)?;
+        }
+    }
+    Ok(())
+}
+
+fn get_opt_lit(input: &mut Reader<'_>, what: &'static str) -> Result<Option<Lit>, WireError> {
+    Ok(match flag(input, what)? {
+        false => None,
+        true => Some(Lit::decode(input, 0)?),
+    })
 }
 
 /// A config a node takes, with its fields.
@@ -235,6 +269,8 @@ impl MetricInfo {
 #[non_exhaustive]
 pub struct NodeInfo {
     pub id: String,
+    /// The node's short title, for a palette or a card. Empty when it declares none.
+    pub label: String,
     pub summary: String,
     pub description: String,
     /// The package the node comes from. Empty when it is nobody's.
@@ -297,6 +333,7 @@ impl NodeInfo {
                 })
             })?;
             out.bool(self.ports_only);
+            out.str(&self.label)?;
             Ok(())
         })
     }
@@ -331,6 +368,12 @@ impl NodeInfo {
                     })
                 })?,
                 ports_only: flag(input, "ports only flag")?,
+                // After the rest: a side built before titles sends none.
+                label: if input.more() {
+                    input.str()?
+                } else {
+                    String::new()
+                },
             })
         })
     }

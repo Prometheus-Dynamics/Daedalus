@@ -12,6 +12,12 @@ fn scale(x: f64, factor: f64) -> f64 {
 }
 ```
 
+A node may also say what it is for people: `label` is its short title, for a palette or a
+card (`label = "Unsharp mask"`), and `summary` and `description` say what it does, in a line and
+at length. Each is optional and crosses to a host with a plugin's node as it does with a linked
+one; a node listing (`inspect nodes`) shows them, and an editor shows the id where there is no
+title.
+
 A crate that writes CPU nodes depends on `daedalus`, on `daedalus-cpu-author` and on
 `daedalus-registry`: the code the macro generates names the last two.
 [`examples/01_basics`](../examples/01_basics) is a complete program.
@@ -323,7 +329,8 @@ A port can say what its value may be and how a control for it should step:
 A config field takes the same words in its `#[port(..)]`. Either way they are the port's rule
 (`PortDecl::rule`, a `PortRule`): `min`, `max`, `step`, `odd` and `policy`, each optional. A host
 reads the rule where it reads the port's label and unit, so a node editor and a check read the
-same facts.
+same facts: a node listing gives each port's `min`, `max`, `step` and `odd`, for an input, an
+output and a config field alike.
 
 - `min`, `max` and `odd` are limits on the value. A constant that breaks one fails planning,
   and a patch of one is refused with the old value kept. The words are the same in both, as a

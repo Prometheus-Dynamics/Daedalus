@@ -401,6 +401,10 @@ fn port(port: &nodes::PortInfo) -> Value {
         "unit": port.unit,
         "description": port.description,
         "default": port.default.as_ref().map(lit),
+        "min": port.min.as_ref().map(lit),
+        "max": port.max.as_ref().map(lit),
+        "step": port.step.as_ref().map(lit),
+        "odd": port.odd,
     })
 }
 
@@ -408,6 +412,7 @@ fn port(port: &nodes::PortInfo) -> Value {
 pub fn node(info: &NodeInfo) -> Value {
     json!({
         "id": info.id,
+        "label": info.label,
         "summary": info.summary,
         "description": info.description,
         "provider": info.provider,

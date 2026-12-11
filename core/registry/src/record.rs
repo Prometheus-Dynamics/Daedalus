@@ -288,6 +288,9 @@ macro_rules! provider {
 pub struct NodeDecl {
     pub id: &'static str,
     pub at: SourceAt,
+    /// The node's short title, for a palette or a card: a few words, no sentence. Empty when it
+    /// has none, and a node editor then shows its id.
+    pub label: &'static str,
     pub summary: &'static str,
     pub description: &'static str,
     pub inputs: &'static [PortDecl],

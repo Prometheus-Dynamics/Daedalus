@@ -106,7 +106,8 @@ What such a node gets, and what it does not yet:
   them together, and the whole region leaves the backend. A refusal laid on one node says where
   it is and each constant the words name, with the value the graph gave it: `eidos:blur: invalid
   constant for parameter border (graph node 1, given `border` = "replicate")`.
-- The entry carries each node's whole declaration: its id, summary and description, when it
+- The entry carries each node's whole declaration: its id, label (its short title), summary and
+  description, when it
   fires, whether it is reusable and shareable, its ports' names, type keys, labels, units,
   groups, descriptions, defaults, rules (min, max, step, odd, policy), sources, access, and
   whether each may stay unwired or give nothing, what each port's keyed type is made of (its
