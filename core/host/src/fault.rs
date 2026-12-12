@@ -26,7 +26,7 @@ pub struct FaultReport {
     pub covers: &'static [&'static str],
     /// The transfer the step makes, when it is a move. A move runs no node, so `covers` is empty.
     pub transfer: Option<&'static str>,
-    /// The node the body said failed, if it said.
+    /// The node the body said failed, if it said and it is one the step runs.
     pub at: Option<&'static str>,
     /// Failures in a row.
     pub consecutive: u32,
@@ -140,9 +140,12 @@ impl LoadedHost {
                 continue;
             }
             self.fault_seen[step] = fault.seq;
+            // A body names a node of its own step. One that names another, by a number of its
+            // own, names none: the report falls back to the step's only node.
             let at = fault
                 .at()
-                .and_then(|node| self.node_names.get(node as usize).copied());
+                .and_then(|node| self.node_names.get(node as usize).copied())
+                .filter(|name| self.covers[step].contains(name));
             let site = Site {
                 covers: self.covers[step],
                 at,

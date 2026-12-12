@@ -502,6 +502,18 @@ impl Backend {
         region: &RegionIn<'_>,
         room: usize,
     ) -> Result<Vec<StepUnit>, LoadError> {
+        self.compile_numbered(region, room, &[])
+    }
+
+    /// As [`compile_with_room`](Backend::compile_with_room), with `numbers` the caller's own
+    /// number for each of the region's nodes, in its order. A fault of a step names its node by
+    /// that number. With none given, it names it by its place in the region.
+    pub fn compile_numbered(
+        &self,
+        region: &RegionIn<'_>,
+        room: usize,
+        numbers: &[NodeIndex],
+    ) -> Result<Vec<StepUnit>, LoadError> {
         let mut said = vec![daedalus_abi::DecodeC::EMPTY; room];
         let mut words = vec![0u8; room * DECODE_WORDS];
         let mut count = 0usize;
@@ -555,7 +567,7 @@ impl Backend {
         let shared = shared.map(|patch| Arc::new(patch) as Arc<dyn daedalus_backend::Repatch>);
         let mut units: Vec<StepUnit> = made?
             .into_iter()
-            .map(|unit| self.unit(unit, region, shared.as_ref()))
+            .map(|unit| self.unit(unit, region, numbers, shared.as_ref()))
             .collect();
         for unit in &mut units {
             unit.info.decodes_unreported = !self.decodes;
@@ -580,9 +592,11 @@ impl Backend {
         &self,
         unit: UnitOut,
         region: &RegionIn<'_>,
+        numbers: &[NodeIndex],
         shared: Option<&Arc<dyn daedalus_backend::Repatch>>,
     ) -> StepUnit {
         let node = unit.node;
+        let named = numbers.get(node as usize).map_or(node, |number| number.0);
         #[cfg(not(daedalus_abi_baseline))]
         let node_id = region.nodes.get(node as usize).copied().unwrap_or("");
         let alive = (!self.patches).then(|| Arc::new(()));
@@ -643,8 +657,7 @@ impl Backend {
                 foreign: self
                     .foreign
                     .then(|| crate::foreign::ForeignOut::new(writes.len())),
-                #[cfg(not(daedalus_abi_baseline))]
-                node,
+                node: named,
             }),
             info: UnitInfo {
                 covers: vec![NodeIndex(node)],

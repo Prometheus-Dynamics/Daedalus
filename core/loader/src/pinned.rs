@@ -31,8 +31,8 @@ pub(crate) struct Pinned {
     /// Room for the foreign handles of its outputs, for a plugin that knows them.
     #[cfg(not(daedalus_abi_baseline))]
     pub(crate) foreign: Option<crate::foreign::ForeignOut>,
-    /// The node this step runs, for a fault to name.
-    #[cfg(not(daedalus_abi_baseline))]
+    /// The node this step runs, by the caller's number, for a fault to name. A plugin numbers
+    /// the nodes it is given by their place in its region, so a fault it names is renamed to it.
     pub(crate) node: u32,
 }
 
@@ -57,10 +57,8 @@ impl OwnedStep for Pinned {
         }
         // SAFETY: the step's `run` and `data` belong together, and `_generation` keeps the code
         // loaded. The runner passes exclusive `slots` and `cx` for this call.
-        let mut end = unsafe { (self.step.run)(self.step.data, slots, cx) };
-        if !self.settle_handovers(slots, cx) && !matches!(end, StepEnd::Fault) {
-            end = StepEnd::Fault;
-        }
+        let end = unsafe { (self.step.run)(self.step.data, slots, cx) };
+        let fine = self.settle_handovers(slots, cx);
         #[cfg(not(daedalus_abi_baseline))]
         if self.foreign.is_some() {
             cx.end_foreign_room();
@@ -70,7 +68,10 @@ impl OwnedStep for Pinned {
             cx.end_handover_room();
             self.more.0.fill(daedalus_abi::NO_BYTES);
         }
-        end
+        if fine && !matches!(end, StepEnd::Fault) {
+            return end;
+        }
+        self.faulted(cx)
     }
 }
 
@@ -81,6 +82,18 @@ impl OwnedStep for Pinned {
 const TYPED: u32 = daedalus_runner::OWNER_TYPED;
 
 impl Pinned {
+    /// The end of a step that faulted, or whose hand-overs did. A plugin's step runs one node,
+    /// so a node its fault names is that one, by the plugin's number for it, which is its place
+    /// in the region: the fault is renamed to the caller's number.
+    #[cold]
+    #[inline(never)]
+    fn faulted(&self, cx: &mut StepCx) -> StepEnd {
+        if cx.at != daedalus_abi::NO_NODE {
+            cx.at = self.node;
+        }
+        StepEnd::Fault
+    }
+
     /// Turns each output cell the step marked as a hand-over, or as a foreign handle, into a
     /// record. Every marked cell is settled, even when the step faulted, so no marked cell reaches
     /// the runner. A cell with an owner word this host doesn't know, or a foreign mark from a

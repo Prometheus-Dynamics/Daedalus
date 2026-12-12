@@ -236,6 +236,16 @@ fn a_fault_and_a_restart_go_as_they_go_linked() {
         .map(|fault| (fault.covers.to_vec(), fault.reason().to_string()))
         .collect();
     assert_eq!(faults, [(vec!["np.fragile"], "thirteen".to_string())]);
+    // The fault names the node that failed by the graph's number, as linked: a plugin numbers
+    // its nodes by their place in its region, which is not the graph's.
+    let named = |host: &mut LoadedHost| -> Vec<(Option<&str>, Option<&str>)> {
+        host.fault_reports().map(|f| (f.at, f.node())).collect()
+    };
+    assert_eq!(
+        named(&mut from_file),
+        [(Some("np.fragile"), Some("np.fragile"))]
+    );
+    assert_eq!(named(&mut from_file), named(&mut built_in));
 }
 
 #[test]

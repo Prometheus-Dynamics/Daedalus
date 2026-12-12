@@ -441,7 +441,7 @@ impl PluginBackend {
             ));
         }
         let mut units = backend
-            .compile_with_room(&view, self.decode_room.unwrap_or(view.inputs.len()))
+            .compile_numbered(&view, self.decode_room.unwrap_or(view.inputs.len()), theirs)
             .map_err(|error| Refusal::new(Vec::new(), &error.to_string()))?;
         // The loader numbers nodes by their place among those it was given. The planner wants
         // its own. Only inputs with an incoming edge can actually read from `cpu.wire`: unwired

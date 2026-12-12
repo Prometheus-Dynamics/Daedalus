@@ -153,7 +153,10 @@ Nothing is turned off automatically.
   prints both.
 - `loaded.fault_reports()`: the most recent failures, each with the step, every node it covers,
   the node at fault when known, the reason, and how many times in a row. A failing transfer has the
-  transfer's id in `transfer` and covers no node.
+  transfer's id in `transfer` and covers no node. The node at fault is one the step runs: the one
+  its body named, or the step's only node. A body that names a node outside its step names none.
+  A plugin numbers its nodes by their place in what it was given, and its loader renames a fault
+  to the graph's node, so a plugin's fault is named as the same node's would be linked.
 - `Telemetry`: counters (ticks, idle ticks, steps called, faults, skips), one row per step at the
   detailed level, and an event per tick at the trace level.
   [`examples/03_metrics`](../examples/03_metrics) prints them. A loaded host has no level, so its
