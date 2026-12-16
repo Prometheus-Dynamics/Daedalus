@@ -1,0 +1,8 @@
+[package]
+name = "fx-thing"
+version = "0.0.0"
+edition = "2024"
+
+# From the allowed repository and revision, but not one of the three crates.
+[dependencies]
+lemnos-client = { git = "https://github.com/Prometheus-Dynamics/Lemnos", rev = "79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479" }

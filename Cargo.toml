@@ -1,100 +1,61 @@
 [workspace]
+# Every directory directly inside these folders must be a crate. Adding a crate
+# never edits this file.
 members = [
-    "crates/daedalus",
-    "crates/core",
-    "crates/transport",
-    "crates/data",
-    "crates/wgsl-infer",
-    "crates/gpu",
-    "crates/registry",
-    "crates/planner",
-    "crates/runtime",
-    "crates/macros",
-    "crates/nodes",
-    "crates/engine",
-    "crates/daemon",
-    "crates/ffi/core",
-    "crates/ffi/host",
-    "crates/ffi/python",
-    "crates/ffi/node",
-    "crates/ffi/java",
-    "crates/ffi/cpp",
-    "examples",
-    "examples/plugins/math",
-    "examples/plugins/example_project",
-    "examples/plugins/framelease",
+  "core/*",
+  "backends/*",
+  "languages/*",
+  "service/*",
+  "testing/crates/*",
+  "examples/*",
 ]
 resolver = "3"
 
 [workspace.package]
 edition = "2024"
-version = "2.0.0"
-authors = ["Mathias Petersen"]
-license = "MIT OR Apache-2.0"
+version = "3.0.0"
+license = "GPL-2.0-or-later"
+rust-version = "1.100"
 repository = "https://github.com/Prometheus-Dynamics/Daedalus"
-homepage = "https://github.com/Prometheus-Dynamics/Daedalus"
-rust-version = "1.90"
 
 [workspace.dependencies]
-daedalus = { package = "daedalus-rs", path = "crates/daedalus", version = "2.0.0" }
-daedalus-core = { path = "crates/core", version = "2.0.0" }
-daedalus-transport = { path = "crates/transport", version = "2.0.0" }
-daedalus-data = { path = "crates/data", version = "2.0.0" }
-daedalus-wgsl-infer = { path = "crates/wgsl-infer", version = "2.0.0" }
-daedalus-gpu = { path = "crates/gpu", version = "2.0.0" }
-daedalus-registry = { path = "crates/registry", version = "2.0.0" }
-daedalus-planner = { path = "crates/planner", version = "2.0.0" }
-daedalus-runtime = { path = "crates/runtime", version = "2.0.0" }
-daedalus-macros = { path = "crates/macros", version = "2.0.0" }
-daedalus-nodes = { path = "crates/nodes", version = "2.0.0" }
-daedalus-engine = { path = "crates/engine", version = "2.0.0" }
-daedalus-daemon = { path = "crates/daemon", version = "2.0.0" }
-daedalus-ffi-core = { path = "crates/ffi/core", version = "2.0.0" }
-daedalus-ffi-host = { path = "crates/ffi/host", version = "2.0.0" }
-daedalus-ffi-python = { path = "crates/ffi/python", version = "2.0.0" }
-daedalus-ffi-node = { path = "crates/ffi/node", version = "2.0.0" }
-daedalus-ffi-java = { path = "crates/ffi/java", version = "2.0.0" }
-daedalus-ffi-cpp = { path = "crates/ffi/cpp", version = "2.0.0" }
-daedalus-plugins-example-project = { path = "examples/plugins/example_project", version = "2.0.0" }
-async-trait = "0.1.89"
-base64 = "0.22.1"
-bitflags = { version = "2.11.1", features = ["serde"] }
-bytemuck = { version = "1.25.0", features = ["derive"] }
+ash = { version = "0.38", default-features = false, features = ["std"] }
+bumpalo = { version = "=3.20.4", default-features = false }
+naga = { version = "31.0.1", default-features = false, features = ["wgsl-in", "spv-out"] }
 criterion = "0.8.2"
-crossbeam-queue = "0.3.12"
-glob = "0.3.3"
-half = "2"
+cortex-m = { version = "0.7.10", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7.7"
+defmt = "1.2.0"
+defmt-rtt = "1.3"
+embedded-hal = "1.0.0"
 libc = "0.2"
-libloading = "0.8.9"
-once_cell = "1.21.4"
-paste = "1.0.15"
-pollster = "0.4.0"
-proc-macro-crate = "3.5.0"
-proc-macro2 = "1.0.106"
-proptest = "1.11.0"
-pyo3 = "0.28"
-quote = "1.0.45"
-rand = "0.10.1"
-rayon = "1.12.0"
-serde = { version = "1.0.228", features = ["derive", "rc"] }
-serde_json = "1.0.149"
+# Shared memory for process workers, at the revision the rest of the stack pins. These crates
+# depend on nothing but libc; scripts/boundaries.py allows them from that repository.
+shm-fdpass = { git = "https://github.com/Prometheus-Dynamics/Lemnos", rev = "f616add7a8efb4beb31ceb1b0b88575d966a0be7" }
+shm-ring-buffers = { git = "https://github.com/Prometheus-Dynamics/Lemnos", rev = "f616add7a8efb4beb31ceb1b0b88575d966a0be7" }
+libloading = "0.9.1"
+listenfd = "1.0.2"
+panic-halt = "1.0.0"
+pollster = "1.0.3"
+rp2040-boot2 = "0.3.0"
+rp2040-hal = "0.12.0"
+proc-macro2 = "1.0.107"
+quote = "1.0.47"
+serde = { version = "1.0.229", default-features = false, features = ["alloc", "derive"] }
+serde_json = { version = "1.0.157", default-features = false, features = ["alloc"] }
 serde_path_to_error = "0.1.20"
-sha2 = "0.10"
-parking_lot = "0.12.5"
-smallvec = { version = "1.15.1", features = ["serde"] }
-syn = { version = "2.0.117", features = ["full"] }
-tempfile = "3.27.0"
-thiserror = "2.0.18"
-tokio = { version = "1.52.1", features = ["rt", "macros", "sync"] }
-trybuild = "1.0.116"
-wgpu = { version = "29.0.1", default-features = false, features = ["std", "wgsl", "vulkan", "gles"] }
-futures-util = { version = "0.3.32", default-features = false, features = ["std"] }
-image = { version = "0.25.10", default-features = false, features = ["png"] }
-tracing = "0.1.44"
-tracing-subscriber = { version = "0.3.20", default-features = false, features = ["env-filter", "fmt", "std"] }
-styx = { version = "2.0.0", git = "https://github.com/Prometheus-Dynamics/Styx.git", branch = "main", default-features = false }
+signal-hook = { version = "0.4.6", default-features = false }
+sha2 = "0.11"
+spin = { version = "0.12.3", default-features = false, features = ["once", "rwlock", "spin_mutex"] }
+syn = { version = "3.0.10", features = ["full"] }
+toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
+trybuild = "1.0.126"
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "vulkan"] }
+wasm-bindgen = "0.2.130"
 
+# Crates that may use `unsafe` carry their own lint table.
 [workspace.lints.rust]
+unsafe_code = "forbid"
 unsafe_op_in_unsafe_fn = "deny"
 unused_lifetimes = "deny"
 unused_attributes = "deny"
@@ -106,13 +67,53 @@ print_stdout = "deny"
 todo = "deny"
 unimplemented = "deny"
 
-[workspace.metadata.prometheus-dependency-policy]
-error_handling = "Library crates use thiserror for typed errors."
-instrumentation = "Structured instrumentation uses tracing."
-centralization = "Shared internal crates and common third-party crates belong in workspace.dependencies."
-implementation_variants = [
-    "Daedalus keeps gpu-mock and gpu-wgpu as stable feature-gated backend variants.",
-]
-allowed_manifest_exceptions = [
-    "crates/engine keeps explicit path dependencies for daedalus-runtime, daedalus-planner, and daedalus-registry because Cargo workspace inheritance cannot combine workspace = true with default-features = false under the current shared root declarations.",
-]
+# Line tables keep file:line in panics; dependencies carry no debug info.
+# The workspace's own code is built at opt-level 1, with its debug assertions and overflow checks
+# kept: the long tests are compute in this code (a tick moving a 1 MiB value, hundreds of device
+# openings), which runs several times faster for a little more build time. Dependencies stay at
+# 0: optimising them costs far more build than it gives back.
+# Unoptimised workspace builds: an edit to a core crate rebuilds nearly every unit, and opt-level 1
+# cost 938 CPU-s against 532 at 0 for the whole test step (build and run, 2026-11-24, load 95-162).
+# What a test spends its time in gets an override of its own below.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+opt-level = 0
+
+# The plugin digest. Tests hash every library they load, and sha2 unoptimised is the slowest part.
+[profile.dev.package.sha2]
+opt-level = 3
+
+# The digest's generic update path is compiled in the crate that calls it: unoptimised, a test
+# that loads plugins runs 2-5 times slower (drive conformance 26.6 s against 5.7 s).
+[profile.dev.package.daedalus-integrity]
+opt-level = 3
+
+# What is built to run: one unit, optimised across crates, with symbol tables stripped. Cold
+# startup/parse crates (`toml`, `toml_parser`, `serde_path_to_error`) optimize for size while
+# every execution crate keeps full speed (`opt-level = 3`). It costs build time, which a debug
+# build doesn't pay.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+
+[profile.release.package.toml]
+opt-level = "s"
+
+[profile.release.package.toml_parser]
+opt-level = "s"
+
+[profile.release.package.serde_path_to_error]
+opt-level = "s"
+
+# Firmware size profile.
+[profile.chip]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = false

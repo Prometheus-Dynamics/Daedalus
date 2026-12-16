@@ -1,0 +1,102 @@
+[package]
+# The integration tests are listed below: see tests/all.rs.
+autotests = false
+name = "daedalus-cpu"
+description = "The CPU backend: typed Rust functions as steps."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = ["std", "merge"]
+std = ["alloc", "daedalus-registry/std"]
+alloc = [
+    "dep:bumpalo",
+    "dep:daedalus-backend",
+    "dep:daedalus-graph",
+    "dep:daedalus-registry",
+    "daedalus-abi/alloc",
+    "daedalus-plan/alloc",
+    "daedalus-runner/alloc",
+    "daedalus-types/alloc",
+    "daedalus-value/alloc",
+]
+# A region's nodes as direct calls (D2).
+merge = []
+# Blob form and its small runner (D3).
+blob = ["chip-params", "dep:daedalus-registry"]
+receive = ["blob"]
+# Generated Rust for a solved region (D4).
+source = ["std", "merge", "blob", "tunable"]
+tunable = ["chip-params"]
+# Bare-metal chips (D5).
+chip = []
+chip-params = ["chip"]
+f64 = []
+defmt = ["dep:defmt"]
+
+[dependencies]
+bumpalo = { workspace = true, optional = true }
+daedalus-abi = { path = "../../core/abi", default-features = false }
+daedalus-backend = { path = "../../core/backend", optional = true }
+daedalus-graph = { path = "../../core/graph", optional = true }
+daedalus-plan = { path = "../../core/plan", default-features = false }
+daedalus-registry = { path = "../../core/registry", default-features = false, optional = true }
+daedalus-runner = { path = "../../core/runner", default-features = false }
+daedalus-types = { path = "../../core/types", default-features = false }
+daedalus-value = { path = "../../core/value", default-features = false }
+defmt = { workspace = true, optional = true }
+
+[dev-dependencies]
+daedalus-abi = { path = "../../core/abi", features = ["test-run", "count-alloc"] }
+daedalus-cpu-author = { path = "../cpu-author" }
+daedalus-macros = { path = "../../core/macros" }
+daedalus-derive = { path = "../../core/derive" }
+daedalus-graph = { path = "../../core/graph" }
+daedalus-host = { path = "../../core/host" }
+daedalus-plan = { path = "../../core/plan" }
+daedalus-planner = { path = "../../core/planner" }
+daedalus-made = { path = "../../core/made" }
+daedalus-registry = { path = "../../core/registry" }
+
+[lints]
+workspace = true
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+# Its own process: installs its own global allocator, to count the blocks a decode leaves.
+[[test]]
+name = "literal_leak"
+path = "tests/literal_leak.rs"
+
+[[test]]
+name = "patch_rule"
+path = "tests/patch_rule.rs"
+
+# Its own process: installs its own global allocator.
+[[test]]
+name = "chip_alloc"
+path = "tests/chip_alloc.rs"
+
+# Its own process: includes generated source that names `crate::nodes`, as a chip crate's root has it.
+[[test]]
+name = "chip_param"
+path = "tests/chip_param.rs"
+
+# Its own process: installs its own global allocator.
+[[test]]
+name = "source"
+path = "tests/source.rs"
+
+# Its own process: checks generated source that names its module from the crate root.
+[[test]]
+name = "source_fresh"
+path = "tests/source_fresh.rs"
+
+[[example]]
+name = "fleet_web_live"
+path = "examples/fleet_web_live.rs"
+required-features = ["std", "chip-params"]

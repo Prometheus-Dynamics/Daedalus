@@ -1,0 +1,43 @@
+[package]
+name = "daedalus-process-timings"
+description = "The process backend's one-node round trip through a worker, which G4 records on a board. Run by hand, not in the gate."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+daedalus = { path = "../../../core/daedalus", features = ["std"] }
+daedalus-abi = { path = "../../../core/abi", features = ["count-alloc", "test-run"] }
+daedalus-backend = { path = "../../../core/backend" }
+daedalus-backend-process = { path = "../../../backends/process" }
+daedalus-cpu = { path = "../../../backends/cpu" }
+daedalus-cpu-author = { path = "../../../backends/cpu-author" }
+daedalus-graph = { path = "../../../core/graph" }
+daedalus-host = { path = "../../../core/host", features = ["std", "planner", "listen"] }
+daedalus-lang-rust = { path = "../../../languages/rust" }
+daedalus-macros = { path = "../../../core/macros" }
+daedalus-planner = { path = "../../../core/planner" }
+daedalus-process-shm = { path = "../../../backends/process-shm" }
+daedalus-registry = { path = "../../../core/registry" }
+daedalus-runner = { path = "../../../core/runner" }
+daedalus-types = { path = "../../../core/types" }
+daedalus-value = { path = "../../../core/value" }
+daedalus-wire = { path = "../../../core/wire" }
+daedalus-worker-conformance = { path = "../worker-conformance" }
+
+# The perf campaign, which serves over a Unix socket, is the only user.
+[target.'cfg(unix)'.dependencies]
+daedalus-client = { path = "../../../core/client", features = ["json"] }
+
+[[bin]]
+name = "daedalus-sweep-worker"
+path = "src/bin/sweep-worker.rs"
+
+[[bin]]
+name = "daedalus-perf-campaign"
+path = "src/bin/perf_campaign/main.rs"
+
+[lints]
+workspace = true

@@ -3,89 +3,52 @@ name: CI
 on:
   push:
     branches:
-      - main
-      - master
+      - dev
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE*"
   pull_request:
+    branches:
+      - dev
+  workflow_dispatch:
+
+# The steps' bounds were measured on a 32-core machine; the hosted runners are slower.
+env:
+  DAEDALUS_BOUND_SCALE: "4"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  workspace:
+  gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # A hung step fails here, not at the runner's six-hour limit.
+    timeout-minutes: 60
     steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v5
+      # rust-toolchain.toml's pin, and no other toolchain (see the action).
+      - uses: ./.github/actions/rust-pin
+      - uses: Swatinem/rust-cache@v2
         with:
-          components: rustfmt, clippy
-
-      - name: Install native camera dependencies
-        run: sudo apt-get update && sudo apt-get install -y libcamera-dev pkg-config
-
-      - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@v2
-
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-
-      - name: Run file-size lint
-        run: ./scripts/check-file-sizes.sh
-
-      - name: Run workspace dependency centralization lint
-        run: ./scripts/check-workspace-deps.sh
-
-      - name: Run GPU async blocking lint
-        run: ./scripts/check-gpu-async-blocking.sh
-
-      - name: Run workspace tests
-        run: cargo test --workspace --all-targets --features "engine,plugins"
-
-      - name: Check all features
-        run: cargo check --workspace --all-targets --all-features
-
-      - name: Check minimal facade surface
-        run: cargo check -p daedalus-rs --no-default-features
-
-      - name: Build examples
-        run: cargo check -p daedalus-rs --features "engine,plugins" --examples
-
-      - name: Run example tests
-        run: cargo test -p daedalus-rs --features "engine,plugins" --examples
-
-  docs-and-lints:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+          # Pull requests restore dev's caches and save none: their own would only push dev's
+          # out of the repository's cache space.
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
+          # scripts/ci.sh builds with scripts/home-remap.sh's flags, set as it runs, where
+          # rust-cache can't see them: a change to them moves the key, so no cache of builds made
+          # with other flags is restored and rebuilt on every run.
+          key: ${{ hashFiles('scripts/home-remap.sh') }}
+      - run: rustup target add thumbv7em-none-eabihf thumbv6m-none-eabi riscv32imac-unknown-none-elf wasm32-unknown-unknown wasm32-wasip1 x86_64-pc-windows-msvc
+      - id: wasm-bindgen
+        run: echo "version=$(scripts/wasm-bindgen-version.sh)" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@v2
         with:
-          components: rustfmt, clippy
-
-      - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@v2
-
-      - name: Run clippy
-        run: cargo clippy --workspace --all-targets --features "engine,plugins" -- -D warnings
-
-      - name: Build docs
-        run: cargo doc --workspace --no-deps
-
-  package-surface:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@v2
-
-      - name: Validate package surface
-        run: cargo package --workspace --exclude daedalus-rs --exclude daedalus-examples --exclude daedalus-plugins-math --exclude daedalus-plugins-example-project --exclude daedalus-plugins-framelease --allow-dirty --no-verify
+          tool: wasm-bindgen-cli@${{ steps.wasm-bindgen.outputs.version }}
+      # The Java SDK builds with `javac --release 21`. The runner image carries JDK 21; point at it.
+      - name: JDK 21
+        shell: bash
+        run: |
+          test -n "$JAVA_HOME_21_X64" || { echo "the runner image has no JDK 21" >&2; exit 1; }
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+      - run: ./scripts/gate.sh

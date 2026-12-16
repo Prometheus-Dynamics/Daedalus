@@ -1,0 +1,24 @@
+# Node metrics and overhead_window over the service: a run started with node_metrics reports
+# each metric its node declared and reported at the detailed level; a run without node_metrics
+# or below the detailed level reports none; and an overhead_window above the cap is refused.
+@host metrics
+put_graph metered {graphs}/metered.json
+start metered telemetry=detailed node_metrics
+feed 1 in u32:21
+step 1 1
+feed 1 in u32:4
+step 1 1
+inspect telemetry 1
+start metered telemetry=detailed
+feed 2 in u32:9
+step 2 1
+inspect telemetry 2
+start metered telemetry=basic node_metrics
+feed 3 in u32:9
+step 3 1
+inspect telemetry 3
+start metered telemetry=detailed node_metrics overhead_window=8
+feed 4 in u32:7
+step 4 1
+inspect telemetry 4
+start metered telemetry=detailed overhead_window=999999

@@ -1,0 +1,28 @@
+[package]
+name = "daedalus-gpu-budgets"
+description = "What the wgpu backend may ask of a device, counted in CI, and the tool that times it on boards."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+# `cargo run -p daedalus-gpu-budgets` is the timing tool. The other program is run by name.
+default-run = "daedalus-gpu-budgets"
+
+[dependencies]
+daedalus-abi = { path = "../../../core/abi", features = ["count-alloc", "test-run"] }
+daedalus-backend = { path = "../../../core/backend" }
+daedalus-runner = { path = "../../../core/runner" }
+daedalus-types = { path = "../../../core/types" }
+daedalus-wgpu = { path = "../../../backends/wgpu" }
+daedalus-wgpu-conformance = { path = "../wgpu-conformance" }
+daedalus-wgpu-author = { path = "../../../backends/wgpu-author" }
+daedalus-macros = { path = "../../../core/macros" }
+daedalus-registry = { path = "../../../core/registry" }
+daedalus-graph = { path = "../../../core/graph" }
+
+[lints]
+workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+daedalus-dma-sys = { path = "../../../backends/dma-sys" }

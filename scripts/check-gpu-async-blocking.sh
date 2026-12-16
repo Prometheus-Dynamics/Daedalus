@@ -1,24 +1,22 @@
 #!/usr/bin/env bash
+# Nothing in the GPU backend blocks while a region runs: a step polls, and the runner asks
+# again next tick. The waits that exist are bounded and live in backends/wgpu/src/wait.rs, and
+# device setup blocks in backends/wgpu/src/driver.rs. This fails on a blocking call anywhere
+# else in the backend's source.
+#
+#   scripts/check-gpu-async-blocking.sh [ROOT]
 set -euo pipefail
 
-root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+root="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+cd "$root"
 
-mapfile -t async_files < <(
-    {
-        rg --files "$root_dir/crates" "$root_dir/examples/04_async" 2>/dev/null || true
-    } | rg '(/async[^/]*\.rs$|/dispatch_async\.rs$|examples/04_async/.*\.rs$)'
-)
+readonly PATTERN='PollType::Wait|wait_indefinitely\(|pollster::block_on|\bblock_on\('
+readonly ALLOWED='^backends/wgpu/src/(wait|driver)\.rs:'
 
-if ((${#async_files[@]} == 0)); then
-    echo "gpu async blocking check skipped: no async-facing Rust files found"
-    exit 0
+[[ -d backends/wgpu/src ]] || exit 0
+hits=$(grep -rnE --include='*.rs' "$PATTERN" backends/wgpu/src | grep -vE "$ALLOWED" || true)
+if [[ -n "$hits" ]]; then
+  echo "$hits" >&2
+  echo "gpu blocking check failed: a wait belongs in backends/wgpu/src/wait.rs, with a bound" >&2
+  exit 1
 fi
-
-pattern='WgpuBackend::new\(|WgpuBackend::new_with_staging_pool_config\(|\bselect_backend\(|\bdispatch_shader_with_bindings\(|\bdispatch_shader_with_options\(|\.dispatch_auto\(|\.dispatch_bindings\('
-
-if rg -n "$pattern" "${async_files[@]}"; then
-    echo "gpu async blocking check failed: async-facing code must use select_backend_async and *_async shader dispatch APIs" >&2
-    exit 1
-fi
-
-echo "gpu async blocking check passed"

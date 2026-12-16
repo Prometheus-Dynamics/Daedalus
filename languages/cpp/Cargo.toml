@@ -1,0 +1,26 @@
+[package]
+# The integration tests are listed below: see tests/all.rs.
+autotests = false
+name = "daedalus-lang-cpp"
+description = "The C and C++ worker SDK, built with CMake over the Rust C API, and the check that runs the fixtures through it."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+daedalus-backend-process = { path = "../../backends/process" }
+
+[dev-dependencies]
+daedalus-capi = { path = "../../core/capi" }
+daedalus-client-capi = { path = "../client-capi" }
+daedalus-lang-cpp-sdk = { path = "../cpp-sdk" }
+daedalus-wire = { path = "../../core/wire" }
+daedalus-worker-conformance = { path = "../../testing/crates/worker-conformance" }
+
+[lints]
+workspace = true
+
+[[test]]
+name = "all"
+path = "tests/all.rs"

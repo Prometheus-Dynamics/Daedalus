@@ -1,0 +1,39 @@
+name: GPU
+
+on:
+  push:
+    branches:
+      - dev
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE*"
+  pull_request:
+    branches:
+      - dev
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lavapipe:
+    runs-on: ubuntu-latest
+    # A hung step fails here, not at the runner's six-hour limit.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      # rust-toolchain.toml's pin, and no other toolchain (see the action).
+      - uses: ./.github/actions/rust-pin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Pull requests restore dev's caches and save none: their own would only push dev's
+          # out of the repository's cache space.
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
+      # lavapipe: Vulkan on the CPU. And the validation layer, which the lane runs under.
+      - run: ./scripts/apt-install.sh mesa-vulkan-drivers libvulkan1 vulkan-validationlayers
+      - run: ./scripts/gpu-lavapipe.sh --self-test
+      - run: ./scripts/gpu-lavapipe.sh
+        env:
+          DAEDALUS_VALIDATION_REQUIRED: "1"

@@ -1,0 +1,5 @@
+error: #[type_rules(copy = ...)] takes "refused" or nothing, not "shared"
+ --> tests/ui/fail/copy_value_unknown.rs:4:21
+  |
+4 | #[type_rules(copy = "shared")]
+  |                     ^^^^^^^^

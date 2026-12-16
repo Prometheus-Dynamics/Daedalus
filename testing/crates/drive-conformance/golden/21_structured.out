@@ -1,0 +1,10 @@
+graph name="views" diagnostics=[]
+started run=1
+fed woke=1 dropped=false
+stepped ticks=1 tick=1 step_calls=1 faults=0 skipped=0 idle=false
+value struct:{views=list<i64>:[1,3]}
+fed woke=1 dropped=false
+stepped ticks=1 tick=2 step_calls=1 faults=0 skipped=0 idle=false
+value struct:{views=list<i64>:[]}
+error value_type
+stopped tick=3 dropped=0

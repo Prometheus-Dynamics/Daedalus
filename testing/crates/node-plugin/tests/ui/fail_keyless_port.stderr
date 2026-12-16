@@ -1,0 +1,7 @@
+error[E0080]: evaluation panicked: a node given to export_nodes! has a port whose type has no key of its own (a list, an option, a tuple or a map, or a type its body supplies), which a plugin's entry can't name: give the port a keyed type. To see which node and port, call daedalus_cpu_plugin::definition with the same records: its error names them
+  --> tests/ui/fail_keyless_port.rs:11:1
+   |
+11 | daedalus_cpu_plugin::export_nodes!("keyless", NODES);
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `_` failed here
+   |
+   = note: this error originates in the macro `$crate::panic::panic_2021` which comes from the expansion of the macro `daedalus_cpu_plugin::export_nodes` (in Nightly builds, run with -Z macro-backtrace for more info)

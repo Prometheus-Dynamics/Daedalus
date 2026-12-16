@@ -1,0 +1,35 @@
+[package]
+# The integration tests are listed below: see tests/all.rs.
+autotests = false
+name = "daedalus-planner-tests"
+description = "The planner's tests, the only place it meets a backend."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+daedalus-abi = { path = "../../../core/abi", features = ["test-run"] }
+daedalus-plan = { path = "../../../core/plan" }
+daedalus-backend = { path = "../../../core/backend" }
+daedalus-graph = { path = "../../../core/graph" }
+daedalus-planner = { path = "../../../core/planner" }
+daedalus-made = { path = "../../../core/made" }
+daedalus-runner = { path = "../../../core/runner" }
+daedalus-registry = { path = "../../../core/registry" }
+daedalus-types = { path = "../../../core/types" }
+daedalus-value = { path = "../../../core/value" }
+
+[dev-dependencies]
+daedalus-fake-npu = { path = "../fake-npu" }
+daedalus-host = { path = "../../../core/host" }
+daedalus-sim = { path = "../../../backends/sim" }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true
+
+[[test]]
+name = "all"
+path = "tests/all.rs"

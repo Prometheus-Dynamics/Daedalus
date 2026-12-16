@@ -1,0 +1,22 @@
+# The panic-path symbols a function in daedalus-wire may reference, with why none is reachable from input.
+# One `function-pattern symbol` per line. `*` matches any text; every other character is literal.
+# Checked by scripts/ci.d/wire-panics.sh against the release objects: a reference not listed fails, and a
+# line that matches no reference fails too.
+
+# A destructor that panics while another panic unwinds calls panic_in_cleanup from its landing pad, so every
+# function that drops a value has one. It runs only when a panic is already unwinding, and no input path
+# panics: the release-object check has no panic reference that input reaches.
+* core::panicking::panic_in_cleanup
+
+# Allocation failure calls handle_alloc_error, which aborts the process: it does not unwind, so it is not a
+# panic path the decoders' results can carry. An input-sized allocation that fails aborts; that is outside this check.
+* alloc::alloc::handle_alloc_error
+
+# to_string() unwraps the fmt::Result of a Display that writes into a String, which never fails: this unwrap
+# cannot fire.
+<daedalus_wire::service::errors::ServiceError>::from_packet core::result::unwrap_failed
+<daedalus_wire::service::errors::ServiceError>::from_wire core::result::unwrap_failed
+
+# TraceRing::recent takes the last `keep` entries, with keep at most the ring's length, so its slice index
+# is in range whatever the caller passes: no input chooses it.
+<core::slice::iter::Iter<daedalus_wire::service::trace::Entry> as core::iter::traits::iterator::Iterator>::fold::* core::slice::index::slice_index_fail

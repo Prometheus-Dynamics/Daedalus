@@ -1,0 +1,23 @@
+[package]
+name = "daedalus-planner"
+description = "Turns a graph into a proven, runnable plan."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+daedalus-abi = { path = "../abi" }
+daedalus-backend = { path = "../backend" }
+daedalus-graph = { path = "../graph" }
+daedalus-made = { path = "../made" }
+daedalus-plan = { path = "../plan" }
+daedalus-registry = { path = "../registry" }
+daedalus-runner = { path = "../runner" }
+daedalus-types = { path = "../types" }
+daedalus-value = { path = "../value" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

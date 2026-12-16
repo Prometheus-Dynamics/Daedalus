@@ -1,41 +1,41 @@
 # Documentation
 
-This directory is the repository-level documentation index. Crate-specific details live beside each crate.
+Daedalus runs graphs of typed nodes. A node is a plain function or a shader, a graph connects
+nodes by their ports, and a planner proves the graph valid before anything runs.
 
-## Start Here
+## Start here
 
-- [../README.md](../README.md): workspace overview, feature sets, examples, and validation commands.
-- [development.md](development.md): repo layout, dependency policy, runtime defaults, observability, and production API conventions.
-- [testing.md](testing.md): local, feature, release, Docker, and extended test surfaces.
-- [../testing/README.md](../testing/README.md): short testing checklist.
+- [design.md](design.md): the design, and how each part was built. It is the source of truth.
+- [architecture.md](architecture.md): the same design as a longer walkthrough
+  ([with diagrams](architecture.html)).
+- [node-authoring.md](node-authoring.md): writing a node, its ports, constants, config and state.
+- [host.md](host.md): planning a graph, loading it, and feed, step, take.
+- [`examples/`](../examples): `00_quickstart`, `01_basics`, `02_host` and `03_metrics` are the
+  shortest programs that do each of those.
 
-## Runtime And Engine
+## By subject
 
-- [../crates/daedalus/README.md](../crates/daedalus/README.md): facade crate and feature selection.
-- [../crates/core/README.md](../crates/core/README.md): common ids, clocks, channels, policies, and errors.
-- [../crates/transport/README.md](../crates/transport/README.md): payload identity, access, residency, adapters, and lifecycle.
-- [../crates/data/README.md](../crates/data/README.md): value/type model and serialization helpers.
-- [../crates/registry/README.md](../crates/registry/README.md): capability and node declaration registry.
-- [../crates/planner/README.md](../crates/planner/README.md): graph validation, lowering, adapter resolution, and scheduling.
-- [../crates/runtime/README.md](../crates/runtime/README.md): executor, host bridge, streaming, state, and telemetry.
-- [runtime-diagnostics.md](runtime-diagnostics.md): release/debug flow for runtime telemetry, host bridge diagnostics, stream workers, and FFI workers.
-- [host-bridge-lock-granularity.md](host-bridge-lock-granularity.md): release review note for host bridge shared-state locking.
-- [../crates/engine/README.md](../crates/engine/README.md): high-level host facade and warm reuse model.
+| You want to | Read |
+|---|---|
+| Write a node that runs on the CPU | [node-authoring.md](node-authoring.md) |
+| Write a node that runs on a GPU | [gpu-nodes.md](gpu-nodes.md) |
+| Run a graph in an application | [host.md](host.md) |
+| Store a plan, or generate code from one | [plan-forms.md](plan-forms.md) |
+| Run a graph on a microcontroller | [mcu.md](mcu.md), [chips.md](chips.md) |
+| Ship nodes or a backend as a library loaded at run time | [plugins.md](plugins.md) |
+| Fit a board with little flash or memory | [weak-hardware.md](weak-hardware.md) |
+| Write nodes in Python, JavaScript, Java, C or C++ | [ffi.md](ffi.md) |
+| Pass a value Daedalus did not make | [foreign-values.md](foreign-values.md) |
+| Run Daedalus as a daemon | [host.md](host.md#the-service) |
+| Build, test and add to the repository | [development.md](development.md), [testing.md](testing.md) |
+| Find where something on `dev` went | [migration-from-dev.md](migration-from-dev.md) |
 
-## Optional Layers
+## Reference
 
-- [../crates/gpu/README.md](../crates/gpu/README.md): GPU backends, handles, shader helpers, and async dispatch.
-- [../crates/wgsl-infer/README.md](../crates/wgsl-infer/README.md): lightweight WGSL metadata inference.
-- [../crates/macros/README.md](../crates/macros/README.md): proc macro surface.
-- [../crates/nodes/README.md](../crates/nodes/README.md): built-in/demo node bundles.
-- [../crates/daemon/README.md](../crates/daemon/README.md): optional long-lived engine process.
-
-## Plugins And FFI
-
-- [../examples/plugins/README.md](../examples/plugins/README.md): native Rust plugin examples.
-- [../crates/ffi/README.md](../crates/ffi/README.md): FFI workspace overview.
-- [ffi-ergonomics.md](ffi-ergonomics.md): release review note for FFI package install and invocation ergonomics.
-- [../crates/ffi/core/README.md](../crates/ffi/core/README.md): schema, backend, package, and worker protocol contracts.
-- [../crates/ffi/sdk-authoring.md](../crates/ffi/sdk-authoring.md): target SDK authoring shape.
-- [../crates/ffi/feature-matrix.md](../crates/ffi/feature-matrix.md): cross-language FFI feature tracking.
-- [../examples/08_ffi/README.md](../examples/08_ffi/README.md): FFI showcase examples.
+- [schema/](schema): the JSON schema of a graph document.
+- [chips.md](chips.md): firmware sizes by mode and target.
+- [`testing/budgets/README.md`](../testing/budgets/README.md): the budgets and where each is
+  checked.
+- [`testing/capability-audit.md`](../testing/capability-audit.md): every capability of `dev` and
+  what replaced it.
+- [prs/](prs): the brief of each PR, each with a Status section that says how it was built.

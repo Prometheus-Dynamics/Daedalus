@@ -1,0 +1,37 @@
+[package]
+# The integration tests are listed below: see tests/all.rs.
+autotests = false
+name = "daedalus-lang-rust"
+description = "The Rust worker SDK: serve nodes declared with #[node] over the worker wire protocol."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+daedalus-abi = { path = "../../core/abi" }
+daedalus-registry = { path = "../../core/registry" }
+daedalus-types = { path = "../../core/types" }
+daedalus-wire = { path = "../../core/wire" }
+daedalus-process-shm = { path = "../../backends/process-shm" }
+daedalus-worker-io = { path = "../worker-io" }
+daedalus-macros = { path = "../../core/macros" }
+
+[dev-dependencies]
+daedalus-backend-process = { path = "../../backends/process" }
+daedalus-worker-conformance = { path = "../../testing/crates/worker-conformance" }
+
+[[bin]]
+name = "daedalus-rust-fixture-worker"
+path = "fixtures/worker.rs"
+
+[[bin]]
+name = "daedalus-rust-serve-worker"
+path = "fixtures/serve_worker.rs"
+
+[lints]
+workspace = true
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
