@@ -31,8 +31,8 @@ embedded-hal = "1.0.0"
 libc = "0.2"
 # Shared memory for process workers, at the revision the rest of the stack pins. These crates
 # depend on nothing but libc; scripts/boundaries.py allows them from that repository.
-shm-fdpass = { git = "https://github.com/Prometheus-Dynamics/Lemnos", rev = "f616add7a8efb4beb31ceb1b0b88575d966a0be7" }
-shm-ring-buffers = { git = "https://github.com/Prometheus-Dynamics/Lemnos", rev = "f616add7a8efb4beb31ceb1b0b88575d966a0be7" }
+shm-fdpass = { git = "https://github.com/Prometheus-Dynamics/Lemnos", rev = "abcf8070f403a0b7e1bf459f432043cfea5c9844" }
+shm-ring-buffers = { git = "https://github.com/Prometheus-Dynamics/Lemnos", rev = "abcf8070f403a0b7e1bf459f432043cfea5c9844" }
 libloading = "0.9.1"
 listenfd = "1.0.2"
 panic-halt = "1.0.0"
